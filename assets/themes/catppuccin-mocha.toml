@@ -1,0 +1,23 @@
+name = "Catppuccin Mocha"
+author = "Catppuccin"
+is_dark = true
+
+[colors]
+bg_base = "#1E1E2E"
+bg_elevated = "#262637"
+bg_surface = "#313244"
+bg_overlay = "#181825CC" # 80% alpha glass backdrop
+text_primary = "#CDD6F4"
+text_secondary = "#A6ADC8"
+text_muted = "#6C7086"
+accent_primary = "#CBA6F7"
+accent_secondary = "#89B4FA"
+focus_ring = "#F5C2E7"
+status_success = "#A6E3A1"
+status_warning = "#F9E2AF"
+status_danger = "#F38BA8"
+
+[style]
+card_radius_px = 12.0
+focus_glow_blur_px = 18.0
+backdrop_blur_strength = 0.75

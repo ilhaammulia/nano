@@ -1,0 +1,23 @@
+name = "Nord"
+author = "Nord"
+is_dark = true
+
+[colors]
+bg_base = "#2E3440"
+bg_elevated = "#3B4252"
+bg_surface = "#3B4252"
+bg_overlay = "#2E3440CC"
+text_primary = "#ECEFF4"
+text_secondary = "#D8DEE9"
+text_muted = "#4C566A"
+accent_primary = "#88C0D0"
+accent_secondary = "#81A1C1"
+focus_ring = "#88C0D0"
+status_success = "#A3BE8C"
+status_warning = "#EBCB8B"
+status_danger = "#BF616A"
+
+[style]
+card_radius_px = 12.0
+focus_glow_blur_px = 18.0
+backdrop_blur_strength = 0.75

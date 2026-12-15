@@ -1,0 +1,10 @@
+/home/dev/work/personal/nano/target/debug/build/fontdb/eeda8f3fdd4cdf4b/out/fontdb-eeda8f3fdd4cdf4b.d: /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fontdb-0.24.0/src/lib.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fontdb-0.24.0/src/ttf_parser/mod.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fontdb-0.24.0/src/ttf_parser/language.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fontdb-0.24.0/src/ttf_parser/name.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fontdb-0.24.0/src/ttf_parser/os2.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fontdb-0.24.0/src/ttf_parser/parser.rs
+
+/home/dev/work/personal/nano/target/debug/build/fontdb/eeda8f3fdd4cdf4b/out/libfontdb-eeda8f3fdd4cdf4b.rmeta: /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fontdb-0.24.0/src/lib.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fontdb-0.24.0/src/ttf_parser/mod.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fontdb-0.24.0/src/ttf_parser/language.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fontdb-0.24.0/src/ttf_parser/name.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fontdb-0.24.0/src/ttf_parser/os2.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fontdb-0.24.0/src/ttf_parser/parser.rs
+
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fontdb-0.24.0/src/lib.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fontdb-0.24.0/src/ttf_parser/mod.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fontdb-0.24.0/src/ttf_parser/language.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fontdb-0.24.0/src/ttf_parser/name.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fontdb-0.24.0/src/ttf_parser/os2.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fontdb-0.24.0/src/ttf_parser/parser.rs:

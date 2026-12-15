@@ -1,0 +1,23 @@
+name = "Tokyo Night"
+author = "Tokyo Night"
+is_dark = true
+
+[colors]
+bg_base = "#1A1B26"
+bg_elevated = "#24283B"
+bg_surface = "#24283B"
+bg_overlay = "#1A1B26CC"
+text_primary = "#C0CAF5"
+text_secondary = "#A9B1D6"
+text_muted = "#565F89"
+accent_primary = "#7AA2F7"
+accent_secondary = "#BB9AF7"
+focus_ring = "#7AA2F7"
+status_success = "#9ECE6A"
+status_warning = "#E0AF68"
+status_danger = "#F7768E"
+
+[style]
+card_radius_px = 12.0
+focus_glow_blur_px = 18.0
+backdrop_blur_strength = 0.75

@@ -1,0 +1,5 @@
+/home/dev/work/personal/nano/target/debug/build/sync_wrapper/8e7c4704c74cf4cc/out/sync_wrapper-8e7c4704c74cf4cc.d: /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/sync_wrapper-1.0.3/src/lib.rs
+
+/home/dev/work/personal/nano/target/debug/build/sync_wrapper/8e7c4704c74cf4cc/out/libsync_wrapper-8e7c4704c74cf4cc.rmeta: /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/sync_wrapper-1.0.3/src/lib.rs
+
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/sync_wrapper-1.0.3/src/lib.rs:

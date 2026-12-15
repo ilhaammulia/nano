@@ -1,0 +1,1 @@
+{"rustc":11801783704926852642,"features":"","declared_features":"","target":0,"profile":0,"path":0,"deps":[[9144560277883153344,"build_script_build",false,17966974359729082859],[18399085206336548706,"build_script_main",false,5740655972949029375]],"local":[{"Precalculated":"0.2.18"}],"rustflags":["-C","link-arg=-lasound"],"config":0,"compile_kind":0}

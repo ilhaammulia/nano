@@ -1,0 +1,9 @@
+/home/dev/work/personal/nano/target/debug/build/rust-i18n-support/87fcb4c32aca7d9b/out/rust_i18n_support-87fcb4c32aca7d9b.d: /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rust-i18n-support-4.2.4/src/lib.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rust-i18n-support-4.2.4/src/atomic_str.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rust-i18n-support-4.2.4/src/backend.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rust-i18n-support-4.2.4/src/cow_str.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rust-i18n-support-4.2.4/src/minify_key.rs
+
+/home/dev/work/personal/nano/target/debug/build/rust-i18n-support/87fcb4c32aca7d9b/out/librust_i18n_support-87fcb4c32aca7d9b.rmeta: /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rust-i18n-support-4.2.4/src/lib.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rust-i18n-support-4.2.4/src/atomic_str.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rust-i18n-support-4.2.4/src/backend.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rust-i18n-support-4.2.4/src/cow_str.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rust-i18n-support-4.2.4/src/minify_key.rs
+
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rust-i18n-support-4.2.4/src/lib.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rust-i18n-support-4.2.4/src/atomic_str.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rust-i18n-support-4.2.4/src/backend.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rust-i18n-support-4.2.4/src/cow_str.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rust-i18n-support-4.2.4/src/minify_key.rs:

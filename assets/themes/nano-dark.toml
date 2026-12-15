@@ -1,0 +1,23 @@
+name = "Nano Dark"
+author = "Nano"
+is_dark = true
+
+[colors]
+bg_base = "#0B0E14"
+bg_elevated = "#151B26"
+bg_surface = "#151B26"
+bg_overlay = "#0B0E14CC"
+text_primary = "#F8FAFC"
+text_secondary = "#A6ADC8"
+text_muted = "#6C7086"
+accent_primary = "#38BDF8"
+accent_secondary = "#818CF8"
+focus_ring = "#38BDF8"
+status_success = "#A6E3A1"
+status_warning = "#F9E2AF"
+status_danger = "#F38BA8"
+
+[style]
+card_radius_px = 12.0
+focus_glow_blur_px = 18.0
+backdrop_blur_strength = 0.75

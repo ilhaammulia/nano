@@ -1,0 +1,23 @@
+name = "Gruvbox Dark"
+author = "Gruvbox"
+is_dark = true
+
+[colors]
+bg_base = "#282828"
+bg_elevated = "#3C3836"
+bg_surface = "#3C3836"
+bg_overlay = "#282828CC"
+text_primary = "#EBDBB2"
+text_secondary = "#D5C4A1"
+text_muted = "#928374"
+accent_primary = "#FABD2F"
+accent_secondary = "#FE8019"
+focus_ring = "#FABD2F"
+status_success = "#B8BB26"
+status_warning = "#FABD2F"
+status_danger = "#FB4934"
+
+[style]
+card_radius_px = 12.0
+focus_glow_blur_px = 18.0
+backdrop_blur_strength = 0.75

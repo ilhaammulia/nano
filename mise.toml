@@ -1,0 +1,10 @@
+[tools]
+rust = "stable"
+
+[tasks.build]
+run = "cargo build --release"
+description = "Build Nano (Windows target recommended)"
+
+[tasks.check]
+run = "cargo check"
+description = "Type-check the workspace"

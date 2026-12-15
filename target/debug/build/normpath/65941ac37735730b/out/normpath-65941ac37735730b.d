@@ -1,0 +1,11 @@
+/home/dev/work/personal/nano/target/debug/build/normpath/65941ac37735730b/out/normpath-65941ac37735730b.d: /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/normpath-1.5.2/src/lib.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/normpath-1.5.2/src/base.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/normpath-1.5.2/src/cmp.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/normpath-1.5.2/src/error.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/normpath-1.5.2/src/common/mod.rs
+
+/home/dev/work/personal/nano/target/debug/build/normpath/65941ac37735730b/out/libnormpath-65941ac37735730b.rlib: /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/normpath-1.5.2/src/lib.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/normpath-1.5.2/src/base.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/normpath-1.5.2/src/cmp.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/normpath-1.5.2/src/error.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/normpath-1.5.2/src/common/mod.rs
+
+/home/dev/work/personal/nano/target/debug/build/normpath/65941ac37735730b/out/libnormpath-65941ac37735730b.rmeta: /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/normpath-1.5.2/src/lib.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/normpath-1.5.2/src/base.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/normpath-1.5.2/src/cmp.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/normpath-1.5.2/src/error.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/normpath-1.5.2/src/common/mod.rs
+
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/normpath-1.5.2/src/lib.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/normpath-1.5.2/src/base.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/normpath-1.5.2/src/cmp.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/normpath-1.5.2/src/error.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/normpath-1.5.2/src/common/mod.rs:

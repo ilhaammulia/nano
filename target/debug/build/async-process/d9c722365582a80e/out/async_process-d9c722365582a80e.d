@@ -1,0 +1,9 @@
+/home/dev/work/personal/nano/target/debug/build/async-process/d9c722365582a80e/out/async_process-d9c722365582a80e.d: /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-process-2.6.0/src/lib.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-process-2.6.0/src/unix.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-process-2.6.0/src/reaper/mod.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-process-2.6.0/src/reaper/wait.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-process-2.6.0/src/reaper/signal.rs
+
+/home/dev/work/personal/nano/target/debug/build/async-process/d9c722365582a80e/out/libasync_process-d9c722365582a80e.rmeta: /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-process-2.6.0/src/lib.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-process-2.6.0/src/unix.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-process-2.6.0/src/reaper/mod.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-process-2.6.0/src/reaper/wait.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-process-2.6.0/src/reaper/signal.rs
+
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-process-2.6.0/src/lib.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-process-2.6.0/src/unix.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-process-2.6.0/src/reaper/mod.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-process-2.6.0/src/reaper/wait.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-process-2.6.0/src/reaper/signal.rs:

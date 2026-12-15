@@ -1,0 +1,12 @@
+/home/dev/work/personal/nano/target/debug/build/notify/fb594bad40d24236/out/notify-fb594bad40d24236.d: /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/notify-9.0.0/src/lib.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/notify-9.0.0/src/inotify.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/notify-9.0.0/src/null.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/notify-9.0.0/src/poll.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/notify-9.0.0/src/config.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/notify-9.0.0/src/error.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/notify-9.0.0/src/paths.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/notify-9.0.0/src/walk.rs
+
+/home/dev/work/personal/nano/target/debug/build/notify/fb594bad40d24236/out/libnotify-fb594bad40d24236.rmeta: /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/notify-9.0.0/src/lib.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/notify-9.0.0/src/inotify.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/notify-9.0.0/src/null.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/notify-9.0.0/src/poll.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/notify-9.0.0/src/config.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/notify-9.0.0/src/error.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/notify-9.0.0/src/paths.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/notify-9.0.0/src/walk.rs
+
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/notify-9.0.0/src/lib.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/notify-9.0.0/src/inotify.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/notify-9.0.0/src/null.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/notify-9.0.0/src/poll.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/notify-9.0.0/src/config.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/notify-9.0.0/src/error.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/notify-9.0.0/src/paths.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/notify-9.0.0/src/walk.rs:

@@ -1,0 +1,11 @@
+/home/dev/work/personal/nano/target/debug/build/async-task/5c6409191852f485/out/async_task-5c6409191852f485.d: /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/lib.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/header.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/raw.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/runnable.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/state.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/task.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/utils.rs
+
+/home/dev/work/personal/nano/target/debug/build/async-task/5c6409191852f485/out/libasync_task-5c6409191852f485.rmeta: /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/lib.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/header.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/raw.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/runnable.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/state.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/task.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/utils.rs
+
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/lib.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/header.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/raw.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/runnable.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/state.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/task.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/utils.rs:

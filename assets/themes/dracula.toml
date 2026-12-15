@@ -1,0 +1,23 @@
+name = "Dracula"
+author = "Dracula"
+is_dark = true
+
+[colors]
+bg_base = "#282A36"
+bg_elevated = "#343746"
+bg_surface = "#343746"
+bg_overlay = "#191A21CC"
+text_primary = "#F8F8F2"
+text_secondary = "#BFBFBF"
+text_muted = "#6272A4"
+accent_primary = "#BD93F9"
+accent_secondary = "#FF79C6"
+focus_ring = "#BD93F9"
+status_success = "#50FA7B"
+status_warning = "#F1FA8C"
+status_danger = "#FF5555"
+
+[style]
+card_radius_px = 12.0
+focus_glow_blur_px = 18.0
+backdrop_blur_strength = 0.75

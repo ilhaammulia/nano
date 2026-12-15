@@ -1,0 +1,11 @@
+/home/dev/work/personal/nano/target/debug/build/arrayvec/3ee9cbc4b2e6b172/out/arrayvec-3ee9cbc4b2e6b172.d: /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/lib.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/arrayvec_impl.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/arrayvec.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/array_string.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/char.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/errors.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/utils.rs
+
+/home/dev/work/personal/nano/target/debug/build/arrayvec/3ee9cbc4b2e6b172/out/libarrayvec-3ee9cbc4b2e6b172.rmeta: /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/lib.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/arrayvec_impl.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/arrayvec.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/array_string.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/char.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/errors.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/utils.rs
+
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/lib.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/arrayvec_impl.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/arrayvec.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/array_string.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/char.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/errors.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/utils.rs:

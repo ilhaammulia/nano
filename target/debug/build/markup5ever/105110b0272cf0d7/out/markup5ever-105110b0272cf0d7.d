@@ -1,0 +1,15 @@
+/home/dev/work/personal/nano/target/debug/build/markup5ever/105110b0272cf0d7/out/markup5ever-105110b0272cf0d7.d: /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/markup5ever-0.12.1/lib.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/markup5ever-0.12.1/data/mod.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/markup5ever-0.12.1/interface/mod.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/markup5ever-0.12.1/interface/tree_builder.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/markup5ever-0.12.1/serialize.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/markup5ever-0.12.1/util/buffer_queue.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/markup5ever-0.12.1/util/smallcharset.rs /home/dev/work/personal/nano/target/debug/build/markup5ever/987144f774fbef12/out/generated.rs /home/dev/work/personal/nano/target/debug/build/markup5ever/987144f774fbef12/out/named_entities.rs
+
+/home/dev/work/personal/nano/target/debug/build/markup5ever/105110b0272cf0d7/out/libmarkup5ever-105110b0272cf0d7.rmeta: /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/markup5ever-0.12.1/lib.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/markup5ever-0.12.1/data/mod.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/markup5ever-0.12.1/interface/mod.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/markup5ever-0.12.1/interface/tree_builder.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/markup5ever-0.12.1/serialize.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/markup5ever-0.12.1/util/buffer_queue.rs /var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/markup5ever-0.12.1/util/smallcharset.rs /home/dev/work/personal/nano/target/debug/build/markup5ever/987144f774fbef12/out/generated.rs /home/dev/work/personal/nano/target/debug/build/markup5ever/987144f774fbef12/out/named_entities.rs
+
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/markup5ever-0.12.1/lib.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/markup5ever-0.12.1/data/mod.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/markup5ever-0.12.1/interface/mod.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/markup5ever-0.12.1/interface/tree_builder.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/markup5ever-0.12.1/serialize.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/markup5ever-0.12.1/util/buffer_queue.rs:
+/var/lib/openbot/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/markup5ever-0.12.1/util/smallcharset.rs:
+/home/dev/work/personal/nano/target/debug/build/markup5ever/987144f774fbef12/out/generated.rs:
+/home/dev/work/personal/nano/target/debug/build/markup5ever/987144f774fbef12/out/named_entities.rs:
+
+# env-dep:OUT_DIR=/home/dev/work/personal/nano/target/debug/build/markup5ever/987144f774fbef12/out

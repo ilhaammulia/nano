@@ -1,0 +1,1 @@
+{"rustc":11801783704926852642,"features":"","declared_features":"","target":0,"profile":0,"path":0,"deps":[[10906402600214287920,"build_script_build",false,16994935052133407816]],"local":[{"RerunIfChanged":{"output":"debug/build/serde/c6170096965fb7ec/run/stdout","paths":["build.rs"]}}],"rustflags":["-C","link-arg=-lasound"],"config":0,"compile_kind":0}
