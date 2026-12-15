@@ -1,1 +1,0 @@
-{"rustc":11801783704926852642,"features":"","declared_features":"","target":0,"profile":0,"path":0,"deps":[[2543204310390312751,"build_script_build",false,9789855452003437522]],"local":[{"RerunIfChanged":{"output":"debug/build/crossbeam-epoch/e4f20f5366763956/run/stdout","paths":["build.rs"]}}],"rustflags":["-L","/usr/lib/x86_64-linux-gnu"],"config":0,"compile_kind":0}
