@@ -1,0 +1,37 @@
+# Rust/Cargo
+/target
+/Cargo.lock
+
+# Debug/Release artifacts
+/target/debug/
+/target/release/
+
+# Visual Studio Code
+.vscode/
+
+# Environment files
+.env
+
+# SQLite database (local only)
+data/nano.db
+
+# Theme cache / user themes
+data/themes/
+data/cache/
+
+# Save files (generated per-session)
+saves/
+
+# Backup directories
+backups/
+
+# IGDB token / auth (never commit secrets!)
+nano.toml
+
+# OpenDAL credentials (if stored locally)
+.odapl-config*
+
+# Temp archives
+*.nanopack
+
+#git co-author trailer (optional)
