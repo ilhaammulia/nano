@@ -1037,8 +1037,15 @@ pub fn run() {
         eprintln!("nano: activating");
         cx.activate(true);
         eprintln!("nano: activated");
-        // Keep window_ctx alive for the duration of run() so the window stays open.
-        let _ = window_ctx;
+        // open_window returns a Task that only runs once the event loop is polling.
+        // Dropping it cancels the window, so hand it to a spawned future and log the result.
+        cx.spawn(move |_: &mut AsyncApp| async move {
+            match window_ctx.await {
+                Ok(_) => eprintln!("nano: window open ok"),
+                Err(e) => eprintln!("nano: window open FAILED: {e:?}"),
+            }
+        })
+        .detach();
     });
 }
 
