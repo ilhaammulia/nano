@@ -471,7 +471,7 @@ fn detect_emulator_version(exe_path: &str) -> Option<String> {
             return None;
         }
         let mut buf = vec![0u8; size as usize];
-        if !unsafe {
+        if unsafe {
             GetFileVersionInfoW(
                 PCWSTR::from_raw(wide.as_ptr()),
                 0,
@@ -479,13 +479,13 @@ fn detect_emulator_version(exe_path: &str) -> Option<String> {
                 buf.as_mut_ptr() as *mut _,
             )
         }
-        .as_bool()
+        .is_err()
         {
             return None;
         }
         let mut info: *mut VS_FIXEDFILEINFO = std::ptr::null_mut();
         let mut info_len: u32 = 0;
-        if !unsafe {
+        if unsafe {
             VerQueryValueW(
                 buf.as_ptr() as *mut _,
                 windows::core::w!("\\"),
@@ -493,7 +493,7 @@ fn detect_emulator_version(exe_path: &str) -> Option<String> {
                 &mut info_len,
             )
         }
-        .as_bool()
+        .is_err()
         {
             return None;
         }
