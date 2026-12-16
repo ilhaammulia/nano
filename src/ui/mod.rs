@@ -940,11 +940,17 @@ pub fn run() {
         .ok()
         .and_then(|p| p.parent().map(|p| p.to_path_buf()))
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
-    let config_path = exe_dir.join("data").join("nano.toml");
+
+    let data_dir = if exe_dir.join("data").join("nano.db").exists() {
+        exe_dir.join("data")
+    } else {
+        std::env::current_dir().unwrap_or_default().join("data")
+    };
+    let config_path = data_dir.join("nano.toml");
     let config = NanoConfig::load(&config_path).unwrap_or_default();
     let config = Arc::new(Mutex::new(config));
 
-    let db_path = exe_dir.join("data").join("nano.db");
+    let db_path = data_dir.join("nano.db");
     let conn = database::open(db_path.to_str().unwrap_or("data/nano.db"))
         .expect("failed to open nano.db");
     let db = Arc::new(Mutex::new(conn));
