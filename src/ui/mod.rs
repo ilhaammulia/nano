@@ -6,36 +6,42 @@ use crate::core::config::NanoConfig;
 use crate::core::database;
 use crate::core::models::Game;
 use crate::emulator::{registry, runner};
-use crate::input::gamepad::{Button, Gamepad};
 use crate::input::audio::AudioPlayer;
-use crate::ui::views::quick_menu::{QuickAction, QuickMenuState, quick_menu_view};
+use crate::input::gamepad::{Button, Gamepad};
+use crate::rom::bundler::NanopackBundle;
 use crate::rom::igdb::IgdbClient;
-use crate::ui::views::rom_manager::{RomManagerState, fix_match, rom_manager_view};
+use crate::ui::components::buttons::{hex, pill_button, primary_button};
+use crate::ui::views::quick_menu::{QuickAction, QuickMenuState, quick_menu_view};
+use crate::ui::views::rom_manager::{
+    RomManagerState, export_nanopack, fix_match, import_nanopack, rom_manager_view,
+};
 use crate::ui::views::settings::{SettingsAction, SettingsState, settings_view};
+use gpui_kit::{
+    AnyElement, App, AsyncApp, Bounds, Context, Entity, FocusHandle, Focusable, FontWeight,
+    KeyDownEvent, Subscription, WeakEntity, Window, WindowBounds, WindowOptions, div,
+    prelude::*, px, size,
+};
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
-use std::fs;
-use gpui_kit::component::{label::Label, tab::{Tab, TabBar}};
-use gpui_kit::{
-    AnyElement, div, prelude::*, px, rgba, App, AsyncApp, Bounds, Context, Entity, FocusHandle, Focusable,
-    KeyDownEvent, Rgba, Subscription, Window, WindowBounds, WindowOptions, size,
-};
 use theme::{NanoTheme, ThemeEngine};
 
-/// Parse "#RRGGBB" or "#RRGGBBAA" into a GPUI color. Falls back to magenta when invalid.
-fn hex(s: &str) -> Rgba {
-    let digits = s.trim_start_matches('#');
-    let value = u32::from_str_radix(digits, 16).unwrap_or(0xFF00FF);
-    if digits.len() == 6 {
-        rgba((value << 8) | 0xFF)
-    } else {
-        rgba(value)
-    }
-}
-
-/// Platform ribbons switched with LB / RB (keyboard left / right for now).
+/// Library ribbons switched with LB / RB.
 const RIBBONS: [&str; 5] = ["All Games", "Recently Played", "PS2", "PSP", "Favorites"];
+/// Built-in theme names, in the same order as `ThemeEngine`.
+const THEMES: [&str; 6] = [
+    "Nano Dark",
+    "Dracula",
+    "Catppuccin Mocha",
+    "Nord",
+    "Tokyo Night",
+    "Gruvbox Dark",
+];
+const CLOUD_PROVIDERS: [&str; 8] = [
+    "none", "webdav", "s3", "sftp", "smb", "gdrive", "onedrive", "dropbox",
+];
 const STICK_DEADZONE: f32 = 0.25;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -46,9 +52,8 @@ enum StickDir {
     Right,
 }
 
-/// Which top-level view is currently shown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum View {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum View {
     Home,
     Settings,
     QuickMenu,
@@ -57,453 +62,132 @@ enum View {
 
 /// Root view of the console shell.
 pub struct NanoShell {
+    theme_engine: ThemeEngine,
     theme: NanoTheme,
     config: Arc<Mutex<NanoConfig>>,
     db: Arc<Mutex<rusqlite::Connection>>,
+    data_dir: PathBuf,
     focus: FocusHandle,
     games: Vec<Game>,
     focused: usize,
     ribbon: usize,
-    view: View,
+    pub(crate) view: View,
     settings_state: SettingsState,
     quick_menu_state: QuickMenuState,
     rom_manager_state: RomManagerState,
+    /// One line of feedback on the home screen (launch errors, favorites).
+    notice: String,
     launching: Option<Game>,
     launch_handle: Option<runner::LaunchHandle>,
     stick_dir: Option<StickDir>,
+    #[allow(dead_code)]
     subscription: Subscription,
 }
 
 impl NanoShell {
-    fn new(theme: NanoTheme, config: Arc<Mutex<NanoConfig>>, db: Arc<Mutex<rusqlite::Connection>>, cx: &mut Context<Self>) -> Self {
-        let platform = platform_for_ribbon(0);
-        let games = Self::load_games(&db, platform);
-        let config_ref = {
-            let lock = config.lock().ok();
-            lock.as_deref().unwrap_or(&NanoConfig::default()).clone()
-        };
+    fn new(
+        theme_engine: ThemeEngine,
+        config: Arc<Mutex<NanoConfig>>,
+        db: Arc<Mutex<rusqlite::Connection>>,
+        data_dir: PathBuf,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let config_ref = config.lock().map(|c| c.clone()).unwrap_or_default();
+        let games = Self::load_games(&db, 0);
         let settings_state = SettingsState::new(&config_ref);
         let quick_menu_state = QuickMenuState::new(&config_ref);
         let rom_manager_state = RomManagerState::new(&db.lock().unwrap());
+        let theme = theme_engine.active().cloned().expect("no built-in theme loaded");
 
-        // Subscribe once to gamepad updates so controller input drives navigation.
+        // Controller input is translated into the same key names the keyboard uses,
+        // so every screen has exactly one input path.
         let subscription = cx.observe_global::<Gamepad>(|this, cx| {
             let (just_pressed, exit_requested, left_stick) = {
                 let gp = cx.global::<Gamepad>();
                 let s = gp.state();
                 (s.just_pressed.clone(), s.exit_requested, s.left_stick)
             };
-            let audio = cx.global::<AudioPlayer>();
 
-            match this.view {
-                View::Home => {
-                    let n = this.games.len();
-                    if n > 0 {
-                        for btn in &just_pressed {
-                            match btn {
-                                Button::DPadUp | Button::DPadLeft => {
-                                    audio.play_navigate();
-                                    this.focused = this.focused.saturating_sub(1);
-                                }
-                                Button::DPadDown | Button::DPadRight => {
-                                    audio.play_navigate();
-                                    this.focused = (this.focused + 1) % n;
-                                }
-                                Button::South | Button::Start => {
-                                    audio.play_select();
-                                    this.launch_focused();
-                                }
-                                Button::East | Button::Select => {
-                                    audio.play_back();
-                                    this.launching = None;
-                                }
-                                Button::Mode => {
-                                    audio.play_back();
-                                    this.view = View::QuickMenu;
-                                }
-                                _ => {}
-                            }
-                        }
-                        let stick_dir = if left_stick.1 < -STICK_DEADZONE {
-                            Some(StickDir::Up)
-                        } else if left_stick.1 > STICK_DEADZONE {
-                            Some(StickDir::Down)
-                        } else if left_stick.0 < -STICK_DEADZONE {
-                            Some(StickDir::Left)
-                        } else if left_stick.0 > STICK_DEADZONE {
-                            Some(StickDir::Right)
-                        } else {
-                            None
-                        };
-                        if let Some(dir) = stick_dir {
-                            if this.stick_dir != Some(dir) {
-                                audio.play_navigate();
-                                match dir {
-                                    StickDir::Up => this.focused = this.focused.saturating_sub(1),
-                                    StickDir::Down => this.focused = (this.focused + 1) % n,
-                                    StickDir::Left => this.focused = this.focused.saturating_sub(1),
-                                    StickDir::Right => this.focused = (this.focused + 1) % n,
-                                }
-                            }
-                        }
-                        this.stick_dir = stick_dir;
-                    }
+            let mut keys: Vec<&'static str> = Vec::new();
+            for btn in &just_pressed {
+                match btn {
+                    Button::DPadUp => keys.push("up"),
+                    Button::DPadDown => keys.push("down"),
+                    Button::DPadLeft => keys.push("left"),
+                    Button::DPadRight => keys.push("right"),
+                    Button::South | Button::Start => keys.push("enter"),
+                    Button::East => keys.push("escape"),
+                    Button::North => keys.push("y"),
+                    Button::Select | Button::Mode => keys.push("menu"),
+                    Button::LeftTrigger => keys.push("lb"),
+                    Button::RightTrigger => keys.push("rb"),
+                    _ => {}
                 }
-                View::QuickMenu => {
-                    for btn in &just_pressed {
-                        match btn {
-                            Button::DPadUp | Button::DPadLeft => {
-                                audio.play_navigate();
-                                this.quick_menu_state.move_focus(-1);
-                            }
-                            Button::DPadDown | Button::DPadRight => {
-                                audio.play_navigate();
-                                this.quick_menu_state.move_focus(1);
-                            }
-                            Button::South | Button::Start => {
-                                audio.play_select();
-                                if let Some(action) = this.quick_menu_state.activate() {
-                                    match action {
-                                        QuickAction::Close => {
-                                            this.view = View::Home;
-                                        }
-                                        QuickAction::ToggleSounds => {
-                                            this.quick_menu_state.config.ui_sounds =
-                                                !this.quick_menu_state.config.ui_sounds;
-                                            this.quick_menu_state =
-                                                QuickMenuState::new(&this.quick_menu_state.config);
-                                        }
-                                        QuickAction::ThemeNanoDark => {
-                                            this.quick_menu_state.config.theme = "Nano Dark".into();
-                                            this.quick_menu_state =
-                                                QuickMenuState::new(&this.quick_menu_state.config);
-                                        }
-                                        QuickAction::ThemeDracula => {
-                                            this.quick_menu_state.config.theme = "Dracula".into();
-                                            this.quick_menu_state =
-                                                QuickMenuState::new(&this.quick_menu_state.config);
-                                        }
-                                        QuickAction::ThemeCatppuccin => {
-                                            this.quick_menu_state.config.theme = "Catppuccin Mocha".into();
-                                            this.quick_menu_state =
-                                                QuickMenuState::new(&this.quick_menu_state.config);
-                                        }
-                                        QuickAction::ThemeNord => {
-                                            this.quick_menu_state.config.theme = "Nord".into();
-                                            this.quick_menu_state =
-                                                QuickMenuState::new(&this.quick_menu_state.config);
-                                        }
-                                        QuickAction::ThemeTokyoNight => {
-                                            this.quick_menu_state.config.theme = "Tokyo Night".into();
-                                            this.quick_menu_state =
-                                                QuickMenuState::new(&this.quick_menu_state.config);
-                                        }
-                                        QuickAction::ThemeGruvbox => {
-                                            this.quick_menu_state.config.theme = "Gruvbox Dark".into();
-                                            this.quick_menu_state =
-                                                QuickMenuState::new(&this.quick_menu_state.config);
-                                        }
-                                        QuickAction::CloudStatus => {
-                                            this.quick_menu_state.cloud_status = "Checking...".into();
-                                        }
-                                        QuickAction::ScanLibrary => {
-                                            this.quick_menu_state.cloud_status =
-                                                "Scanning IGDB...".into();
-                                            let db = this.db.clone();
-                                            let igdb = cx.global::<IgdbClient>().clone();
-                                            cx.spawn(move |_, cx: &mut AsyncApp| {
-                                                let _app = (&*cx).clone();
-                                                async move {
-                                                    let mut igdb = igdb;
-                                                    let conn = match db.lock() {
-                                                        Ok(c) => c,
-                                                        Err(_) => return,
-                                                    };
-                                                    let games = match database::load_games(&conn, None) {
-                                                        Ok(g) => g,
-                                                        Err(_) => return,
-                                                    };
-                                                    drop(conn);
+            }
+            let stick = if left_stick.1 < -STICK_DEADZONE {
+                Some(StickDir::Up)
+            } else if left_stick.1 > STICK_DEADZONE {
+                Some(StickDir::Down)
+            } else if left_stick.0 < -STICK_DEADZONE {
+                Some(StickDir::Left)
+            } else if left_stick.0 > STICK_DEADZONE {
+                Some(StickDir::Right)
+            } else {
+                None
+            };
+            if stick.is_some() && stick != this.stick_dir {
+                keys.push(match stick {
+                    Some(StickDir::Up) => "up",
+                    Some(StickDir::Down) => "down",
+                    Some(StickDir::Left) => "left",
+                    _ => "right",
+                });
+            }
+            this.stick_dir = stick;
 
-                                                    for game in games {
-                                                        let platform_id = match game.platform.as_str() {
-                                                            "PS2" => Some(8),
-                                                            "PSP" => Some(38),
-                                                            _ => None,
-                                                        };
-                                                        match igdb
-                                                            .search_games(&game.id, platform_id)
-                                                            .await
-                                                        {
-                                                            Ok(results) => {
-                                                                if let Some(best) =
-                                                                    results.into_iter().next()
-                                                                {
-                                                                     let cover_path =
-                                                                         if let Some(cover) = &best.cover
-                                                                         {
-                                                                             match crate::rom::igdb::
-                                                                                 download_cover_art(
-                                                                                     cover,
-                                                                                     &game.id,
-                                                                                     &std::path::Path::
-                                                                                         new("data"),
-                                                                                 )
-                                                                                 .await
-                                                                             {
-                                                                                 Ok(p) => {
-                                                                                     Some(
-                                                                                         p
-                                                                                             .to_string_lossy()
-                                                                                             .to_string(),
-                                                                                     )
-                                                                                 }
-                                                                                 Err(_) => None,
-                                                                             }
-                                                                         } else {
-                                                                             None
-                                                                         };
-                                                                     let conn =
-                                                                         match db.lock() {
-                                                                             Ok(c) => c,
-                                                                             Err(_) => continue,
-                                                                         };
-                                                                     let _ = conn.execute(
-                                                                         "UPDATE games SET igdb_id = ?1, title = ?2, summary = ?3, rating = ?4, cover_path = ?5 WHERE id = ?6",
-                                                                         rusqlite::params![
-                                                                             best.id,
-                                                                             best.title,
-                                                                             best.summary,
-                                                                             best.rating,
-                                                                             cover_path,
-                                                                             game.id
-                                                                         ],
-                                                                     );
-                                                                     drop(conn);
-                                                                }
-                                                            }
-                                                            Err(_) => continue,
-                                                        }
-                                                    }
-                                                }
-                                            })
-                                            .detach();
-                                        }
-                                        QuickAction::RomManager => {
-                                            this.view = View::RomManager;
-                                        }
-                                    }
-                                }
-                            }
-                            Button::East | Button::Select => {
-                                audio.play_back();
-                                this.view = View::Home;
-                            }
-                            Button::Mode => {
-                                audio.play_back();
-                                this.view = View::Home;
-                            }
-                            _ => {}
+            // While an emulator runs it owns the controller: only the exit chord counts.
+            if this.launching.is_none() {
+                for key in keys {
+                    {
+                        let audio = cx.global::<AudioPlayer>();
+                        match key {
+                            "enter" => audio.play_select(),
+                            "escape" | "menu" => audio.play_back(),
+                            _ => audio.play_navigate(),
                         }
                     }
-                }
-                View::Settings => {
-                    for btn in &just_pressed {
-                        match btn {
-                            Button::DPadUp | Button::DPadLeft => {
-                                audio.play_navigate();
-                                this.settings_state.move_focus(-1);
-                            }
-                            Button::DPadDown | Button::DPadRight => {
-                                audio.play_navigate();
-                                this.settings_state.move_focus(1);
-                            }
-                            Button::South | Button::Start => {
-                                audio.play_select();
-                                if let Some(action) = this.settings_state.activate() {
-                                    match action {
-                                        SettingsAction::Back => {
-                                            this.view = View::Home;
-                                        }
-                                        SettingsAction::SaveConfig => {
-                                            if let Ok(lock) = this.config.lock() {
-                                                let exe_dir = std::env::current_exe()
-                                                    .ok()
-                                                    .and_then(|p| p.parent().map(|p| p.to_path_buf()))
-                                                    .unwrap_or_default();
-                                                let config_path = exe_dir.join("data").join("nano.toml");
-                                                let _ = lock.save(&config_path);
-                                                this.settings_state.status = "Config saved".into();
-                                            }
-                                        }
-                                        SettingsAction::ToggleTheme => {
-                                            let next = {
-                                                let names = &this.settings_state.theme_names;
-                                                let current = &this.settings_state.rows[0].value;
-                                                let next_idx = names
-                                                    .iter()
-                                                    .position(|n| n == current)
-                                                    .map(|i| (i + 1) % names.len())
-                                                    .unwrap_or(0);
-                                                names[next_idx].clone()
-                                            };
-                                            this.settings_state.set_theme(&next);
-                                        }
-                                        SettingsAction::CloudProvider => {
-                                            this.settings_state.status =
-                                                "Cloud provider picker not yet wired".into();
-                                        }
-                                        SettingsAction::EmulatorPath => {
-                                            this.settings_state.status =
-                                                "Emulator path picker not yet wired".into();
-                                        }
-                                        SettingsAction::ToggleSounds => {
-                                            this.settings_state.ui_sounds =
-                                                !this.settings_state.ui_sounds;
-                                            audio.set_enabled(this.settings_state.ui_sounds);
-                                            this.settings_state.rows[3].value = if this.settings_state.ui_sounds {
-                                                "On".into()
-                                            } else {
-                                                "Off".into()
-                                            };
-                                            this.settings_state.status = format!(
-                                                "UI sounds: {}",
-                                                if this.settings_state.ui_sounds {
-                                                    "On"
-                                                } else {
-                                                    "Off"
-                                                }
-                                            );
-                                        }
-                                    }
-                                }
-                            }
-                            Button::East | Button::Select => {
-                                audio.play_back();
-                                this.view = View::Home;
-                            }
-                            Button::Mode => {
-                                audio.play_back();
-                                this.view = View::Home;
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                View::RomManager => {
-                    for btn in &just_pressed {
-                        match btn {
-                            Button::DPadUp | Button::DPadLeft => {
-                                audio.play_navigate();
-                                this.rom_manager_state.move_focus(-1);
-                            }
-                            Button::DPadDown | Button::DPadRight => {
-                                audio.play_navigate();
-                                this.rom_manager_state.move_focus(1);
-                            }
-                            Button::South | Button::Start => {
-                                audio.play_select();
-                                let n_games = this.rom_manager_state.games.len();
-                                if this.rom_manager_state.focused < n_games {
-                                    // Focused on a game row - no-op for now
-                                } else {
-                                    match this.rom_manager_state.focused - n_games {
-                                        0 => {
-                                            this.rom_manager_state.status =
-                                                "Import ROM not yet wired".into();
-                                        }
-                                        1 => {
-                                            this.rom_manager_state.status =
-                                                "Export .nanopack not yet wired".into();
-                                        }
-                                        2 => {
-                                            if let Some(game) =
-                                                this.rom_manager_state.focused_game().cloned()
-                                            {
-                                                let mut g = game;
-                                                match fix_match(&mut g, &this.db.lock().unwrap()) {
-                                                    Ok(serial) => {
-                                                        this
-                                                            .rom_manager_state
-                                                            .status = format!("Fixed match: {}", serial);
-                                                        this.rom_manager_state
-                                                            .refresh_games(&this.db.lock().unwrap());
-                                                        let db = this.db.clone();
-                                                        let igdb = cx.global::<IgdbClient>().clone();
-                                                        cx.spawn(move |_, cx: &mut AsyncApp| {
-                                                            let _app = (&*cx).clone();
-                                                            async move {
-                                                                let mut igdb = igdb;
-                                                                let _ =
-                                                                    crate::rom::bundler::
-                                                                        NanopackBundle::
-                                                                            enrich_with_igdb(
-                                                                                &serial,
-                                                                                db,
-                                                                                &mut igdb,
-                                                                            )
-                                                                        .await;
-                                                            }
-                                                        })
-                                                        .detach();
-                                                    }
-                                                    Err(e) => {
-                                                        this.rom_manager_state
-                                                            .status = format!("Fix match failed: {}", e);
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        3 => {
-                                            this.view = View::Home;
-                                        }
-                                        _ => {}
-                                    }
-                                }
-                            }
-                            Button::East | Button::Select => {
-                                audio.play_back();
-                                this.view = View::Home;
-                            }
-                            Button::Mode => {
-                                audio.play_back();
-                                this.view = View::Home;
-                            }
-                            _ => {}
-                        }
-                    }
+                    this.handle_key(key, cx);
                 }
             }
 
             if exit_requested {
                 if this.launch_handle.is_some() {
-                    // Exit chord during launch: kill the emulator and return to shell.
-                    if let Some(mut handle) = this.launch_handle.take() {
-                        handle.terminate();
-                        thread::spawn(move || {
-                            let _ = handle.wait();
-                        });
-                    }
-                    this.launching = None;
+                    this.stop_emulator();
                 } else {
                     cx.quit();
                 }
             }
 
             // Reap an emulator that exited on its own.
-            if let Some(handle) = this.launch_handle.as_mut() {
-                if handle.try_wait().is_some() {
-                    this.launching = None;
-                    this.launch_handle = None;
-                }
+            let exited = this
+                .launch_handle
+                .as_mut()
+                .map(|h| h.try_wait().is_some())
+                .unwrap_or(false);
+            if exited {
+                this.launch_handle = None;
+                this.launching = None;
+                this.reload_games();
             }
             cx.notify();
         });
 
-        Self {
+        let mut shell = Self {
+            theme_engine,
             theme,
             config,
             db,
+            data_dir,
             focus: cx.focus_handle(),
             games,
             focused: 0,
@@ -512,359 +196,509 @@ impl NanoShell {
             settings_state,
             quick_menu_state,
             rom_manager_state,
+            notice: String::new(),
             launching: None,
             launch_handle: None,
             stick_dir: None,
             subscription,
+        };
+        let initial = if THEMES.contains(&config_ref.theme.as_str()) {
+            config_ref.theme.clone()
+        } else {
+            THEMES[0].to_string()
+        };
+        shell.apply_theme(&initial);
+        shell.settings_state.status.clear();
+        shell
+    }
+
+    // ----- library -------------------------------------------------------
+
+    fn load_games(db: &Arc<Mutex<rusqlite::Connection>>, ribbon: usize) -> Vec<Game> {
+        let mut games = db
+            .lock()
+            .ok()
+            .and_then(|conn| database::load_games(&conn, platform_for_ribbon(ribbon)).ok())
+            .unwrap_or_default();
+        match ribbon {
+            1 => {
+                games.retain(|g| g.last_played_at.is_some());
+                games.sort_by(|a, b| b.last_played_at.cmp(&a.last_played_at));
+            }
+            4 => games.retain(|g| g.is_favorite),
+            _ => {}
+        }
+        games
+    }
+
+    fn reload_games(&mut self) {
+        self.games = Self::load_games(&self.db, self.ribbon);
+        if self.focused >= self.games.len() {
+            self.focused = self.games.len().saturating_sub(1);
         }
     }
 
-    fn load_games(db: &Arc<Mutex<rusqlite::Connection>>, platform: Option<&str>) -> Vec<Game> {
-        db.lock()
-            .ok()
-            .and_then(|conn| database::load_games(&conn, platform).ok())
-            .unwrap_or_default()
+    /// Refresh every list that shows the library after the database changed.
+    fn after_library_change(&mut self) {
+        self.reload_games();
+        if let Ok(conn) = self.db.lock() {
+            self.rom_manager_state.refresh_games(&conn);
+        }
     }
 
     fn set_ribbon(&mut self, index: usize) {
         self.ribbon = index % RIBBONS.len();
         self.focused = 0;
-        self.games = Self::load_games(&self.db, platform_for_ribbon(self.ribbon));
+        self.notice.clear();
+        self.games = Self::load_games(&self.db, self.ribbon);
+    }
+
+    fn move_game(&mut self, delta: isize) {
+        let n = self.games.len();
+        if n > 0 {
+            self.focused = (self.focused as isize + delta).rem_euclid(n as isize) as usize;
+        }
+    }
+
+    fn toggle_favorite(&mut self) {
+        let Some(game) = self.games.get(self.focused).cloned() else {
+            return;
+        };
+        let now_fav = !game.is_favorite;
+        let result = match self.db.lock() {
+            Ok(conn) => conn
+                .execute(
+                    "UPDATE games SET is_favorite = ?1 WHERE id = ?2",
+                    rusqlite::params![now_fav as i64, game.id],
+                )
+                .map_err(|e| e.to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+        match result {
+            Ok(_) => {
+                self.notice = format!(
+                    "{} {}",
+                    game.title,
+                    if now_fav { "added to Favorites" } else { "removed from Favorites" }
+                );
+                self.reload_games();
+                if let Some(pos) = self.games.iter().position(|g| g.id == game.id) {
+                    self.focused = pos;
+                }
+            }
+            Err(e) => self.notice = format!("Could not update favorite: {e}"),
+        }
     }
 
     fn launch_focused(&mut self) {
-        if let Some(game) = self.games.get(self.focused).cloned() {
-            let engine = registry::default_profiles()
-                .iter()
-                .find(|e| e.id == game.emulator_id)
-                .cloned();
-            if let Some(engine) = engine {
-                match runner::launch(&engine, &game.rom_path) {
-                    Ok(handle) => {
-                        self.launch_handle = Some(handle);
-                        self.launching = Some(game);
-                    }
-                    Err(err) => {
-                        eprintln!("failed to launch {}: {}", game.title, err);
-                    }
+        let Some(game) = self.games.get(self.focused).cloned() else {
+            self.notice = "Nothing to launch yet. Import a game in the ROM Manager.".into();
+            return;
+        };
+        let Some(engine) = registry::default_profiles()
+            .into_iter()
+            .find(|e| e.id == game.emulator_id)
+        else {
+            self.notice = format!("No emulator profile for '{}'", game.emulator_id);
+            return;
+        };
+        match runner::launch(&engine, &game.rom_path) {
+            Ok(handle) => {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(0);
+                if let Ok(conn) = self.db.lock() {
+                    let _ = conn.execute(
+                        "UPDATE games SET last_played_at = ?1 WHERE id = ?2",
+                        rusqlite::params![now, game.id],
+                    );
                 }
+                self.notice.clear();
+                self.launch_handle = Some(handle);
+                self.launching = Some(game);
+            }
+            Err(err) => {
+                self.notice = format!(
+                    "Could not start {} ({}): {}",
+                    engine.name, engine.exe_path, err
+                );
             }
         }
     }
+
+    // ----- settings helpers ---------------------------------------------
+
+    fn cfg(&self) -> NanoConfig {
+        self.config.lock().map(|c| c.clone()).unwrap_or_default()
+    }
+
+    fn apply_theme(&mut self, name: &str) {
+        let Some(index) = THEMES.iter().position(|n| *n == name) else {
+            return;
+        };
+        if self.theme_engine.set_active(index) {
+            if let Some(theme) = self.theme_engine.active().cloned() {
+                self.theme = theme;
+            }
+        }
+        if let Ok(mut cfg) = self.config.lock() {
+            cfg.theme = name.to_string();
+        }
+        self.settings_state.set_theme(name);
+        self.refresh_quick_menu(None);
+    }
+
+    fn set_sounds(&mut self, on: bool, cx: &mut Context<Self>) {
+        if let Ok(mut cfg) = self.config.lock() {
+            cfg.ui_sounds = on;
+        }
+        cx.global::<AudioPlayer>().set_enabled(on);
+        self.settings_state.ui_sounds = on;
+        self.settings_state.rows[3].value = if on { "On" } else { "Off" }.into();
+        self.settings_state.status = format!("UI sounds: {}", if on { "On" } else { "Off" });
+        self.refresh_quick_menu(Some(format!("UI sounds: {}", if on { "On" } else { "Off" })));
+    }
+
+    fn cycle_cloud_provider(&mut self) {
+        let current = self.cfg().cloud.provider;
+        let next = CLOUD_PROVIDERS
+            .iter()
+            .position(|p| *p == current)
+            .map(|i| (i + 1) % CLOUD_PROVIDERS.len())
+            .unwrap_or(0);
+        let next = CLOUD_PROVIDERS[next];
+        if let Ok(mut cfg) = self.config.lock() {
+            cfg.cloud.provider = next.to_string();
+        }
+        self.settings_state.cloud_config.provider = next.to_string();
+        self.settings_state.rows[1].value = next.to_string();
+        self.settings_state.status = format!("Cloud provider: {next} (press Save config to keep it)");
+        self.update_cloud_status();
+    }
+
+    fn update_cloud_status(&mut self) {
+        let provider = self.cfg().cloud.provider;
+        let provider = provider.trim();
+        self.quick_menu_state.cloud_status =
+            if provider.is_empty() || provider.eq_ignore_ascii_case("none") {
+                "Not configured".to_string()
+            } else {
+                format!("Provider {provider}")
+            };
+    }
+
+    /// Rebuild the quick menu from the current config, keeping focus and messages.
+    fn refresh_quick_menu(&mut self, status: Option<String>) {
+        let cfg = self.cfg();
+        let focused = self.quick_menu_state.focused;
+        let cloud = self.quick_menu_state.cloud_status.clone();
+        let old_status = self.quick_menu_state.status.clone();
+        self.quick_menu_state = QuickMenuState::new(&cfg);
+        self.quick_menu_state.focused = focused;
+        self.quick_menu_state.cloud_status = cloud;
+        self.quick_menu_state.status = status.unwrap_or(old_status);
+    }
+
+    // ----- actions -------------------------------------------------------
+
+    fn run_quick_action(&mut self, action: QuickAction, cx: &mut Context<Self>) {
+        match action {
+            QuickAction::Close => self.view = View::Home,
+            QuickAction::ToggleSounds => {
+                let on = !self.cfg().ui_sounds;
+                self.set_sounds(on, cx);
+            }
+            QuickAction::ThemeNanoDark => self.apply_theme("Nano Dark"),
+            QuickAction::ThemeDracula => self.apply_theme("Dracula"),
+            QuickAction::ThemeCatppuccin => self.apply_theme("Catppuccin Mocha"),
+            QuickAction::ThemeNord => self.apply_theme("Nord"),
+            QuickAction::ThemeTokyoNight => self.apply_theme("Tokyo Night"),
+            QuickAction::ThemeGruvbox => self.apply_theme("Gruvbox Dark"),
+            QuickAction::CloudStatus => {
+                self.update_cloud_status();
+                self.quick_menu_state.status = "Cloud status refreshed".into();
+            }
+            QuickAction::ScanLibrary => self.scan_library(cx),
+            QuickAction::RomManager => self.view = View::RomManager,
+        }
+    }
+
+    fn run_settings_action(&mut self, action: SettingsAction, cx: &mut Context<Self>) {
+        match action {
+            SettingsAction::Back => self.view = View::Home,
+            SettingsAction::SaveConfig => {
+                let path = self.data_dir.join("nano.toml");
+                let result = match self.config.lock() {
+                    Ok(cfg) => cfg.save(&path).map_err(|e| e.to_string()),
+                    Err(e) => Err(e.to_string()),
+                };
+                self.settings_state.status = match result {
+                    Ok(()) => format!("Saved to {}", path.display()),
+                    Err(e) => format!("Save failed: {e}"),
+                };
+            }
+            SettingsAction::ToggleTheme => {
+                let current = self.cfg().theme;
+                let next = THEMES
+                    .iter()
+                    .position(|n| *n == current)
+                    .map(|i| (i + 1) % THEMES.len())
+                    .unwrap_or(0);
+                self.apply_theme(THEMES[next]);
+            }
+            SettingsAction::CloudProvider => self.cycle_cloud_provider(),
+            SettingsAction::EmulatorPath => {
+                self.settings_state.status = emulator_report();
+            }
+            SettingsAction::ToggleSounds => {
+                let on = !self.settings_state.ui_sounds;
+                self.set_sounds(on, cx);
+            }
+        }
+    }
+
+    fn run_rom_action(&mut self, cx: &mut Context<Self>) {
+        let n_games = self.rom_manager_state.games.len();
+        let focused = self.rom_manager_state.focused;
+        if focused < n_games {
+            self.rom_manager_state.selected = focused;
+            let title = self.rom_manager_state.games[focused].title.clone();
+            self.rom_manager_state.status = format!("Selected {title}");
+            return;
+        }
+        match focused - n_games {
+            0 => self.import_nanopacks(),
+            1 => self.export_selected(),
+            2 => self.fix_match_selected(cx),
+            _ => self.view = View::Home,
+        }
+    }
+
+    /// Import every `.nanopack` found in `data/import`.
+    fn import_nanopacks(&mut self) {
+        let dir = self.data_dir.join("import");
+        let _ = fs::create_dir_all(&dir);
+        let files: Vec<PathBuf> = fs::read_dir(&dir)
+            .map(|rd| {
+                rd.filter_map(|e| e.ok())
+                    .map(|e| e.path())
+                    .filter(|p| {
+                        p.extension()
+                            .map(|x| x.eq_ignore_ascii_case("nanopack"))
+                            .unwrap_or(false)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if files.is_empty() {
+            self.rom_manager_state.status =
+                format!("No .nanopack files found. Drop them into {}", dir.display());
+            return;
+        }
+        let mut imported = 0;
+        let mut failures: Vec<String> = Vec::new();
+        if let Ok(conn) = self.db.lock() {
+            for file in &files {
+                match import_nanopack(file, &conn) {
+                    Ok(_) => {
+                        imported += 1;
+                        let _ = fs::rename(file, file.with_extension("nanopack.imported"));
+                    }
+                    Err(e) => failures.push(e),
+                }
+            }
+        }
+        self.after_library_change();
+        self.rom_manager_state.status = if failures.is_empty() {
+            format!("Imported {imported} game(s)")
+        } else {
+            format!("Imported {imported}, failed {}: {}", failures.len(), failures[0])
+        };
+    }
+
+    fn export_selected(&mut self) {
+        let Some(game) = self.rom_manager_state.focused_game().cloned() else {
+            self.rom_manager_state.status = "Select a game first".into();
+            return;
+        };
+        let dir = self.data_dir.join("exports");
+        let _ = fs::create_dir_all(&dir);
+        let safe: String = game
+            .title
+            .chars()
+            .map(|ch| if ch.is_alphanumeric() || ch == ' ' || ch == '-' { ch } else { '_' })
+            .collect();
+        let out = dir.join(format!("{}.nanopack", safe.trim()));
+        let result = match self.db.lock() {
+            Ok(conn) => export_nanopack(&game, &conn, &out),
+            Err(e) => Err(e.to_string()),
+        };
+        self.rom_manager_state.status = match result {
+            Ok(()) => format!("Exported to {}", out.display()),
+            Err(e) => format!("Export failed: {e}"),
+        };
+    }
+
+    fn fix_match_selected(&mut self, cx: &mut Context<Self>) {
+        let Some(mut game) = self.rom_manager_state.focused_game().cloned() else {
+            self.rom_manager_state.status = "Select a game first".into();
+            return;
+        };
+        let result = match self.db.lock() {
+            Ok(conn) => fix_match(&mut game, &conn),
+            Err(e) => Err(e.to_string()),
+        };
+        match result {
+            Ok(serial) => {
+                self.rom_manager_state.status = format!("Fixed match: {serial}");
+                self.after_library_change();
+                let db = self.db.clone();
+                let igdb = cx.global::<IgdbClient>().clone();
+                cx.spawn(move |this: WeakEntity<NanoShell>, cx: &mut AsyncApp| {
+                    let mut app = (&*cx).clone();
+                    async move {
+                        let mut igdb = igdb;
+                        let _ = NanopackBundle::enrich_with_igdb(&serial, db, &mut igdb).await;
+                        let _ = this.update(&mut app, |this, cx| {
+                            this.after_library_change();
+                            cx.notify();
+                        });
+                    }
+                })
+                .detach();
+            }
+            Err(e) => self.rom_manager_state.status = format!("Fix match failed: {e}"),
+        }
+    }
+
+    /// Fetch IGDB metadata for every registered game in the background.
+    fn scan_library(&mut self, cx: &mut Context<Self>) {
+        self.quick_menu_state.status = "Scanning library with IGDB...".into();
+        let db = self.db.clone();
+        let igdb = cx.global::<IgdbClient>().clone();
+        cx.spawn(move |this: WeakEntity<NanoShell>, cx: &mut AsyncApp| {
+            let mut app = (&*cx).clone();
+            async move {
+                let mut igdb = igdb;
+                let ids: Vec<String> = {
+                    let conn = db.lock().ok();
+                    conn.and_then(|c| database::load_games(&c, None).ok())
+                        .map(|games| games.into_iter().map(|g| g.id).collect())
+                        .unwrap_or_default()
+                };
+                let total = ids.len();
+                let mut updated = 0;
+                for id in &ids {
+                    if let Ok(Some(_)) =
+                        NanopackBundle::enrich_with_igdb(id, db.clone(), &mut igdb).await
+                    {
+                        updated += 1;
+                    }
+                }
+                let message = if total == 0 {
+                    "No games to scan".to_string()
+                } else {
+                    format!("Scan finished: {updated} of {total} games updated")
+                };
+                let _ = this.update(&mut app, |this, cx| {
+                    this.quick_menu_state.status = message;
+                    this.after_library_change();
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    // ----- input ---------------------------------------------------------
 
     fn handle_key(&mut self, key: &str, cx: &mut Context<Self>) {
         match self.view {
-            View::Home => {
-                match key {
-                    "right" => {
-                        if !self.games.is_empty() {
-                            self.focused = (self.focused + 1) % self.games.len();
-                        }
+            View::Home => match key {
+                "right" => self.move_game(1),
+                "left" => self.move_game(-1),
+                "down" | "rb" | "pagedown" => self.set_ribbon(self.ribbon + 1),
+                "up" | "lb" | "pageup" => self.set_ribbon(self.ribbon + RIBBONS.len() - 1),
+                "enter" => self.launch_focused(),
+                "y" | "f" => self.toggle_favorite(),
+                "menu" | "tab" => self.view = View::QuickMenu,
+                _ => return,
+            },
+            View::QuickMenu => match key {
+                "up" | "left" => self.quick_menu_state.move_focus(-1),
+                "down" | "right" => self.quick_menu_state.move_focus(1),
+                "enter" => {
+                    if let Some(action) = self.quick_menu_state.activate() {
+                        self.run_quick_action(action, cx);
                     }
-                    "left" => {
-                        self.focused = self.focused.saturating_sub(1);
-                    }
-                    "down" => self.set_ribbon(self.ribbon + 1),
-                    "up" => {
-                        self.set_ribbon(self.ribbon.saturating_sub(1));
-                    }
-                    "enter" => self.launch_focused(),
-                    "escape" => self.launching = None,
-                    _ => return,
                 }
-            }
-            View::QuickMenu => {
-                match key {
-                    "up" => self.quick_menu_state.move_focus(-1),
-                    "down" => self.quick_menu_state.move_focus(1),
-                    "enter" => {
-                        if let Some(action) = self.quick_menu_state.activate() {
-                            match action {
-                                QuickAction::Close => self.view = View::Home,
-                                QuickAction::ToggleSounds => {
-                                    self.quick_menu_state.config.ui_sounds =
-                                        !self.quick_menu_state.config.ui_sounds;
-                                    self.quick_menu_state =
-                                        QuickMenuState::new(&self.quick_menu_state.config);
-                                }
-                                QuickAction::ThemeNanoDark => {
-                                    self.quick_menu_state.config.theme = "Nano Dark".into();
-                                    self.quick_menu_state =
-                                        QuickMenuState::new(&self.quick_menu_state.config);
-                                }
-                                QuickAction::ThemeDracula => {
-                                    self.quick_menu_state.config.theme = "Dracula".into();
-                                    self.quick_menu_state =
-                                        QuickMenuState::new(&self.quick_menu_state.config);
-                                }
-                                QuickAction::ThemeCatppuccin => {
-                                    self.quick_menu_state.config.theme = "Catppuccin Mocha".into();
-                                    self.quick_menu_state =
-                                        QuickMenuState::new(&self.quick_menu_state.config);
-                                }
-                                QuickAction::ThemeNord => {
-                                    self.quick_menu_state.config.theme = "Nord".into();
-                                    self.quick_menu_state =
-                                        QuickMenuState::new(&self.quick_menu_state.config);
-                                }
-                                QuickAction::ThemeTokyoNight => {
-                                    self.quick_menu_state.config.theme = "Tokyo Night".into();
-                                    self.quick_menu_state =
-                                        QuickMenuState::new(&self.quick_menu_state.config);
-                                }
-                                QuickAction::ThemeGruvbox => {
-                                    self.quick_menu_state.config.theme = "Gruvbox Dark".into();
-                                    self.quick_menu_state =
-                                        QuickMenuState::new(&self.quick_menu_state.config);
-                                }
-                                QuickAction::CloudStatus => {
-                                    self.quick_menu_state.cloud_status = "Checking...".into();
-                                }
-                                QuickAction::ScanLibrary => {
-                                    self.quick_menu_state.cloud_status =
-                                        "Scanning IGDB...".into();
-                                    let db = self.db.clone();
-                                    let igdb = cx.global::<IgdbClient>().clone();
-                                    cx.spawn(move |_, cx: &mut AsyncApp| {
-                                        let _app = (&*cx).clone();
-                                        async move {
-                                            let mut igdb = igdb;
-                                            let conn = match db.lock() {
-                                                Ok(c) => c,
-                                                Err(_) => return,
-                                            };
-                                            let games =
-                                                match database::load_games(&conn, None) {
-                                                    Ok(g) => g,
-                                                    Err(_) => return,
-                                                };
-                                            drop(conn);
-
-                                            for game in games {
-                                                let platform_id =
-                                                    match game.platform.as_str() {
-                                                        "PS2" => Some(8),
-                                                        "PSP" => Some(38),
-                                                        _ => None,
-                                                    };
-                                                match igdb
-                                                    .search_games(&game.id, platform_id)
-                                                    .await
-                                                {
-                                                    Ok(results) => {
-                                                        if let Some(best) =
-                                                            results.into_iter().next()
-                                                        {
-                                                            let cover_path =
-                                                                if let Some(cover) = &best.cover
-                                                                {
-                                                                    match crate::rom::igdb::
-                                                                        download_cover_art(
-                                                                            cover,
-                                                                            &game.id,
-                                                                            &std::path::Path::
-                                                                                new("data"),
-                                                                        )
-                                                                        .await
-                                                                    {
-                                                                        Ok(p) => {
-                                                                            Some(
-                                                                                p
-                                                                                    .to_string_lossy()
-                                                                                    .to_string(),
-                                                                            )
-                                                                        }
-                                                                        Err(_) => None,
-                                                                    }
-                                                                } else {
-                                                                    None
-                                                                };
-                                                            let conn =
-                                                                match db.lock() {
-                                                                    Ok(c) => c,
-                                                                    Err(_) => continue,
-                                                                };
-                                                            let _ = conn.execute(
-                                                                "UPDATE games SET igdb_id = ?1, title = ?2, summary = ?3, rating = ?4, cover_path = ?5 WHERE id = ?6",
-                                                                rusqlite::params![
-                                                                    best.id,
-                                                                    best.title,
-                                                                    best.summary,
-                                                                    best.rating,
-                                                                    cover_path,
-                                                                    game.id
-                                                                ],
-                                                            );
-                                                            drop(conn);
-                                                        }
-                                                    }
-                                                    Err(_) => continue,
-                                                }
-                                            }
-                                        }
-                                    })
-                                    .detach();
-                                }
-                                QuickAction::RomManager => {
-                                    self.view = View::RomManager;
-                                }
-                            }
-                        }
+                "escape" | "menu" | "tab" => self.view = View::Home,
+                _ => return,
+            },
+            View::Settings => match key {
+                "up" | "left" => self.settings_state.move_focus(-1),
+                "down" | "right" => self.settings_state.move_focus(1),
+                "enter" => {
+                    if let Some(action) = self.settings_state.activate() {
+                        self.run_settings_action(action, cx);
                     }
-                    "escape" => self.view = View::Home,
-                    _ => return,
                 }
-            }
-            View::Settings => {
-                match key {
-                    "up" => self.settings_state.move_focus(-1),
-                    "down" => self.settings_state.move_focus(1),
-                    "enter" => {
-                        if let Some(action) = self.settings_state.activate() {
-                            match action {
-                                SettingsAction::Back => self.view = View::Home,
-                                SettingsAction::SaveConfig => {
-                                    if let Ok(lock) = self.config.lock() {
-                                        let exe_dir = std::env::current_exe()
-                                            .ok()
-                                            .and_then(|p| p.parent().map(|p| p.to_path_buf()))
-                                            .unwrap_or_default();
-                                        let config_path = exe_dir.join("data").join("nano.toml");
-                                        let _ = lock.save(&config_path);
-                                        self.settings_state.status = "Config saved".into();
-                                    }
-                                }
-                                SettingsAction::ToggleTheme => {
-                                    let next = {
-                                        let names = &self.settings_state.theme_names;
-                                        let current = &self.settings_state.rows[0].value;
-                                        let next_idx = names
-                                            .iter()
-                                            .position(|n| n == current)
-                                            .map(|i| (i + 1) % names.len())
-                                            .unwrap_or(0);
-                                        names[next_idx].clone()
-                                    };
-                                    self.settings_state.set_theme(&next);
-                                }
-                                SettingsAction::CloudProvider => {
-                                    self.settings_state.status =
-                                        "Cloud provider picker not yet wired".into();
-                                }
-                                SettingsAction::EmulatorPath => {
-                                    self.settings_state.status =
-                                        "Emulator path picker not yet wired".into();
-                                }
-                                SettingsAction::ToggleSounds => {
-                                    self.settings_state.ui_sounds =
-                                        !self.settings_state.ui_sounds;
-                                    self.settings_state.rows[3].value = if self.settings_state.ui_sounds {
-                                        "On".into()
-                                    } else {
-                                        "Off".into()
-                                    };
-                                    self.settings_state.status = format!(
-                                        "UI sounds: {}",
-                                        if self.settings_state.ui_sounds { "On" } else { "Off" }
-                                    );
-                                }
-                            }
-                        }
-                    }
-                    "escape" => self.view = View::Home,
-                    _ => return,
-                }
-            }
-            View::RomManager => {
-                match key {
-                    "up" => self.rom_manager_state.move_focus(-1),
-                    "down" => self.rom_manager_state.move_focus(1),
-                    "enter" => {
-                        let n_games = self.rom_manager_state.games.len();
-                        if self.rom_manager_state.focused < n_games {
-                            // Focused on a game row - no-op for now
-                        } else {
-                            match self.rom_manager_state.focused - n_games {
-                                0 => {
-                                    self.rom_manager_state.status =
-                                        "Import ROM not yet wired".into();
-                                }
-                                1 => {
-                                    self.rom_manager_state.status =
-                                        "Export .nanopack not yet wired".into();
-                                }
-                                        2 => {
-                                            if let Some(game) =
-                                                self.rom_manager_state.focused_game().cloned()
-                                            {
-                                                let mut g = game;
-                                                match fix_match(&mut g, &self.db.lock().unwrap()) {
-                                                    Ok(serial) => {
-                                                        self.rom_manager_state.status =
-                                                            format!("Fixed match: {}", serial);
-                                                        self
-                                                            .rom_manager_state
-                                                            .refresh_games(&self.db.lock().unwrap());
-                                                        let db = self.db.clone();
-                                                        let igdb =
-                                                            cx.global::<IgdbClient>().clone();
-                                                        cx.spawn(move |_, cx: &mut AsyncApp| {
-                                                            let _app = (&*cx).clone();
-                                                            async move {
-                                                                let mut igdb = igdb;
-                                                                let _ =
-                                                                    crate::rom::bundler::
-                                                                        NanopackBundle::
-                                                                            enrich_with_igdb(
-                                                                                &serial, db,
-                                                                                &mut igdb,
-                                                                            )
-                                                                        .await;
-                                                            }
-                                                        })
-                                                        .detach();
-                                                    }
-                                                    Err(e) => {
-                                                        self.rom_manager_state
-                                                            .status = format!("Fix match failed: {}", e);
-                                                    }
-                                                }
-                                            }
-                                        }
-                                3 => {
-                                    self.view = View::Home;
-                                }
-                                _ => {}
-                            }
-                        }
-                    }
-                    "escape" => self.view = View::Home,
-                    _ => return,
-                }
-            }
+                "escape" | "menu" => self.view = View::Home,
+                _ => return,
+            },
+            View::RomManager => match key {
+                "up" | "left" => self.rom_manager_state.move_focus(-1),
+                "down" | "right" => self.rom_manager_state.move_focus(1),
+                "enter" => self.run_rom_action(cx),
+                "escape" | "menu" => self.view = View::Home,
+                _ => return,
+            },
         }
         cx.notify();
     }
-}
 
-impl NanoShell {
     fn on_key(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        self.handle_key(ev.keystroke.key.as_str(), cx);
+        let key = ev.keystroke.key.as_str();
+        if self.launching.is_some() {
+            if key == "escape" {
+                self.stop_emulator();
+                cx.notify();
+            }
+            return;
+        }
+        self.handle_key(key, cx);
     }
 
-    /// Click on a quick menu item: focus it and run the same action as Enter.
+    /// Back to the home screen (Back buttons, closing overlays).
+    pub(crate) fn go_home(&mut self, cx: &mut Context<Self>) {
+        self.view = View::Home;
+        cx.notify();
+    }
+
+    /// Click on a cover tile: focus it, or launch if it already has focus.
+    pub(crate) fn tile_clicked(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.focused == index {
+            self.launch_focused();
+        } else {
+            self.focused = index;
+        }
+        cx.notify();
+    }
+
+    /// Click on a quick menu item: focus it and run it.
     pub(crate) fn quick_menu_click(&mut self, index: usize, cx: &mut Context<Self>) {
         self.quick_menu_state.focused = index;
         self.handle_key("enter", cx);
     }
 
-    /// Click on a settings row: focus it and run the same action as Enter.
+    /// Click on a settings row: focus it and run it.
     pub(crate) fn settings_click(&mut self, index: usize, cx: &mut Context<Self>) {
         self.settings_state.focused = index;
         self.handle_key("enter", cx);
     }
 
-    /// Click on a ROM manager row or action: focus it and run the same action as Enter.
+    /// Click on a ROM manager row or action: focus it and run it.
     pub(crate) fn rom_click(&mut self, index: usize, cx: &mut Context<Self>) {
         self.rom_manager_state.focused = index;
         self.handle_key("enter", cx);
@@ -879,6 +713,7 @@ impl NanoShell {
             });
         }
         self.launching = None;
+        self.reload_games();
     }
 }
 
@@ -925,26 +760,93 @@ impl NanoShell {
         cx: &mut Context<Self>,
         c: &crate::ui::theme::SemanticColorTokens,
     ) -> AnyElement {
-        let mut tabs = TabBar::new("ribbons").segmented().selected_index(self.ribbon);
+        // Top bar: brand, library ribbons, game count.
+        let mut ribbons = div().flex().gap_2();
         for (i, label) in RIBBONS.iter().enumerate() {
-            tabs = tabs.child(Tab::new().label(*label).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    this.set_ribbon(i);
-                    cx.notify();
-                },
-            )));
+            ribbons = ribbons.child(
+                pill_button(("ribbon", i), *label, i == self.ribbon, c, cx).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.set_ribbon(i);
+                        cx.notify();
+                    }),
+                ),
+            );
         }
+        let top = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .px_8()
+            .py_4()
+            .child(
+                div()
+                    .text_2xl()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(hex(&c.accent_primary))
+                    .child("NANO"),
+            )
+            .child(ribbons)
+            .child(
+                div()
+                    .text_color(hex(&c.text_secondary))
+                    .child(format!("{} games", self.games.len())),
+            );
 
-        let mut games_list = div().flex().flex_col().gap_2();
-        if self.games.is_empty() {
-            games_list = games_list.child(Label::new(
-                "No games in library. Import a ROM or scan a folder.",
-            ));
+        let n = self.games.len();
+        let stage: AnyElement = if n == 0 {
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_4()
+                .child(
+                    div()
+                        .text_2xl()
+                        .font_weight(FontWeight::BOLD)
+                        .child(if self.ribbon == 4 {
+                            "No favorites yet"
+                        } else if self.ribbon == 1 {
+                            "Nothing played yet"
+                        } else {
+                            "Your library is empty"
+                        }),
+                )
+                .child(
+                    div()
+                        .text_color(hex(&c.text_secondary))
+                        .child("Import games with the ROM Manager to see them here."),
+                )
+                .child(
+                    primary_button("empty-roms", "Open ROM Manager", c, cx).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.view = View::RomManager;
+                            cx.notify();
+                        }),
+                    ),
+                )
+                .into_any_element()
         } else {
-            for (i, game) in self.games.iter().enumerate() {
-                games_list = games_list.child(components::game_card(
+            // Show a window of tiles around the focused one so the row always fits.
+            let visible = 6usize;
+            let start = self
+                .focused
+                .saturating_sub(2)
+                .min(n.saturating_sub(visible));
+            let end = (start + visible).min(n);
+            let mut row = div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap_4()
+                .h(px(330.))
+                .w_full()
+                .overflow_hidden();
+            for i in start..end {
+                row = row.child(components::game_card(
                     components::GameCardProps {
-                        game: game.clone(),
+                        game: self.games[i].clone(),
                         focused: i == self.focused,
                         index: i,
                     },
@@ -952,38 +854,121 @@ impl NanoShell {
                     cx,
                 ));
             }
-        }
 
-        let hint = if self.games.is_empty() {
-            "Nothing to play yet".to_string()
-        } else {
-            format!("{} games · {}", self.games.len(), RIBBONS[self.ribbon])
+            let game = self.games[self.focused].clone();
+            let mut meta: Vec<String> = vec![game.platform.clone()];
+            if let Some(year) = game.release_year {
+                meta.push(year.to_string());
+            }
+            if let Some(rating) = game.rating {
+                meta.push(format!("★ {rating:.0}"));
+            }
+            if game.playtime_seconds > 0 {
+                meta.push(format!("{} min played", game.playtime_seconds / 60));
+            }
+            let fav_label = if game.is_favorite { "★  Favorited" } else { "☆  Favorite" };
+
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_4()
+                .child(row)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_3xl()
+                                .font_weight(FontWeight::BOLD)
+                                .child(game.title.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_color(hex(&c.text_secondary))
+                                .child(meta.join("  ·  ")),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap_3()
+                        .child(primary_button("play", "▶  Play", c, cx).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.launch_focused();
+                                cx.notify();
+                            },
+                        )))
+                        .child(pill_button("fav", fav_label, game.is_favorite, c, cx).h(px(52.)).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.toggle_favorite();
+                                cx.notify();
+                            }),
+                        )),
+                )
+                .into_any_element()
         };
 
         div()
             .size_full()
             .flex()
             .flex_col()
-            .gap_4()
-            .p_8()
-            .child(Label::new("Nano"))
-            .child(tabs)
+            .child(top)
+            .child(stage)
             .child(
                 div()
-                    .id("games-scroll")
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .child(games_list),
+                    .h(px(32.))
+                    .px_8()
+                    .text_color(hex(&c.accent_primary))
+                    .child(self.notice.clone()),
             )
-            .child(Label::new(hint))
             .child(components::action_bar(c, cx))
             .into_any_element()
     }
 }
 
+/// Report whether the supported emulators can be found.
+fn emulator_report() -> String {
+    registry::default_profiles()
+        .iter()
+        .map(|e| {
+            format!(
+                "{}: {}",
+                e.name,
+                if exe_available(&e.exe_path) { "found" } else { "not found (add it to PATH)" }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("   ·   ")
+}
+
+fn exe_available(name: &str) -> bool {
+    let path = Path::new(name);
+    if path.is_absolute() {
+        return path.exists();
+    }
+    let in_path = std::env::var_os("PATH")
+        .map(|paths| std::env::split_paths(&paths).any(|dir| dir.join(name).exists()))
+        .unwrap_or(false);
+    in_path || std::env::current_dir().map(|d| d.join(name).exists()).unwrap_or(false)
+}
+
 pub fn run() {
     let engine = ThemeEngine::load_builtin();
-    let theme = engine.active().cloned().expect("no built-in theme loaded");
+    assert!(engine.active().is_some(), "no built-in theme loaded");
+
+    // IGDB and cloud code use reqwest, which needs a Tokio runtime. GPUI polls our
+    // futures on the main thread, so keep a runtime alive and entered for the whole run.
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("failed to start async runtime");
+    let _runtime_guard = runtime.enter();
 
     let exe_dir = std::env::current_exe()
         .ok()
@@ -1011,11 +996,15 @@ pub fn run() {
         .expect("failed to open nano.db");
     let db = Arc::new(Mutex::new(conn));
 
+    let shell_data_dir = data_dir.clone();
+    let mut engine = Some(engine);
     gpui_kit::application().run(move |cx: &mut App| {
         // Initialize the GPUI Kit layers (component library, theme) before any window.
         gpui_kit::init(cx);
         cx.set_global(Gamepad::new());
-        cx.set_global(AudioPlayer::new());
+        let audio = AudioPlayer::new();
+        audio.set_enabled(config.lock().map(|c| c.ui_sounds).unwrap_or(false));
+        cx.set_global(audio);
         let twitch_cfg = {
             let lock = config.lock().ok();
             lock.as_deref()
@@ -1047,10 +1036,11 @@ pub fn run() {
         };
         eprintln!("nano: opening window (1280x720)");
         let window_ctx = gpui_kit::open_window(options, cx, move |_, cx| {
-            let theme = theme.clone();
+            let engine = engine.take().expect("shell is built once");
             let config = config.clone();
             let db = db.clone();
-            cx.new(|cx| NanoShell::new(theme, config, db, cx))
+            let data_dir = shell_data_dir.clone();
+            cx.new(|cx| NanoShell::new(engine, config, db, data_dir, cx))
         });
         eprintln!("nano: activating");
         cx.activate(true);

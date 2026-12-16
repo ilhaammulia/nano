@@ -5,12 +5,12 @@ use crate::core::database;
 use crate::core::models::Game;
 use crate::rom::bundler::NanopackBundle;
 use crate::rom::scanner::extract_serial;
-use crate::ui::components::buttons::{hex, nano_button};
+use crate::ui::components::buttons::{hex, row_button};
+use crate::ui::components::steam::{footer, screen_header, status_line};
 use crate::ui::NanoShell;
-use gpui_kit::component::label::Label;
 use gpui_kit::prelude::*;
 use gpui_kit::Context;
-use gpui_kit::div;
+use gpui_kit::{div, px, AnyElement};
 
 
 /// What happens when a row or action is activated.
@@ -34,6 +34,8 @@ pub struct RomManagerRow {
 pub struct RomManagerState {
     pub games: Vec<Game>,
     pub focused: usize,
+    /// Game the Export / Fix Match actions apply to.
+    pub selected: usize,
     pub show_add_dialog: bool,
     pub status: String,
 }
@@ -44,13 +46,14 @@ impl RomManagerState {
         Self {
             games,
             focused: 0,
+            selected: 0,
             show_add_dialog: false,
             status: String::new(),
         }
     }
 
     pub fn focused_game(&self) -> Option<&Game> {
-        self.games.get(self.focused)
+        self.games.get(self.selected)
     }
 
     pub fn move_focus(&mut self, delta: isize) {
@@ -64,8 +67,11 @@ impl RomManagerState {
 
     pub fn refresh_games(&mut self, db: &rusqlite::Connection) {
         self.games = database::load_games(db, None).unwrap_or_default();
-        if self.focused >= self.games.len() {
-            self.focused = self.games.len().saturating_sub(1);
+        if self.focused >= self.games.len() + 4 {
+            self.focused = 0;
+        }
+        if self.selected >= self.games.len() {
+            self.selected = self.games.len().saturating_sub(1);
         }
     }
 }
@@ -75,6 +81,7 @@ impl Default for RomManagerState {
         Self {
             games: Vec::new(),
             focused: 0,
+            selected: 0,
             show_add_dialog: false,
             status: String::new(),
         }
@@ -82,6 +89,7 @@ impl Default for RomManagerState {
 }
 
 /// Render the ROM manager view as a fullscreen panel.
+/// Render the ROM manager: registered games on the left, actions on the right.
 pub fn rom_manager_view(
     state: &RomManagerState,
     c: &crate::ui::theme::SemanticColorTokens,
@@ -93,28 +101,45 @@ pub fn rom_manager_view(
         .iter()
         .enumerate()
         .map(|(i, game)| {
-            let label = format!("{}  ·  {}  ·  {}", game.title, game.platform, game.id);
-            nano_button(("rom-game", i), label, i == state.focused, c, cx)
-                .w_full()
+            row_button(
+                ("rom-game", i),
+                game.title.clone(),
+                if i == state.selected {
+                    format!("{}  ·  selected", game.platform)
+                } else {
+                    game.platform.clone()
+                },
+                i == state.focused,
+                c,
+                cx,
+            )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.rom_click(i, cx);
                 }))
         })
         .collect();
 
+    let list: AnyElement = if rows.is_empty() {
+        div()
+            .text_color(hex(&c.text_secondary))
+            .child("No games registered yet. Use Import to add .nanopack files.")
+            .into_any_element()
+    } else {
+        div().flex().flex_col().gap_2().children(rows).into_any_element()
+    };
+
     let action_labels = [
-        ("Import ROM", "Add a game file to the library"),
-        ("Export .nanopack", "Export game + saves to archive"),
-        ("Fix Match (serial)", "Re-scan ROM serial from disc"),
-        ("Back", "Return to home"),
+        ("Import", "from data/import"),
+        ("Export", "selected game"),
+        ("Fix Match", "re-read serial"),
+        ("Back", ""),
     ];
     let actions: Vec<_> = action_labels
         .iter()
         .enumerate()
         .map(|(i, (label, hint))| {
             let index = n_games + i;
-            nano_button(("rom-action", i), format!("{}  ·  {}", label, hint), state.focused == index, c, cx)
-                .w_full()
+            row_button(("rom-action", i), *label, *hint, state.focused == index, c, cx)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.rom_click(index, cx);
                 }))
@@ -126,24 +151,49 @@ pub fn rom_manager_view(
         .bg(hex(&c.bg_base))
         .flex()
         .flex_col()
-        .p_8()
-        .gap_4()
-        .child(Label::new("ROM Manager"))
-        .child(Label::new("Registered Games"))
-        .child(div().flex().flex_col().gap_2().children(rows))
-        .child(Label::new(state.status.clone()))
-        .child(Label::new("Actions"))
-        .child(div().flex().flex_col().gap_2().children(actions))
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .px_8()
+                .pt_6()
+                .child(screen_header("ROM Manager", c, cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .gap_8()
+                        .child(
+                            div()
+                                .id("rom-list")
+                                .flex_1()
+                                .overflow_y_scroll()
+                                .child(list),
+                        )
+                        .child(
+                            div()
+                                .w(px(380.))
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .children(actions),
+                        ),
+                )
+                .child(status_line(&state.status, c)),
+        )
+        .child(footer(&[("A", "Select"), ("B", "Back"), ("↑↓", "Navigate")], c))
 }
 
 /// Fix the match for a game by re-extracting its serial from the ROM file.
 pub fn fix_match(game: &mut Game, db: &rusqlite::Connection) -> Result<String, String> {
     let serial = extract_serial(&game.rom_path)
         .ok_or_else(|| "No serial found in ROM file".to_string())?;
+    let old_id = game.id.clone();
     game.id = serial.clone();
     db.execute(
         "UPDATE games SET id = ?1 WHERE id = ?2",
-        rusqlite::params![&serial, &game.id],
+        rusqlite::params![&serial, &old_id],
     )
     .map_err(|e| format!("DB error: {}", e))?;
     Ok(serial)

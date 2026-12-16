@@ -2,12 +2,12 @@
 //! Controller-navigable list of setting rows with live theme preview.
 
 use crate::core::config::{CloudConfig, NanoConfig, TwitchConfig};
-use crate::ui::components::buttons::{hex, nano_button};
+use crate::ui::components::buttons::{hex, row_button};
+use crate::ui::components::steam::{footer, screen_header, status_line};
 use crate::ui::NanoShell;
-use gpui_kit::component::label::Label;
 use gpui_kit::prelude::*;
 use gpui_kit::Context;
-use gpui_kit::div;
+use gpui_kit::{div, px};
 
 
 /// A single settings row.
@@ -130,9 +130,7 @@ pub fn settings_view(
         .iter()
         .enumerate()
         .map(|(i, row)| {
-            let label = format!("{}:  {}", row.label, row.value);
-            nano_button(("set", i), label, i == state.focused, c, cx)
-                .w_full()
+            row_button(("set", i), row.label.clone(), row.value.clone(), i == state.focused, c, cx)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings_click(i, cx);
                 }))
@@ -144,11 +142,28 @@ pub fn settings_view(
         .bg(hex(&c.bg_base))
         .flex()
         .flex_col()
-        .p_8()
-        .gap_4()
-        .child(Label::new("Settings"))
-        .child(div().flex().flex_col().gap_2().children(rows))
-        .child(Label::new(state.status.clone()))
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .px_8()
+                .pt_6()
+                .child(screen_header("Settings", c, cx))
+                .child(
+                    div()
+                        .id("settings-list")
+                        .w(px(720.))
+                        .flex_1()
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .children(rows),
+                )
+                .child(status_line(&state.status, c)),
+        )
+        .child(footer(&[("A", "Change"), ("B", "Back"), ("↑↓", "Navigate")], c))
 }
 
 impl Default for SettingsState {

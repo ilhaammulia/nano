@@ -2,12 +2,12 @@
 //! Offers theme hot-swap, SFX toggle, cloud status, and manual library scan.
 
 use crate::core::config::NanoConfig;
-use crate::ui::components::buttons::{hex, nano_button};
+use crate::ui::components::buttons::{hex, row_button};
+use crate::ui::components::steam::{hint_row, status_line};
 use crate::ui::NanoShell;
-use gpui_kit::component::label::Label;
 use gpui_kit::prelude::*;
 use gpui_kit::Context;
-use gpui_kit::{div, px};
+use gpui_kit::{div, px, FontWeight};
 
 
 /// A quick menu item.
@@ -41,6 +41,7 @@ pub struct QuickMenuState {
     pub focused: usize,
     pub config: NanoConfig,
     pub cloud_status: String,
+    pub status: String,
 }
 
 impl QuickMenuState {
@@ -108,6 +109,7 @@ impl QuickMenuState {
             focused: 0,
             config: config.clone(),
             cloud_status: "Offline".into(),
+            status: String::new(),
         }
     }
 
@@ -133,7 +135,8 @@ impl QuickMenuState {
     }
 }
 
-/// Render the quick menu as a slide-over panel.
+/// Render the quick menu as a SteamOS-style side panel on the right. The dimmed
+/// area on the left closes it.
 pub fn quick_menu_view(
     state: &QuickMenuState,
     c: &crate::ui::theme::SemanticColorTokens,
@@ -144,9 +147,9 @@ pub fn quick_menu_view(
         .iter()
         .enumerate()
         .map(|(i, item)| {
-            let label = format!("{}  ·  {}", item.label, item.subtitle);
-            nano_button(("qm", i), label, i == state.focused, c, cx)
-                .w_full()
+            let active_theme = item.subtitle == "Theme" && item.label == state.config.theme;
+            let detail = if active_theme { "Active".to_string() } else { item.subtitle.clone() };
+            row_button(("qm", i), item.label.clone(), detail, i == state.focused, c, cx)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.quick_menu_click(i, cx);
                 }))
@@ -154,28 +157,54 @@ pub fn quick_menu_view(
         .collect();
 
     div()
+        .id("quick-menu")
+        .occlude()
         .size_full()
         .absolute()
         .top_0()
         .left_0()
-        .bg(hex(&c.bg_overlay))
         .flex()
-        .items_center()
-        .justify_center()
         .child(
             div()
-                .w(px(420.))
+                .id("quick-menu-dim")
+                .flex_1()
+                .h_full()
+                .bg(hex(&c.bg_overlay))
+                .on_click(cx.listener(|this, _, _, cx| this.go_home(cx))),
+        )
+        .child(
+            div()
+                .w(px(460.))
+                .h_full()
                 .bg(hex(&c.bg_elevated))
-                .rounded(px(12.))
-                .border_2()
-                .border_color(hex(&c.focus_ring))
                 .flex()
                 .flex_col()
                 .p_6()
                 .gap_3()
-                .child(Label::new("Quick Access"))
-                .child(Label::new(format!("Cloud: {}", state.cloud_status)))
-                .child(div().flex().flex_col().gap_2().children(items)),
+                .child(
+                    div()
+                        .text_2xl()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(hex(&c.text_primary))
+                        .child("Quick Access"),
+                )
+                .child(
+                    div()
+                        .text_color(hex(&c.text_secondary))
+                        .child(format!("Cloud: {}", state.cloud_status)),
+                )
+                .child(
+                    div()
+                        .id("quick-menu-list")
+                        .flex_1()
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .children(items),
+                )
+                .child(status_line(&state.status, c))
+                .child(hint_row(&[("A", "Select"), ("B", "Close")], c)),
         )
 }
 

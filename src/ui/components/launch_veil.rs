@@ -1,6 +1,6 @@
-//! Launch veil shown while an emulator starts, with a button to stop it.
+//! Launch veil shown while an emulator runs, with a button to stop it.
 
-use crate::ui::components::buttons::{hex, nano_button};
+use crate::ui::components::buttons::{hex, primary_button};
 use crate::ui::NanoShell;
 use gpui_kit::prelude::*;
 use gpui_kit::{div, Context, FontWeight, SharedString};
@@ -12,27 +12,38 @@ pub fn launch_veil(
 ) -> impl IntoElement {
     div()
         .id("launch-veil")
+        .occlude()
         .size_full()
         .absolute()
         .top_0()
         .left_0()
-        .bg(hex(&c.bg_overlay))
+        .bg(hex(&c.bg_base))
         .flex()
         .flex_col()
         .items_center()
         .justify_center()
-        .gap_3()
+        .gap_4()
         .text_color(hex(&c.text_primary))
-        .child(div().text_2xl().font_weight(FontWeight::BOLD).child("Launching"))
-        .child(div().text_lg().child(SharedString::from(title.to_string())))
+        .child(
+            div()
+                .text_color(hex(&c.accent_primary))
+                .font_weight(FontWeight::BOLD)
+                .child("NOW LAUNCHING"),
+        )
+        .child(
+            div()
+                .text_3xl()
+                .font_weight(FontWeight::BOLD)
+                .child(SharedString::from(title.to_string())),
+        )
         .child(
             div()
                 .text_color(hex(&c.text_secondary))
                 .text_sm()
-                .child("Stop the emulator and return to Nano, or use Guide + Start (or L3 + R3)"),
+                .child("Return to Nano with Guide + Start (or L3 + R3), or use the button"),
         )
         .child(
-            nano_button("veil-stop", "Stop emulator", true, c, cx).on_click(cx.listener(
+            primary_button("veil-stop", "Stop emulator", c, cx).on_click(cx.listener(
                 |this, _, _, cx| {
                     this.stop_emulator();
                     cx.notify();
