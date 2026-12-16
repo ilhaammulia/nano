@@ -4,6 +4,7 @@
 // Phases 1-4 are scaffolded but not all wired into the UI yet. Keep this allow
 // until each module is connected; remove it then to surface real dead code.
 #![allow(dead_code)]
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod core;
 mod emulator;
