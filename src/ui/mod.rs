@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use crate::core::database;
 use crate::core::models::Game;
+use crate::emulator::{registry, runner};
 use crate::input::gamepad::{Button, Gamepad};
+use std::thread;
 use gpui::{
     div, prelude::*, px, rgba, App, AsyncApp, Bounds, Context, Div, Entity, FocusHandle, Focusable,
     KeyDownEvent, Rgba, SharedString, Subscription, Window, WindowBounds, WindowOptions, size,
@@ -46,6 +48,7 @@ pub struct NanoShell {
     focused: usize,
     ribbon: usize,
     launching: Option<Game>,
+    launch_handle: Option<runner::LaunchHandle>,
     stick_dir: Option<StickDir>,
     subscription: Subscription,
 }
@@ -105,10 +108,25 @@ impl NanoShell {
                 this.stick_dir = stick_dir;
             }
             if exit_requested {
-                if this.launching.is_some() {
+                if this.launch_handle.is_some() {
+                    // Exit chord during launch: kill the emulator and return to shell.
+                    if let Some(mut handle) = this.launch_handle.take() {
+                        handle.terminate();
+                        thread::spawn(move || {
+                            let _ = handle.wait();
+                        });
+                    }
                     this.launching = None;
                 } else {
                     cx.quit();
+                }
+            }
+
+            // Reap an emulator that exited on its own.
+            if let Some(handle) = this.launch_handle.as_mut() {
+                if handle.try_wait().is_some() {
+                    this.launching = None;
+                    this.launch_handle = None;
                 }
             }
             cx.notify();
@@ -122,6 +140,7 @@ impl NanoShell {
             focused: 0,
             ribbon: 0,
             launching: None,
+            launch_handle: None,
             stick_dir: None,
             subscription,
         }
@@ -142,7 +161,21 @@ impl NanoShell {
 
     fn launch_focused(&mut self) {
         if let Some(game) = self.games.get(self.focused).cloned() {
-            self.launching = Some(game);
+            let engine = registry::default_profiles()
+                .iter()
+                .find(|e| e.id == game.emulator_id)
+                .cloned();
+            if let Some(engine) = engine {
+                match runner::launch(&engine, &game.rom_path) {
+                    Ok(handle) => {
+                        self.launch_handle = Some(handle);
+                        self.launching = Some(game);
+                    }
+                    Err(err) => {
+                        eprintln!("failed to launch {}: {}", game.title, err);
+                    }
+                }
+            }
         }
     }
 
