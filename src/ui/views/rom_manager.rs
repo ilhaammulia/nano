@@ -138,7 +138,7 @@ pub fn rom_manager_view(
         ("Add Folder", "scan a whole folder"),
         ("Import", "from data/import"),
         ("Export", "selected game"),
-        ("Fix Match", "re-read serial"),
+        ("Fix Match", "update all games"),
         ("Back", ""),
     ];
     let actions: Vec<_> = action_labels

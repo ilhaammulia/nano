@@ -25,6 +25,7 @@ pub enum SettingsAction {
     CloudProvider,
     EmulatorPath,
     ToggleSounds,
+    Discord,
     SaveConfig,
     Back,
 }
@@ -72,6 +73,11 @@ impl SettingsState {
                 label: "UI sounds".into(),
                 value: if config.ui_sounds { "On" } else { "Off" }.into(),
                 action: SettingsAction::ToggleSounds,
+            },
+            SettingsRow {
+                label: "Discord status".into(),
+                value: if config.discord.client_id.trim().is_empty() { "Off" } else { "On" }.into(),
+                action: SettingsAction::Discord,
             },
             SettingsRow {
                 label: "Save config".into(),

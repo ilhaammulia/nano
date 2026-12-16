@@ -89,6 +89,21 @@ impl RawgClient {
         if let Some(first) = games.first_mut() {
             if let Ok(d) = self.get_json::<RawgDetail>(&format!("/games/{}", first.id), &[]).await {
                 first.summary = d.description_raw.filter(|t| !t.trim().is_empty());
+                if first.cover.is_none() {
+                    first.cover = d
+                        .background_image
+                        .or(d.background_image_additional)
+                        .map(|url| RawgImage { url });
+                }
+            }
+            // Older console games often have no background picture: use a screenshot.
+            if first.cover.is_none() {
+                if let Ok(shots) = self
+                    .get_json::<RawgShots>(&format!("/games/{}/screenshots", first.id), &[])
+                    .await
+                {
+                    first.cover = shots.results.into_iter().next().map(|s| RawgImage { url: s.image });
+                }
             }
         }
         Ok(games)
@@ -116,6 +131,19 @@ struct RawgHit {
 #[derive(Deserialize)]
 struct RawgDetail {
     description_raw: Option<String>,
+    background_image: Option<String>,
+    background_image_additional: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawgShots {
+    #[serde(default)]
+    results: Vec<RawgShot>,
+}
+
+#[derive(Deserialize)]
+struct RawgShot {
+    image: String,
 }
 
 /// "God_of_War_(USA) [v1.0]" -> "God of War". Removes bracketed tags and characters that
@@ -230,12 +258,13 @@ pub async fn download_cover_art(
 ) -> Result<std::path::PathBuf, RawgError> {
     let resp = Client::new()
         .get(&image.url)
+        .header("User-Agent", "Nano-Launcher")
         .send()
         .await
         .map_err(RawgError::Http)?;
 
     if !resp.status().is_success() {
-        return Err(RawgError::NotFound);
+        return Err(RawgError::Api(format!("cover download failed ({})", resp.status())));
     }
 
     let media_dir = cache_dir.join("media").join(game_id);

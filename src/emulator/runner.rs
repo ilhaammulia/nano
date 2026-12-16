@@ -44,6 +44,17 @@ pub fn launch(engine: &EmulatorEngine, rom_path: &str) -> io::Result<LaunchHandl
         return Err(io::Error::new(io::ErrorKind::NotFound, format!("game file not found: {rom_path}")));
     }
 
+    // PPSSPP keeps saves and save states beside the program when a `memstick` folder exists.
+    if let Some(dir) = std::path::Path::new(&engine.exe_path).parent() {
+        let is_ppsspp = std::path::Path::new(&engine.exe_path)
+            .file_stem()
+            .map(|n| n.to_string_lossy().to_lowercase().contains("ppsspp"))
+            .unwrap_or(false);
+        if is_ppsspp && dir.is_dir() {
+            let _ = std::fs::create_dir_all(dir.join("memstick"));
+        }
+    }
+
     let mut cmd = Command::new(&engine.exe_path);
     for token in engine.launch_args.split_whitespace() {
         if token == "{rom_path}" {

@@ -35,3 +35,6 @@ nano.toml
 *.nanopack
 
 #git co-author trailer (optional)
+# Nano server build output and saves
+server/target/
+nano-data/

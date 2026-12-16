@@ -2,23 +2,25 @@ name = "Nano Dark"
 author = "Nano"
 is_dark = true
 
-# Palette taken from the Nano logo: deep indigo slate, violet to pink glow, cyan rim light.
+# Railway-style "cosmic midnight": near-black violet page, slightly lighter surfaces,
+# 1px borders for depth, muted lilac for the main action and bright violet for focus.
 [colors]
-bg_base = "#12101F"
-bg_elevated = "#2A2547"
-bg_surface = "#1E1A34"
-bg_overlay = "#12101FCC"
-text_primary = "#F5F3FF"
-text_secondary = "#B4ADD6"
-text_muted = "#7C76A0"
-accent_primary = "#A78BFA"
-accent_secondary = "#F472B6"
-focus_ring = "#67E8F9"
-status_success = "#86EFAC"
-status_warning = "#FDE68A"
-status_danger = "#FB7185"
+bg_base = "#13111C"
+bg_elevated = "#22202B"
+bg_surface = "#1A191F"
+bg_overlay = "#13111CCC"
+text_primary = "#F7F7F8"
+text_secondary = "#A1A0AB"
+text_muted = "#868593"
+accent_primary = "#553F83"
+accent_secondary = "#A05FCF"
+focus_ring = "#A05FCF"
+status_success = "#42946E"
+status_warning = "#E3B341"
+status_danger = "#D82C20"
+border = "#33323E"
 
 [style]
-card_radius_px = 16.0
-focus_glow_blur_px = 28.0
+card_radius_px = 12.0
+focus_glow_blur_px = 0.0
 backdrop_blur_strength = 0.75

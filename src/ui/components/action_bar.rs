@@ -19,6 +19,8 @@ pub fn action_bar(
         .items_center()
         .justify_between()
         .bg(hex(&c.bg_surface))
+        .border_t_1()
+        .border_color(hex(&c.line()))
         .child(hint_row(
             &[("A", "Play"), ("Y", "Favorite"), ("LB RB", "Library"), ("≡", "Menu")],
             c,

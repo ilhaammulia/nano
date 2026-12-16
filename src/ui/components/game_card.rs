@@ -6,7 +6,7 @@ use crate::core::models::Game;
 use crate::ui::components::buttons::hex;
 use crate::ui::NanoShell;
 use gpui_kit::prelude::*;
-use gpui_kit::{div, hsla, img, linear_color_stop, linear_gradient, point, px, BoxShadow, Context, FontWeight, ObjectFit, SharedString};
+use gpui_kit::{div, img, px, Context, FontWeight, MouseButton, MouseDownEvent, ObjectFit, SharedString};
 use std::path::PathBuf;
 
 pub struct GameCardProps {
@@ -42,13 +42,6 @@ fn with_alpha(color: &str, alpha: &str) -> String {
     }
 }
 
-/// A theme color as a translucent glow color.
-fn glow(color: &str, alpha: f32) -> gpui_kit::Hsla {
-    let mut h: gpui_kit::Hsla = hex(color).into();
-    h.a = alpha;
-    h
-}
-
 pub fn game_card(
     props: GameCardProps,
     c: &crate::ui::theme::SemanticColorTokens,
@@ -76,14 +69,10 @@ pub fn game_card(
             .flex()
             .items_center()
             .justify_center()
-            .bg(linear_gradient(
-                160.,
-                linear_color_stop(hex(&c.bg_elevated), 0.),
-                linear_color_stop(hex(&c.bg_surface), 1.),
-            ))
+            .bg(hex(&c.bg_surface))
             .child(
                 div()
-                    .text_color(hex(&with_alpha(&c.accent_primary, "88")))
+                    .text_color(hex(&with_alpha(&c.accent_secondary, "88")))
                     .text_size(px(72.))
                     .font_weight(FontWeight::BOLD)
                     .child(SharedString::from(monogram(&game.title))),
@@ -98,11 +87,13 @@ pub fn game_card(
         .left_2()
         .px_2()
         .py_0p5()
-        .rounded(px(6.))
-        .bg(hex(&with_alpha(&c.bg_base, "D9")))
+        .rounded(px(9999.))
+        .bg(hex(&with_alpha(&c.bg_base, "E6")))
+        .border_1()
+        .border_color(hex(&c.line()))
         .text_xs()
-        .font_weight(FontWeight::BOLD)
-        .text_color(hex(&c.accent_primary))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(hex(&c.text_secondary))
         .child(SharedString::from(game.platform.clone()));
 
     // Title strip along the bottom: always for covers without text, full size when focused.
@@ -113,12 +104,7 @@ pub fn game_card(
         .right_0()
         .px_3()
         .py_2()
-        .pt_6()
-        .bg(linear_gradient(
-            180.,
-            linear_color_stop(hex(&with_alpha(&c.bg_base, "00")), 0.),
-            linear_color_stop(hex(&with_alpha(&c.bg_base, if focused { "F5" } else { "E0" })), 0.55),
-        ))
+        .bg(hex(&with_alpha(&c.bg_base, if focused { "F2" } else { "D9" })))
         .flex()
         .flex_col()
         .gap_0p5()
@@ -167,21 +153,21 @@ pub fn game_card(
         .w(px(w))
         .h(px(h))
         .flex_none()
-        .rounded(px(14.))
+        .rounded(px(12.))
         .overflow_hidden()
         .cursor_pointer()
-        .border_2()
-        .border_color(if focused { hex(&c.focus_ring) } else { hex(&with_alpha(&c.text_primary, "14")) })
-        // Soft shadow for depth on every card; focused cards glow violet and pink.
-        .shadow(if focused {
-            vec![
-                BoxShadow { color: glow(&c.accent_primary, 0.55), offset: point(px(0.), px(0.)), blur_radius: px(30.), spread_radius: px(2.), inset: false },
-                BoxShadow { color: glow(&c.accent_secondary, 0.35), offset: point(px(0.), px(10.)), blur_radius: px(34.), spread_radius: px(0.), inset: false },
-            ]
-        } else {
-            vec![BoxShadow { color: hsla(0., 0., 0., 0.45), offset: point(px(0.), px(6.)), blur_radius: px(14.), spread_radius: px(0.), inset: false }]
-        })
+        .bg(hex(&c.bg_surface))
+        // Flat: a 1px border normally, a 2px bright violet ring when focused. No shadows.
+        .border_color(if focused { hex(&c.focus_ring) } else { hex(&c.line()) })
+        .when(focused, |d| d.border_2())
+        .when(!focused, |d| d.border_1())
         .child(card)
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                this.open_card_menu(index, ev.position, cx);
+            }),
+        )
         .on_click(cx.listener(move |this, _, _, cx| {
             this.tile_clicked(index, cx);
         }))

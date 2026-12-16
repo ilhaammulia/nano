@@ -37,11 +37,10 @@ pub fn progress_panel(
                 .flex()
                 .flex_col()
                 .gap_2()
-                .rounded(px(14.))
-                .bg(hex(&c.bg_elevated))
-                .border_2()
-                .border_color(hex(&c.accent_primary))
-                .shadow_lg()
+                .rounded(px(12.))
+                .bg(hex(&c.bg_surface))
+                .border_1()
+                .border_color(hex(&c.line()))
                 .child(
                     div()
                         .flex()
@@ -54,7 +53,7 @@ pub fn progress_panel(
                         )
                         .child(
                             div()
-                                .text_color(hex(&c.accent_primary))
+                                .text_color(hex(&c.accent_secondary))
                                 .child(SharedString::from(count)),
                         ),
                 )
@@ -63,13 +62,13 @@ pub fn progress_panel(
                         .w(px(BAR_WIDTH))
                         .h(px(8.))
                         .rounded(px(4.))
-                        .bg(hex(&c.bg_surface))
+                        .bg(hex(&c.bg_base))
                         .child(
                             div()
                                 .h_full()
                                 .w(px(BAR_WIDTH * fraction))
                                 .rounded(px(4.))
-                                .bg(hex(&c.accent_primary)),
+                                .bg(hex(&c.accent_secondary)),
                         ),
                 )
                 .child(
@@ -97,11 +96,10 @@ pub fn toast_panel(text: &str, c: &crate::ui::theme::SemanticColorTokens) -> imp
                 .max_w(px(760.))
                 .px_5()
                 .py_3()
-                .rounded(px(12.))
-                .bg(hex(&c.bg_elevated))
-                .border_2()
-                .border_color(hex(&c.accent_primary))
-                .shadow_lg()
+                .rounded(px(8.))
+                .bg(hex(&c.bg_surface))
+                .border_1()
+                .border_color(hex(&c.line()))
                 .text_color(hex(&c.text_primary))
                 .child(SharedString::from(text.to_string())),
         )

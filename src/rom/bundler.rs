@@ -33,6 +33,13 @@ pub struct NanopackManifest {
 }
 
 #[derive(Debug, Clone)]
+/// Result of a successful RAWG lookup.
+pub struct Enriched {
+    pub title: String,
+    /// Why no cover was saved (None = cover saved).
+    pub cover_note: Option<String>,
+}
+
 pub struct NanopackBundle {
     pub manifest: NanopackManifest,
     pub rom_path: PathBuf,
@@ -319,14 +326,14 @@ impl NanopackBundle {
         })
     }
 
-    /// Enrich a registered game with IGDB metadata (title, summary, genres, rating,
+    /// Enrich a registered game with RAWG metadata (title, summary, genres, rating,
     /// cover art) fetched via the RawgClient. Downloads cover art to
     /// data/cache/media/{game_id}/cover.jpg and updates the games row.
     pub async fn enrich_with_rawg(
         game_id: &str,
         db: Arc<Mutex<rusqlite::Connection>>,
         igdb: &mut RawgClient,
-    ) -> io::Result<Option<NanopackManifest>> {
+    ) -> io::Result<Option<Enriched>> {
         let (title, platform) = {
             let conn = db.lock().map_err(|e| {
                 io::Error::new(io::ErrorKind::Other, format!("DB lock error: {e}"))
@@ -354,12 +361,16 @@ impl NanopackBundle {
         };
 
         let mut cover_path: Option<String> = None;
-        if let Some(image) = &best.cover {
-            let cache_dir = crate::rom::rawg::data_dir();
-            match crate::rom::rawg::download_cover_art(image, game_id, &cache_dir).await {
-                Ok(p) => cover_path = Some(p.to_string_lossy().into_owned()),
-                Err(_) => {}
+        let mut cover_note: Option<String> = None;
+        match &best.cover {
+            Some(image) => {
+                let cache_dir = crate::rom::rawg::data_dir();
+                match crate::rom::rawg::download_cover_art(image, game_id, &cache_dir).await {
+                    Ok(p) => cover_path = Some(p.to_string_lossy().into_owned()),
+                    Err(e) => cover_note = Some(format!("cover failed: {e}")),
+                }
             }
+            None => cover_note = Some("RAWG has no picture for this game".to_string()),
         }
 
         let release_year = best.release_year();
@@ -391,28 +402,7 @@ impl NanopackBundle {
             .map_err(io_err)?;
         }
 
-        let manifest = NanopackManifest {
-            game_id: game_id.to_string(),
-            igdb_id: Some(best.id),
-            title: best.title,
-            platform,
-            emulator_id: String::new(),
-            rom_sha256: String::new(),
-            memcard_sha256: String::new(),
-            states_sha256: String::new(),
-            cover_path: cover_path.clone(),
-            backdrop_path: None,
-            screenshot_path: None,
-            genres,
-            rating: best.rating,
-            created_at: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_err(io_err)?
-                .as_secs() as i64,
-            emulator_version: None,
-        };
-
-        Ok(Some(manifest))
+        Ok(Some(Enriched { title: best.title, cover_note }))
     }
 }
 

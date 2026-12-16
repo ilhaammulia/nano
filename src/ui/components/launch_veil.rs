@@ -3,7 +3,7 @@
 use crate::ui::components::buttons::{hex, primary_button};
 use crate::ui::NanoShell;
 use gpui_kit::prelude::*;
-use gpui_kit::{div, Context, FontWeight, SharedString};
+use gpui_kit::{div, px, Context, FontWeight, SharedString};
 
 pub fn launch_veil(
     title: &str,
@@ -26,14 +26,14 @@ pub fn launch_veil(
         .text_color(hex(&c.text_primary))
         .child(
             div()
-                .text_color(hex(&c.accent_primary))
+                .text_color(hex(&c.accent_secondary))
                 .font_weight(FontWeight::BOLD)
                 .child("NOW LAUNCHING"),
         )
         .child(
             div()
-                .text_3xl()
-                .font_weight(FontWeight::BOLD)
+                .font_family("Georgia")
+                .text_size(px(54.))
                 .child(SharedString::from(title.to_string())),
         )
         .child(

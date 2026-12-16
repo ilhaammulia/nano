@@ -16,6 +16,8 @@ pub struct NanoConfig {
     #[serde(default)]
     pub cloud: CloudConfig,
     #[serde(default)]
+    pub discord: DiscordConfig,
+    #[serde(default)]
     pub ui_sounds: bool,
 }
 
@@ -53,4 +55,21 @@ pub struct CloudConfig {
     pub provider: String,
     #[serde(default)]
     pub remote_root: String,
+    /// Address of your Nano server, e.g. http://homelab:8787
+    #[serde(default)]
+    pub server_url: String,
+    /// Who you are signed in as (set by the in-app sign-in).
+    #[serde(default)]
+    pub username: String,
+    /// Sign-in token from the server. The password itself is never stored.
+    #[serde(default)]
+    pub token: String,
+}
+
+/// Discord Rich Presence. Leave `client_id` empty to turn it off.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct DiscordConfig {
+    /// Application ID from https://discord.com/developers/applications
+    #[serde(default)]
+    pub client_id: String,
 }

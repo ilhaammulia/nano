@@ -1,11 +1,10 @@
-//! Shared GPUI Kit button helpers that take their colors from the Nano theme.
-//! The look follows SteamOS gaming mode: dark surfaces, a bright accent for the
-//! focused item, big rounded targets.
+//! Shared button helpers that take their colors from the Nano theme.
+//! Flat design: surfaces and 1px borders instead of shadows. The primary action is a
+//! solid accent fill, secondary actions are outlined, and the focused item gets a bright
+//! 2px focus ring. Buttons use 8px corners.
 
-use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
-use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
-use gpui_kit::{div, px, App, FontWeight, Rgba, SharedString, rgba};
+use gpui_kit::{div, px, rgba, App, FontWeight, Rgba, SharedString, Stateful, Div};
 
 type Colors = crate::ui::theme::SemanticColorTokens;
 
@@ -20,32 +19,24 @@ pub fn hex(s: &str) -> Rgba {
     }
 }
 
-/// Colors for one button state. GPUI Component paints a custom button's base color
-/// at 20% opacity, so a resting button uses a light tint, while the selected
-/// (focused) state is painted solid with the `active` color.
-fn style(cx: &App, c: &Colors, selected: bool) -> ButtonCustomVariant {
-    let base = if selected { hex(&c.accent_primary) } else { hex(&c.text_primary) };
-    let fg = if selected { hex(&c.bg_base) } else { hex(&c.text_primary) };
-    ButtonCustomVariant::new(cx)
-        .color(base.into())
-        .foreground(fg.into())
-        .hover(hex(&c.accent_secondary).into())
-        .hover_foreground(hex(&c.bg_base).into())
-        .active(hex(&c.accent_primary).into())
+/// Same color with a hex alpha suffix, e.g. ("#FFFFFF", "26").
+pub fn alpha(color: &str, a: &str) -> String {
+    format!("{}{}", &color[..color.len().min(7)], a)
 }
 
-/// A themed button. `active` marks the focused or selected item.
-pub fn nano_button(
-    id: impl Into<gpui_kit::ElementId>,
-    label: impl Into<SharedString>,
-    active: bool,
-    c: &Colors,
-    cx: &App,
-) -> Button {
-    Button::new(id)
-        .label(label)
-        .custom(style(cx, c, active))
-        .selected(active)
+/// Solid accent fill with a faint light border (the main call to action).
+fn solid(c: &Colors) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8.))
+        .bg(hex(&c.accent_primary))
+        .border_1()
+        .border_color(hex(&alpha(&c.text_primary, "26")))
+        .text_color(hex(&c.on_fill(&c.accent_primary)))
+        .font_weight(FontWeight::MEDIUM)
+        .cursor_pointer()
 }
 
 /// The big call-to-action button (Play), accent colored.
@@ -53,63 +44,119 @@ pub fn primary_button(
     id: impl Into<gpui_kit::ElementId>,
     label: impl Into<SharedString>,
     c: &Colors,
-    cx: &App,
-) -> Button {
-    Button::new(id)
-        .custom(style(cx, c, true))
-        .selected(true)
-        .h(px(52.))
-        .px_8()
-        .rounded(px(26.))
-        .child(
-            div()
-                .text_lg()
-                .font_weight(FontWeight::BOLD)
-                .child(label.into()),
-        )
+    _cx: &App,
+) -> Stateful<Div> {
+    let hover = crate::ui::mix(&c.accent_primary, "#FFFFFF", 0.12);
+    solid(c)
+        .id(id)
+        .h(px(48.))
+        .px_6()
+        .text_size(px(16.))
+        .hover(move |s| s.bg(hex(&hover)))
+        .child(label.into())
 }
 
-/// Rounded tab-style pill (library ribbons, back button).
+/// Outlined secondary button; `selected` fills it with the accent.
 pub fn pill_button(
     id: impl Into<gpui_kit::ElementId>,
     label: impl Into<SharedString>,
     selected: bool,
     c: &Colors,
-    cx: &App,
-) -> Button {
-    Button::new(id)
-        .custom(style(cx, c, selected))
-        .selected(selected)
+    _cx: &App,
+) -> Stateful<Div> {
+    if selected {
+        let hover = crate::ui::mix(&c.accent_primary, "#FFFFFF", 0.12);
+        return solid(c)
+            .id(id)
+            .h(px(40.))
+            .px_4()
+            .text_size(px(14.))
+            .hover(move |s| s.bg(hex(&hover)))
+            .child(label.into());
+    }
+    let hover_bg = c.bg_elevated.clone();
+    let hover_fg = c.text_primary.clone();
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
         .h(px(40.))
-        .px_5()
-        .rounded(px(20.))
-        .child(div().font_weight(FontWeight::SEMIBOLD).child(label.into()))
+        .px_4()
+        .rounded(px(8.))
+        .border_1()
+        .border_color(hex(&c.line()))
+        .text_color(hex(&c.text_primary))
+        .text_size(px(14.))
+        .font_weight(FontWeight::MEDIUM)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hex(&hover_bg)).text_color(hex(&hover_fg)))
+        .child(label.into())
+}
+
+/// Tab: muted text, the active tab is bright with a 2px accent underline.
+pub fn tab_button(
+    id: impl Into<gpui_kit::ElementId>,
+    label: impl Into<SharedString>,
+    active: bool,
+    c: &Colors,
+    _cx: &App,
+) -> Stateful<Div> {
+    let hover = c.text_primary.clone();
+    div()
+        .id(id)
+        .h(px(40.))
+        .px_3()
+        .flex()
+        .items_center()
+        .border_b_2()
+        .border_color(if active { hex(&c.accent_secondary) } else { hex(&alpha(&c.bg_base, "00")) })
+        .text_color(if active { hex(&c.text_primary) } else { hex(&c.text_muted) })
+        .text_size(px(15.))
+        .font_weight(FontWeight::MEDIUM)
+        .cursor_pointer()
+        .hover(move |s| s.text_color(hex(&hover)))
+        .child(label.into())
+}
+
+/// A themed button. `active` marks the focused or selected item.
+#[allow(dead_code)]
+pub fn nano_button(
+    id: impl Into<gpui_kit::ElementId>,
+    label: impl Into<SharedString>,
+    active: bool,
+    c: &Colors,
+    cx: &App,
+) -> Stateful<Div> {
+    pill_button(id, label, active, c, cx)
 }
 
 /// A full-width menu row: title on the left, value on the right. The focused row
-/// gets the bright accent fill like the SteamOS selection highlight.
+/// gets a brighter surface and the focus ring.
 pub fn row_button(
     id: impl Into<gpui_kit::ElementId>,
     title: impl Into<SharedString>,
     detail: impl Into<SharedString>,
     focused: bool,
     c: &Colors,
-    cx: &App,
-) -> Button {
-    Button::new(id)
-        .custom(style(cx, c, focused))
-        .selected(focused)
+    _cx: &App,
+) -> Stateful<Div> {
+    let hover_bg = c.bg_elevated.clone();
+    div()
+        .id(id)
         .w_full()
         .h(px(56.))
-        .rounded(px(10.))
-        .child(
-            div()
-                .w_full()
-                .flex()
-                .items_center()
-                .justify_between()
-                .px_4()
-                .child(div().text_lg().child(title.into()))
-                .child(div().opacity(0.75).child(detail.into())),
-        )
+        .flex()
+        .items_center()
+        .justify_between()
+        .px_4()
+        .rounded(px(8.))
+        .bg(if focused { hex(&c.bg_elevated) } else { hex(&c.bg_surface) })
+        .border_2()
+        .border_color(if focused { hex(&c.focus_ring) } else { hex(&c.line()) })
+        .text_color(hex(&c.text_primary))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hex(&hover_bg)))
+        .child(div().text_size(px(16.)).font_weight(FontWeight::MEDIUM).child(title.into()))
+        .child(div().text_color(hex(&c.text_secondary)).child(detail.into()))
 }

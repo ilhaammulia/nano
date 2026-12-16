@@ -20,7 +20,7 @@ fn logo_image() -> Arc<Image> {
 }
 
 /// The logo at a square size in pixels.
-pub fn logo(size: f32) -> impl IntoElement {
+fn logo(size: f32) -> impl IntoElement {
     img(logo_image()).size(px(size)).flex_none().object_fit(ObjectFit::Contain)
 }
 
@@ -47,6 +47,9 @@ pub fn title_strip(c: &crate::ui::theme::SemanticColorTokens) -> impl IntoElemen
         .flex()
         .items_center()
         .justify_between()
+        .bg(hex(&c.bg_base))
+        .border_b_1()
+        .border_color(hex(&c.line()))
         .child(
             div()
                 .px_3()
@@ -54,8 +57,7 @@ pub fn title_strip(c: &crate::ui::theme::SemanticColorTokens) -> impl IntoElemen
                 .items_center()
                 .gap_2()
                 .text_color(hex(&c.text_secondary))
-                .child(logo(18.))
-                .child("Nano"),
+                .child(logo(18.)),
         )
         .child(
             div()

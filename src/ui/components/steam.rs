@@ -22,8 +22,8 @@ pub fn screen_header(title: &str, c: &Colors, cx: &mut Context<NanoShell>) -> im
         )
         .child(
             div()
-                .text_2xl()
-                .font_weight(FontWeight::BOLD)
+                .font_family("Georgia")
+                .text_size(px(36.))
                 .text_color(hex(&c.text_primary))
                 .child(SharedString::from(title.to_string())),
         )
@@ -33,7 +33,7 @@ pub fn screen_header(title: &str, c: &Colors, cx: &mut Context<NanoShell>) -> im
 pub fn status_line(text: &str, c: &Colors) -> impl IntoElement {
     div()
         .h(px(28.))
-        .text_color(hex(&c.accent_primary))
+        .text_color(hex(&c.accent_secondary))
         .child(SharedString::from(text.to_string()))
 }
 
@@ -49,7 +49,9 @@ pub fn hint(glyph: &str, text: &str, c: &Colors) -> Div {
                 .h(px(28.))
                 .px_2()
                 .rounded(px(14.))
-                .bg(hex(&c.bg_elevated))
+                .bg(hex(&c.bg_surface))
+                .border_1()
+                .border_color(hex(&c.line()))
                 .text_color(hex(&c.text_primary))
                 .text_sm()
                 .font_weight(FontWeight::BOLD)
@@ -81,8 +83,8 @@ pub fn footer(hints: &[(&str, &str)], c: &Colors) -> impl IntoElement {
         .w_full()
         .px_8()
         .py_3()
-        .bg(hex(&format!("{}E6", c.bg_surface)))
+        .bg(hex(&c.bg_surface))
         .border_t_1()
-        .border_color(hex(&format!("{}33", c.accent_primary)))
+        .border_color(hex(&c.line()))
         .child(hint_row(hints, c))
 }

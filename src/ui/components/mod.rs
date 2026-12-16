@@ -12,5 +12,5 @@ pub use launch_veil::launch_veil;
 #[allow(unused_imports)]
 pub use conflict_modal::{conflict_modal, ConflictModalProps, ConflictResolution};
 pub use action_bar::action_bar;
-pub use title_strip::{logo, title_strip};
+pub use title_strip::title_strip;
 pub use progress_panel::{progress_panel, toast_panel};

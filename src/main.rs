@@ -9,6 +9,7 @@
 mod core;
 mod emulator;
 mod rom;
+mod discord;
 mod sync;
 mod input;
 mod ui;
