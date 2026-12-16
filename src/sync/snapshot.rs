@@ -1,8 +1,6 @@
 //! Local rolling .bak backup manager (data/backups/{game_id}/{timestamp}/) before overwrites.
-use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::fs;
-use std::io::Write;
 
 /// Create a backup snapshot before sync overwrite.
 /// Path: data/backups/{game_id}/{timestamp}/
@@ -12,7 +10,7 @@ pub fn create_backup(game_id: &str, timestamp: i64) -> std::io::Result<PathBuf> 
 
     // Copy nano.db
     let db_src = format!("data/nano.db");
-    let db_dst = format!("{nano}.bak", nano = backup_dir);
+    let db_dst = format!("{}.bak", backup_dir);
     if Path::new(&db_src).exists() {
         fs::copy(&db_src, &db_dst)?;
     }

@@ -13,7 +13,6 @@
 //!   side-by-side GPUI Local vs Cloud comparison modal if two devices diverge
 //!   offline.
 
-use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 /// Remote OpenDAL operator configuration.

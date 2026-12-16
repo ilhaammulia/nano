@@ -83,15 +83,16 @@ impl IgdbClient {
         self.ensure_token().await?;
         let client = reqwest::Client::new();
 
-        let mut url = "https://api-igdb.com/v4/games".to_string();
-        let mut query_str = format!("?search={}&fields=id,title,summary,genres,release_date,rating,cover,artwork,first_release_date&limit=50", query);
+        let url = "https://api-igdb.com/v4/games".to_string();
+        let query_str = format!("?search={}&fields=id,title,summary,genres,release_date,rating,cover,artwork,first_release_date&limit=50", query);
 
+        let mut final_url = url;
         if let Some(p) = platform {
-            query_str = format!("{}&platform=({p})", query_str);
+            final_url = format!("{}&platform=({p})", query_str);
         }
 
         let resp = client
-            .get(&url)
+            .get(&final_url)
             .query(&[("search", query), ("fields", "id,title,summary,genres,release_date,rating,cover,artwork,first_release_date"), ("limit", "50")])
             .header("Client-ID", &self.client_id)
             .header("Authorization", format!("Bearer {}", self.access_token.as_deref().unwrap_or("")))

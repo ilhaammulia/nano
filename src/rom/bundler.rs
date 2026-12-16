@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::fs;
 use std::io::Write;
-use std::convert::From;
 use zip::{write::FileOptions, ZipWriter};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -41,7 +40,8 @@ impl NanopackBundle {
     /// Export a .nanopack archive from a registered game.
     pub fn export(game_id: &str, db: &rusqlite::Connection) -> std::io::Result<Self> {
         // Look up game row from DB
-        let mut stmt = db.prepare("SELECT id, title, platform, emulator_id, rom_path FROM games WHERE id = ?1")?;
+        let mut stmt = db.prepare("SELECT id, title, platform, emulator_id, rom_path FROM games WHERE id = ?1")
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
         let row = stmt.query_row([game_id], |row| {
             Ok((
                 row.get::<_, String>(0).map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?,
@@ -50,7 +50,7 @@ impl NanopackBundle {
                 row.get::<_, Option<String>>(3).map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?,
                 row.get::<_, Option<String>>(4).map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?,
             ))
-        })?;
+        }).map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
 
         let rom_path = row.4.clone().unwrap_or_default();
         let title = row.1.clone().unwrap_or_default();
@@ -134,7 +134,8 @@ impl NanopackBundle {
         let options = FileOptions::<()>::default().compression_method(zip::CompressionMethod::Deflated);
 
         // Add manifest.json - compute bytes first to avoid mutable borrow conflicts
-        let manifest_bytes = serde_json::to_string(&self.manifest)?;
+        let manifest_bytes = serde_json::to_string(&self.manifest)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
         zip.start_file("manifest.json", options)?;
         zip.write_all(manifest_bytes.as_bytes())?;
 
