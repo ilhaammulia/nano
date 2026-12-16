@@ -34,7 +34,7 @@ pub fn status_line(text: &str, c: &Colors) -> impl IntoElement {
     div()
         .h(px(28.))
         .text_color(hex(&c.accent_secondary))
-        .child(SharedString::from(text.to_string()))
+        .child(SharedString::from(crate::ui::components::busy::dots(text)))
 }
 
 /// A controller glyph chip plus its meaning, e.g. (A) Select.

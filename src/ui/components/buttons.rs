@@ -158,5 +158,5 @@ pub fn row_button(
         .cursor_pointer()
         .hover(move |s| s.bg(hex(&hover_bg)))
         .child(div().text_size(px(16.)).font_weight(FontWeight::MEDIUM).child(title.into()))
-        .child(div().text_color(hex(&c.text_secondary)).child(detail.into()))
+        .child(div().text_color(hex(&c.text_secondary)).child(SharedString::from(crate::ui::components::busy::dots(&detail.into().to_string()))))
 }

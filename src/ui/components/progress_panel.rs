@@ -12,15 +12,11 @@ pub fn progress_panel(
     c: &crate::ui::theme::SemanticColorTokens,
 ) -> impl IntoElement {
     let known = job.total > 0;
-    let fraction = if known {
-        (job.done as f32 / job.total as f32).clamp(0., 1.)
-    } else {
-        0.3
-    };
+    let fraction = (job.done as f32 / job.total.max(1) as f32).clamp(0., 1.);
     let count = if known {
         format!("{} of {}", job.done.min(job.total), job.total)
     } else {
-        "Working...".to_string()
+        crate::ui::components::busy::dots("Working...")
     };
 
     div()
@@ -49,7 +45,7 @@ pub fn progress_panel(
                             div()
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(hex(&c.text_primary))
-                                .child(SharedString::from(job.title.clone())),
+                                .child(SharedString::from(crate::ui::components::busy::dots(&job.title))),
                         )
                         .child(
                             div()
@@ -57,7 +53,7 @@ pub fn progress_panel(
                                 .child(SharedString::from(count)),
                         ),
                 )
-                .child(
+                .child(if known {
                     div()
                         .w(px(BAR_WIDTH))
                         .h(px(8.))
@@ -69,8 +65,11 @@ pub fn progress_panel(
                                 .w(px(BAR_WIDTH * fraction))
                                 .rounded(px(4.))
                                 .bg(hex(&c.accent_secondary)),
-                        ),
-                )
+                        )
+                        .into_any_element()
+                } else {
+                    crate::ui::components::busy::sliding_bar(BAR_WIDTH, 8., c).into_any_element()
+                })
                 .child(
                     div()
                         .h(px(18.))
@@ -101,6 +100,6 @@ pub fn toast_panel(text: &str, c: &crate::ui::theme::SemanticColorTokens) -> imp
                 .border_1()
                 .border_color(hex(&c.line()))
                 .text_color(hex(&c.text_primary))
-                .child(SharedString::from(text.to_string())),
+                .child(SharedString::from(crate::ui::components::busy::dots(text))),
         )
 }

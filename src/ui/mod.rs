@@ -1529,6 +1529,12 @@ impl Render for NanoShell {
             View::Discord => crate::ui::views::discord_setup::discord_view(&self.discord_state, &c, cx).into_any_element(),
         };
 
+        let working = self.syncing.load(std::sync::atomic::Ordering::Relaxed)
+            || self.cloud_login_state.busy
+            || self.pending_launch.is_some()
+            || self.progress.lock().map(|p| p.active).unwrap_or(false)
+            || ["pcsx2", "ppsspp"].iter().any(|id| installer::state(id).is_busy());
+        let width: f32 = window.viewport_size().width.into();
         let mut root = div()
             .id("nano-shell")
             .track_focus(&self.focus)
@@ -1544,6 +1550,11 @@ impl Render for NanoShell {
                 cx.notify();
             }))
             .child(components::title_strip(&c))
+            .child(div().h(px(3.)).w_full().child(if working {
+                components::busy::global_busy_bar(width, &c).into_any_element()
+            } else {
+                div().into_any_element()
+            }))
             .child(div().flex_1().w_full().overflow_hidden().child(body));
 
         if self.view == View::QuickMenu {
