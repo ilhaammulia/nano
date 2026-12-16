@@ -456,7 +456,7 @@ fn detect_emulator_version(exe_path: &str) -> Option<String> {
     #[cfg(windows)]
     {
         use std::ffi::OsStr;
-        use windows::Win32::System::Diagnostics::Debug::{
+        use windows::Win32::Storage::FileSystem::{
             GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, VS_FIXEDFILEINFO,
         };
 
