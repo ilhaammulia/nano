@@ -2,14 +2,17 @@ pub mod theme;
 pub mod views;
 pub mod components;
 
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
-
+use crate::core::config::NanoConfig;
 use crate::core::database;
 use crate::core::models::Game;
 use crate::emulator::{registry, runner};
 use crate::input::gamepad::{Button, Gamepad};
+use crate::ui::views::quick_menu::{QuickAction, QuickMenuState, quick_menu_view};
+use crate::ui::views::rom_manager::{RomManagerState, fix_match, rom_manager_view};
+use crate::ui::views::settings::{SettingsAction, SettingsState, settings_view};
+use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 use gpui::{
     div, prelude::*, px, rgba, App, AsyncApp, Bounds, Context, Div, Entity, FocusHandle, Focusable,
     KeyDownEvent, Rgba, SharedString, Subscription, Window, WindowBounds, WindowOptions, size,
@@ -39,14 +42,28 @@ enum StickDir {
     Right,
 }
 
+/// Which top-level view is currently shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum View {
+    Home,
+    Settings,
+    QuickMenu,
+    RomManager,
+}
+
 /// Root view of the console shell.
 pub struct NanoShell {
     theme: NanoTheme,
+    config: Arc<Mutex<NanoConfig>>,
     db: Arc<Mutex<rusqlite::Connection>>,
     focus: FocusHandle,
     games: Vec<Game>,
     focused: usize,
     ribbon: usize,
+    view: View,
+    settings_state: SettingsState,
+    quick_menu_state: QuickMenuState,
+    rom_manager_state: RomManagerState,
     launching: Option<Game>,
     launch_handle: Option<runner::LaunchHandle>,
     stick_dir: Option<StickDir>,
@@ -54,9 +71,16 @@ pub struct NanoShell {
 }
 
 impl NanoShell {
-    fn new(theme: NanoTheme, db: Arc<Mutex<rusqlite::Connection>>, cx: &mut Context<Self>) -> Self {
+    fn new(theme: NanoTheme, config: Arc<Mutex<NanoConfig>>, db: Arc<Mutex<rusqlite::Connection>>, cx: &mut Context<Self>) -> Self {
         let platform = platform_for_ribbon(0);
         let games = Self::load_games(&db, platform);
+        let config_ref = {
+            let lock = config.lock().ok();
+            lock.as_deref().unwrap_or(&NanoConfig::default()).clone()
+        };
+        let settings_state = SettingsState::new(&config_ref);
+        let quick_menu_state = QuickMenuState::new(&config_ref);
+        let rom_manager_state = RomManagerState::new(&db.lock().unwrap());
 
         // Subscribe once to gamepad updates so controller input drives navigation.
         let subscription = cx.observe_global::<Gamepad>(|this, cx| {
@@ -65,48 +89,268 @@ impl NanoShell {
                 let s = gp.state();
                 (s.just_pressed.clone(), s.exit_requested, s.left_stick)
             };
-            let n = this.games.len();
-            if n > 0 {
-                for btn in &just_pressed {
-                    match btn {
-                        Button::DPadUp | Button::DPadLeft => {
-                            this.focused = this.focused.saturating_sub(1);
+
+            match this.view {
+                View::Home => {
+                    let n = this.games.len();
+                    if n > 0 {
+                        for btn in &just_pressed {
+                            match btn {
+                                Button::DPadUp | Button::DPadLeft => {
+                                    this.focused = this.focused.saturating_sub(1);
+                                }
+                                Button::DPadDown | Button::DPadRight => {
+                                    this.focused = (this.focused + 1) % n;
+                                }
+                                Button::South | Button::Start => {
+                                    this.launch_focused();
+                                }
+                                Button::East | Button::Select => {
+                                    this.launching = None;
+                                }
+                                Button::Mode => {
+                                    this.view = View::QuickMenu;
+                                }
+                                _ => {}
+                            }
                         }
-                        Button::DPadDown | Button::DPadRight => {
-                            this.focused = (this.focused + 1) % n;
+                        let stick_dir = if left_stick.1 < -STICK_DEADZONE {
+                            Some(StickDir::Up)
+                        } else if left_stick.1 > STICK_DEADZONE {
+                            Some(StickDir::Down)
+                        } else if left_stick.0 < -STICK_DEADZONE {
+                            Some(StickDir::Left)
+                        } else if left_stick.0 > STICK_DEADZONE {
+                            Some(StickDir::Right)
+                        } else {
+                            None
+                        };
+                        if let Some(dir) = stick_dir {
+                            if this.stick_dir != Some(dir) {
+                                match dir {
+                                    StickDir::Up => this.focused = this.focused.saturating_sub(1),
+                                    StickDir::Down => this.focused = (this.focused + 1) % n,
+                                    StickDir::Left => this.focused = this.focused.saturating_sub(1),
+                                    StickDir::Right => this.focused = (this.focused + 1) % n,
+                                }
+                            }
                         }
-                        Button::South | Button::Start => {
-                            this.launch_focused();
-                        }
-                        Button::East | Button::Select => {
-                            this.launching = None;
-                        }
-                        _ => {}
+                        this.stick_dir = stick_dir;
                     }
                 }
-                let stick_dir = if left_stick.1 < -STICK_DEADZONE {
-                    Some(StickDir::Up)
-                } else if left_stick.1 > STICK_DEADZONE {
-                    Some(StickDir::Down)
-                } else if left_stick.0 < -STICK_DEADZONE {
-                    Some(StickDir::Left)
-                } else if left_stick.0 > STICK_DEADZONE {
-                    Some(StickDir::Right)
-                } else {
-                    None
-                };
-                if let Some(dir) = stick_dir {
-                    if this.stick_dir != Some(dir) {
-                        match dir {
-                            StickDir::Up => this.focused = this.focused.saturating_sub(1),
-                            StickDir::Down => this.focused = (this.focused + 1) % n,
-                            StickDir::Left => this.focused = this.focused.saturating_sub(1),
-                            StickDir::Right => this.focused = (this.focused + 1) % n,
+                View::QuickMenu => {
+                    for btn in &just_pressed {
+                        match btn {
+                            Button::DPadUp | Button::DPadLeft => {
+                                this.quick_menu_state.move_focus(-1);
+                            }
+                            Button::DPadDown | Button::DPadRight => {
+                                this.quick_menu_state.move_focus(1);
+                            }
+                            Button::South | Button::Start => {
+                                if let Some(action) = this.quick_menu_state.activate() {
+                                    match action {
+                                        QuickAction::Close => {
+                                            this.view = View::Home;
+                                        }
+                                        QuickAction::ToggleSounds => {
+                                            this.quick_menu_state.config.ui_sounds =
+                                                !this.quick_menu_state.config.ui_sounds;
+                                            this.quick_menu_state =
+                                                QuickMenuState::new(&this.quick_menu_state.config);
+                                        }
+                                        QuickAction::ThemeNanoDark => {
+                                            this.quick_menu_state.config.theme = "Nano Dark".into();
+                                            this.quick_menu_state =
+                                                QuickMenuState::new(&this.quick_menu_state.config);
+                                        }
+                                        QuickAction::ThemeDracula => {
+                                            this.quick_menu_state.config.theme = "Dracula".into();
+                                            this.quick_menu_state =
+                                                QuickMenuState::new(&this.quick_menu_state.config);
+                                        }
+                                        QuickAction::ThemeCatppuccin => {
+                                            this.quick_menu_state.config.theme = "Catppuccin Mocha".into();
+                                            this.quick_menu_state =
+                                                QuickMenuState::new(&this.quick_menu_state.config);
+                                        }
+                                        QuickAction::ThemeNord => {
+                                            this.quick_menu_state.config.theme = "Nord".into();
+                                            this.quick_menu_state =
+                                                QuickMenuState::new(&this.quick_menu_state.config);
+                                        }
+                                        QuickAction::ThemeTokyoNight => {
+                                            this.quick_menu_state.config.theme = "Tokyo Night".into();
+                                            this.quick_menu_state =
+                                                QuickMenuState::new(&this.quick_menu_state.config);
+                                        }
+                                        QuickAction::ThemeGruvbox => {
+                                            this.quick_menu_state.config.theme = "Gruvbox Dark".into();
+                                            this.quick_menu_state =
+                                                QuickMenuState::new(&this.quick_menu_state.config);
+                                        }
+                                        QuickAction::CloudStatus => {
+                                            this.quick_menu_state.cloud_status = "Checking...".into();
+                                        }
+                                        QuickAction::ScanLibrary => {
+                                            this.quick_menu_state.cloud_status =
+                                                "Scan not yet wired".into();
+                                        }
+                                        QuickAction::RomManager => {
+                                            this.view = View::RomManager;
+                                        }
+                                    }
+                                }
+                            }
+                            Button::East | Button::Select => {
+                                this.view = View::Home;
+                            }
+                            Button::Mode => {
+                                this.view = View::Home;
+                            }
+                            _ => {}
                         }
                     }
                 }
-                this.stick_dir = stick_dir;
+                View::Settings => {
+                    for btn in &just_pressed {
+                        match btn {
+                            Button::DPadUp | Button::DPadLeft => {
+                                this.settings_state.move_focus(-1);
+                            }
+                            Button::DPadDown | Button::DPadRight => {
+                                this.settings_state.move_focus(1);
+                            }
+                            Button::South | Button::Start => {
+                                if let Some(action) = this.settings_state.activate() {
+                                    match action {
+                                        SettingsAction::Back => {
+                                            this.view = View::Home;
+                                        }
+                                        SettingsAction::SaveConfig => {
+                                            if let Ok(lock) = this.config.lock() {
+                                                let exe_dir = std::env::current_exe()
+                                                    .ok()
+                                                    .and_then(|p| p.parent().map(|p| p.to_path_buf()))
+                                                    .unwrap_or_default();
+                                                let config_path = exe_dir.join("data").join("nano.toml");
+                                                let _ = lock.save(&config_path);
+                                                this.settings_state.status = "Config saved".into();
+                                            }
+                                        }
+                                        SettingsAction::ToggleTheme => {
+                                            let next = {
+                                                let names = &this.settings_state.theme_names;
+                                                let current = &this.settings_state.rows[0].value;
+                                                let next_idx = names
+                                                    .iter()
+                                                    .position(|n| n == current)
+                                                    .map(|i| (i + 1) % names.len())
+                                                    .unwrap_or(0);
+                                                names[next_idx].clone()
+                                            };
+                                            this.settings_state.set_theme(&next);
+                                        }
+                                        SettingsAction::CloudProvider => {
+                                            this.settings_state.status =
+                                                "Cloud provider picker not yet wired".into();
+                                        }
+                                        SettingsAction::EmulatorPath => {
+                                            this.settings_state.status =
+                                                "Emulator path picker not yet wired".into();
+                                        }
+                                        SettingsAction::ToggleSounds => {
+                                            this.settings_state.ui_sounds =
+                                                !this.settings_state.ui_sounds;
+                                            this.settings_state.rows[3].value = if this.settings_state.ui_sounds {
+                                                "On".into()
+                                            } else {
+                                                "Off".into()
+                                            };
+                                            this.settings_state.status = format!(
+                                                "UI sounds: {}",
+                                                if this.settings_state.ui_sounds {
+                                                    "On"
+                                                } else {
+                                                    "Off"
+                                                }
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                            Button::East | Button::Select => {
+                                this.view = View::Home;
+                            }
+                            Button::Mode => {
+                                this.view = View::Home;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                View::RomManager => {
+                    for btn in &just_pressed {
+                        match btn {
+                            Button::DPadUp | Button::DPadLeft => {
+                                this.rom_manager_state.move_focus(-1);
+                            }
+                            Button::DPadDown | Button::DPadRight => {
+                                this.rom_manager_state.move_focus(1);
+                            }
+                            Button::South | Button::Start => {
+                                let n_games = this.rom_manager_state.games.len();
+                                if this.rom_manager_state.focused < n_games {
+                                    // Focused on a game row - no-op for now
+                                } else {
+                                    match this.rom_manager_state.focused - n_games {
+                                        0 => {
+                                            this.rom_manager_state.status =
+                                                "Import ROM not yet wired".into();
+                                        }
+                                        1 => {
+                                            this.rom_manager_state.status =
+                                                "Export .nanopack not yet wired".into();
+                                        }
+                                        2 => {
+                                            if let Some(game) =
+                                                this.rom_manager_state.focused_game().cloned()
+                                            {
+                                                let mut g = game;
+                                                match fix_match(&mut g, &this.db.lock().unwrap()) {
+                                                    Ok(serial) => {
+                                                        this
+                                                            .rom_manager_state
+                                                            .status = format!("Fixed match: {}", serial);
+                                                        this.rom_manager_state
+                                                            .refresh_games(&this.db.lock().unwrap());
+                                                    }
+                                                    Err(e) => {
+                                                        this.rom_manager_state
+                                                            .status = format!("Fix match failed: {}", e);
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        3 => {
+                                            this.view = View::Home;
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                            }
+                            Button::East | Button::Select => {
+                                this.view = View::Home;
+                            }
+                            Button::Mode => {
+                                this.view = View::Home;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
             }
+
             if exit_requested {
                 if this.launch_handle.is_some() {
                     // Exit chord during launch: kill the emulator and return to shell.
@@ -134,11 +378,16 @@ impl NanoShell {
 
         Self {
             theme,
+            config,
             db,
             focus: cx.focus_handle(),
             games,
             focused: 0,
             ribbon: 0,
+            view: View::Home,
+            settings_state,
+            quick_menu_state,
+            rom_manager_state,
             launching: None,
             launch_handle: None,
             stick_dir: None,
@@ -180,22 +429,196 @@ impl NanoShell {
     }
 
     fn on_key(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        match ev.keystroke.key.as_str() {
-            "right" => {
-                if !self.games.is_empty() {
-                    self.focused = (self.focused + 1) % self.games.len();
+        match self.view {
+            View::Home => {
+                match ev.keystroke.key.as_str() {
+                    "right" => {
+                        if !self.games.is_empty() {
+                            self.focused = (self.focused + 1) % self.games.len();
+                        }
+                    }
+                    "left" => {
+                        self.focused = self.focused.saturating_sub(1);
+                    }
+                    "down" => self.set_ribbon(self.ribbon + 1),
+                    "up" => {
+                        self.set_ribbon(self.ribbon.saturating_sub(1));
+                    }
+                    "enter" => self.launch_focused(),
+                    "escape" => self.launching = None,
+                    _ => return,
                 }
             }
-            "left" => {
-                self.focused = self.focused.saturating_sub(1);
+            View::QuickMenu => {
+                match ev.keystroke.key.as_str() {
+                    "up" => self.quick_menu_state.move_focus(-1),
+                    "down" => self.quick_menu_state.move_focus(1),
+                    "enter" => {
+                        if let Some(action) = self.quick_menu_state.activate() {
+                            match action {
+                                QuickAction::Close => self.view = View::Home,
+                                QuickAction::ToggleSounds => {
+                                    self.quick_menu_state.config.ui_sounds =
+                                        !self.quick_menu_state.config.ui_sounds;
+                                    self.quick_menu_state =
+                                        QuickMenuState::new(&self.quick_menu_state.config);
+                                }
+                                QuickAction::ThemeNanoDark => {
+                                    self.quick_menu_state.config.theme = "Nano Dark".into();
+                                    self.quick_menu_state =
+                                        QuickMenuState::new(&self.quick_menu_state.config);
+                                }
+                                QuickAction::ThemeDracula => {
+                                    self.quick_menu_state.config.theme = "Dracula".into();
+                                    self.quick_menu_state =
+                                        QuickMenuState::new(&self.quick_menu_state.config);
+                                }
+                                QuickAction::ThemeCatppuccin => {
+                                    self.quick_menu_state.config.theme = "Catppuccin Mocha".into();
+                                    self.quick_menu_state =
+                                        QuickMenuState::new(&self.quick_menu_state.config);
+                                }
+                                QuickAction::ThemeNord => {
+                                    self.quick_menu_state.config.theme = "Nord".into();
+                                    self.quick_menu_state =
+                                        QuickMenuState::new(&self.quick_menu_state.config);
+                                }
+                                QuickAction::ThemeTokyoNight => {
+                                    self.quick_menu_state.config.theme = "Tokyo Night".into();
+                                    self.quick_menu_state =
+                                        QuickMenuState::new(&self.quick_menu_state.config);
+                                }
+                                QuickAction::ThemeGruvbox => {
+                                    self.quick_menu_state.config.theme = "Gruvbox Dark".into();
+                                    self.quick_menu_state =
+                                        QuickMenuState::new(&self.quick_menu_state.config);
+                                }
+                                QuickAction::CloudStatus => {
+                                    self.quick_menu_state.cloud_status = "Checking...".into();
+                                }
+                                QuickAction::ScanLibrary => {
+                                    self.quick_menu_state.cloud_status =
+                                        "Scan not yet wired".into();
+                                }
+                                QuickAction::RomManager => {
+                                    self.view = View::RomManager;
+                                }
+                            }
+                        }
+                    }
+                    "escape" => self.view = View::Home,
+                    _ => return,
+                }
             }
-            "down" => self.set_ribbon(self.ribbon + 1),
-            "up" => {
-                self.set_ribbon(self.ribbon.saturating_sub(1));
+            View::Settings => {
+                match ev.keystroke.key.as_str() {
+                    "up" => self.settings_state.move_focus(-1),
+                    "down" => self.settings_state.move_focus(1),
+                    "enter" => {
+                        if let Some(action) = self.settings_state.activate() {
+                            match action {
+                                SettingsAction::Back => self.view = View::Home,
+                                SettingsAction::SaveConfig => {
+                                    if let Ok(lock) = self.config.lock() {
+                                        let exe_dir = std::env::current_exe()
+                                            .ok()
+                                            .and_then(|p| p.parent().map(|p| p.to_path_buf()))
+                                            .unwrap_or_default();
+                                        let config_path = exe_dir.join("data").join("nano.toml");
+                                        let _ = lock.save(&config_path);
+                                        self.settings_state.status = "Config saved".into();
+                                    }
+                                }
+                                SettingsAction::ToggleTheme => {
+                                    let next = {
+                                        let names = &self.settings_state.theme_names;
+                                        let current = &self.settings_state.rows[0].value;
+                                        let next_idx = names
+                                            .iter()
+                                            .position(|n| n == current)
+                                            .map(|i| (i + 1) % names.len())
+                                            .unwrap_or(0);
+                                        names[next_idx].clone()
+                                    };
+                                    self.settings_state.set_theme(&next);
+                                }
+                                SettingsAction::CloudProvider => {
+                                    self.settings_state.status =
+                                        "Cloud provider picker not yet wired".into();
+                                }
+                                SettingsAction::EmulatorPath => {
+                                    self.settings_state.status =
+                                        "Emulator path picker not yet wired".into();
+                                }
+                                SettingsAction::ToggleSounds => {
+                                    self.settings_state.ui_sounds =
+                                        !self.settings_state.ui_sounds;
+                                    self.settings_state.rows[3].value = if self.settings_state.ui_sounds {
+                                        "On".into()
+                                    } else {
+                                        "Off".into()
+                                    };
+                                    self.settings_state.status = format!(
+                                        "UI sounds: {}",
+                                        if self.settings_state.ui_sounds { "On" } else { "Off" }
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    "escape" => self.view = View::Home,
+                    _ => return,
+                }
             }
-            "enter" => self.launch_focused(),
-            "escape" => self.launching = None,
-            _ => return,
+            View::RomManager => {
+                match ev.keystroke.key.as_str() {
+                    "up" => self.rom_manager_state.move_focus(-1),
+                    "down" => self.rom_manager_state.move_focus(1),
+                    "enter" => {
+                        let n_games = self.rom_manager_state.games.len();
+                        if self.rom_manager_state.focused < n_games {
+                            // Focused on a game row - no-op for now
+                        } else {
+                            match self.rom_manager_state.focused - n_games {
+                                0 => {
+                                    self.rom_manager_state.status =
+                                        "Import ROM not yet wired".into();
+                                }
+                                1 => {
+                                    self.rom_manager_state.status =
+                                        "Export .nanopack not yet wired".into();
+                                }
+                                2 => {
+                                    if let Some(game) =
+                                        self.rom_manager_state.focused_game().cloned()
+                                    {
+                                        let mut g = game;
+                                        match fix_match(&mut g, &self.db.lock().unwrap()) {
+                                            Ok(serial) => {
+                                                self.rom_manager_state.status =
+                                                    format!("Fixed match: {}", serial);
+                                                self
+                                                    .rom_manager_state
+                                                    .refresh_games(&self.db.lock().unwrap());
+                                            }
+                                            Err(e) => {
+                                                self.rom_manager_state
+                                                    .status = format!("Fix match failed: {}", e);
+                                            }
+                                        }
+                                    }
+                                }
+                                3 => {
+                                    self.view = View::Home;
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    "escape" => self.view = View::Home,
+                    _ => return,
+                }
+            }
         }
         cx.notify();
     }
@@ -210,7 +633,24 @@ impl Focusable for NanoShell {
 impl Render for NanoShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         window.focus(&self.focus, cx);
-        let c = &self.theme.colors;
+        let c = self.theme.colors.clone();
+
+        match self.view {
+            View::Home => self.render_home(window, cx, &c),
+            View::Settings => settings_view(&self.settings_state, &c),
+            View::QuickMenu => quick_menu_view(&self.quick_menu_state, &c),
+            View::RomManager => rom_manager_view(&self.rom_manager_state, &c),
+        }
+    }
+}
+
+impl NanoShell {
+    fn render_home(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+        c: &crate::ui::theme::SemanticColorTokens,
+    ) -> Div {
         let style = &self.theme.style;
         let radius = px(style.card_radius_px);
 
@@ -302,7 +742,6 @@ impl Render for NanoShell {
     }
 }
 
-/// Start the console shell: a fullscreen window styled by the active theme.
 pub fn run() {
     let engine = ThemeEngine::load_builtin();
     let theme = engine.active().cloned().expect("no built-in theme loaded");
@@ -311,6 +750,10 @@ pub fn run() {
         .ok()
         .and_then(|p| p.parent().map(|p| p.to_path_buf()))
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+    let config_path = exe_dir.join("data").join("nano.toml");
+    let config = NanoConfig::load(&config_path).unwrap_or_default();
+    let config = Arc::new(Mutex::new(config));
+
     let db_path = exe_dir.join("data").join("nano.db");
     let conn = database::open(db_path.to_str().unwrap_or("data/nano.db"))
         .expect("failed to open nano.db");
@@ -337,8 +780,9 @@ pub fn run() {
         };
         let _ = cx.open_window(options, move |_, cx| {
             let theme = theme.clone();
+            let config = config.clone();
             let db = db.clone();
-            cx.new(|cx| NanoShell::new(theme, db, cx))
+            cx.new(|cx| NanoShell::new(theme, config, db, cx))
         });
         cx.activate(true);
     });
