@@ -465,7 +465,7 @@ fn detect_emulator_version(exe_path: &str) -> Option<String> {
         let wide: Vec<u16> = OsStr::new(exe_path).encode_wide().collect();
         let mut dummy: u32 = 0;
         let size = unsafe {
-            GetFileVersionInfoSizeW(PCWSTR::from_raw(wide.as_ptr()), &mut dummy)
+            GetFileVersionInfoSizeW(PCWSTR::from_raw(wide.as_ptr()), Some(&mut dummy as *mut u32))
         };
         if size == 0 {
             return None;
