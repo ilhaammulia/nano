@@ -1,7 +1,7 @@
 //! Phase 1 component: bottom action bar with controller glyph hints.
 
-use gpui::prelude::*;
-use gpui::{div, px, rgba, Rgba, SharedString};
+use gpui_kit::prelude::*;
+use gpui_kit::{div, px, rgba, Rgba, SharedString};
 
 fn hex(s: &str) -> Rgba {
     let digits = s.trim_start_matches('#');

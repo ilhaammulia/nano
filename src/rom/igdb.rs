@@ -4,7 +4,7 @@
 //! - Platform filters: (8) PS2, (38) PSP
 //! - Media caching: t_cover_big, t_1080p saved to data/cache/media/{game_id}/
 //! - In-app "Fix Match" picker for manual overrides
-use gpui::Global;
+use gpui_kit::Global;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::convert::From;

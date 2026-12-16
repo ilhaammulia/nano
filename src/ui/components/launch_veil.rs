@@ -1,7 +1,7 @@
 //! Phase 1 component: fullscreen launch veil shown while an emulator starts.
 
-use gpui::prelude::*;
-use gpui::{div, rgba, FontWeight, Rgba, SharedString};
+use gpui_kit::prelude::*;
+use gpui_kit::{div, rgba, FontWeight, Rgba, SharedString};
 
 fn hex(s: &str) -> Rgba {
     let digits = s.trim_start_matches('#');

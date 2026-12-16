@@ -2,8 +2,8 @@
 //! Offers theme hot-swap, SFX toggle, cloud status, and manual library scan.
 
 use crate::core::config::NanoConfig;
-use gpui::prelude::*;
-use gpui::{div, px, rgba, Div, FontWeight, Rgba, SharedString};
+use gpui_kit::prelude::*;
+use gpui_kit::{div, px, rgba, Div, FontWeight, Rgba, SharedString};
 
 fn hex(s: &str) -> Rgba {
     let digits = s.trim_start_matches('#');

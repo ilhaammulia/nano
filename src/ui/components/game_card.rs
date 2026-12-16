@@ -1,8 +1,8 @@
 //! Phase 1 component: a single game card rendered from a real `Game` model.
 
 use crate::core::models::Game;
-use gpui::prelude::*;
-use gpui::{div, px, rgba, ElementId, FontWeight, Rgba, SharedString};
+use gpui_kit::prelude::*;
+use gpui_kit::{div, px, rgba, ElementId, FontWeight, Rgba, SharedString};
 
 fn hex(s: &str) -> Rgba {
     let digits = s.trim_start_matches('#');

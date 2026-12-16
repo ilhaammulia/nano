@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use gilrs::{Axis, EventType, Gilrs};
-use gpui::Global;
+use gpui_kit::Global;
 
 pub use gilrs::Button;
 

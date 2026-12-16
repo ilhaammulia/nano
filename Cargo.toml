@@ -2,11 +2,10 @@
 name = "nano"
 version = "0.1.0"
 edition = "2021"
-description = "Nano - standalone console-grade emulator launcher (Rust + GPUI)"
+description = "Nano - standalone console-grade emulator launcher (Rust + GPUI Kit)"
 
 [dependencies]
-gpui = { git = "https://github.com/zed-industries/gpui", rev = "940e261dc6f46970dfb7b0dfc49ade437e344d50" }
-gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "940e261dc6f46970dfb7b0dfc49ade437e344d50", features = ["x11"] }
+gpui-kit = "1.0.0"
 tokio = { version = "1", features = ["full"] }
 reqwest = { version = "0.12", features = ["json"] }
 serde = { version = "1", features = ["derive"] }

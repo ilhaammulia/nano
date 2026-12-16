@@ -1,7 +1,7 @@
 //! Non-blocking rodio UI sound effects player (focus.wav, select.wav, back.wav).
 //! Generates sine-wave beeps programmatically so no audio asset files are needed.
 
-use gpui::Global;
+use gpui_kit::Global;
 use rodio::{OutputStream, Sink};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;

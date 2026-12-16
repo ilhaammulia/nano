@@ -2,8 +2,8 @@
 //! Controller-navigable list of setting rows with live theme preview.
 
 use crate::core::config::{CloudConfig, NanoConfig, TwitchConfig};
-use gpui::prelude::*;
-use gpui::{div, px, rgba, Div, FontWeight, Rgba, SharedString};
+use gpui_kit::prelude::*;
+use gpui_kit::{div, px, rgba, Div, FontWeight, Rgba, SharedString};
 
 fn hex(s: &str) -> Rgba {
     let digits = s.trim_start_matches('#');

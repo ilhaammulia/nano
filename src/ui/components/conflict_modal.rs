@@ -2,8 +2,8 @@
 //! Presents a side-by-side Local vs Cloud comparison with a resolution choice.
 
 use crate::core::models::SyncStatus;
-use gpui::prelude::*;
-use gpui::{div, px, rgba, Div, FontWeight, Rgba, SharedString};
+use gpui_kit::prelude::*;
+use gpui_kit::{div, px, rgba, Div, FontWeight, Rgba, SharedString};
 
 fn hex(s: &str) -> Rgba {
     let digits = s.trim_start_matches('#');

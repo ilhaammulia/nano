@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 use std::fs;
-use gpui::{
+use gpui_kit::{
     div, prelude::*, px, rgba, App, AsyncApp, Bounds, Context, Div, Entity, FocusHandle, Focusable,
     KeyDownEvent, Rgba, SharedString, Subscription, Window, WindowBounds, WindowOptions, size,
 };
@@ -937,7 +937,7 @@ impl NanoShell {
             .p_8()
             .bg(hex(&c.bg_base))
             .text_color(hex(&c.text_primary))
-            .child(div().text_xl().font_weight(gpui::FontWeight::BOLD).child("Nano"))
+            .child(div().text_xl().font_weight(gpui_kit::FontWeight::BOLD).child("Nano"))
             .child(div().flex().gap_3().children(ribbons))
             .child(games_list)
             .child(
@@ -994,7 +994,9 @@ pub fn run() {
         .expect("failed to open nano.db");
     let db = Arc::new(Mutex::new(conn));
 
-    gpui_platform::application().run(move |cx: &mut App| {
+    gpui_kit::application().run(move |cx: &mut App| {
+        // Initialize the GPUI Kit layers (component library, theme) before any window.
+        gpui_kit::init(cx);
         cx.set_global(Gamepad::new());
         cx.set_global(AudioPlayer::new());
         let twitch_cfg = {
