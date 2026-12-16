@@ -457,20 +457,23 @@ fn detect_emulator_version(exe_path: &str) -> Option<String> {
     {
         use std::ffi::OsStr;
         use std::os::windows::ffi::OsStrExt;
+        use windows::core::PCWSTR;
         use windows::Win32::Storage::FileSystem::{
             GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, VS_FIXEDFILEINFO,
         };
 
         let wide: Vec<u16> = OsStr::new(exe_path).encode_wide().collect();
         let mut dummy: u32 = 0;
-        let size = unsafe { GetFileVersionInfoSizeW(wide.as_ptr(), &mut dummy) };
+        let size = unsafe {
+            GetFileVersionInfoSizeW(PCWSTR::from_raw(wide.as_ptr()), &mut dummy)
+        };
         if size == 0 {
             return None;
         }
         let mut buf = vec![0u8; size as usize];
         if unsafe {
             GetFileVersionInfoW(
-                wide.as_ptr(),
+                PCWSTR::from_raw(wide.as_ptr()),
                 0,
                 size,
                 buf.as_mut_ptr() as *mut _,
