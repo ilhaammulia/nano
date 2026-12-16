@@ -485,7 +485,7 @@ fn detect_emulator_version(exe_path: &str) -> Option<String> {
         }
         let mut info: *mut VS_FIXEDFILEINFO = std::ptr::null_mut();
         let mut info_len: u32 = 0;
-        if unsafe {
+        if !unsafe {
             VerQueryValueW(
                 buf.as_ptr() as *mut _,
                 windows::core::w!("\\"),
@@ -493,7 +493,7 @@ fn detect_emulator_version(exe_path: &str) -> Option<String> {
                 &mut info_len,
             )
         }
-        .is_err()
+        .as_bool()
         {
             return None;
         }
