@@ -105,6 +105,18 @@ impl NanopackBundle {
             )
             .map_err(io_err)?;
 
+        // Look up the emulator executable path to detect its version.
+        let emulator_exe: Option<String> = db
+            .query_row(
+                "SELECT exe_path FROM emulators WHERE id = ?1",
+                [&emulator_id],
+                |row| row.get::<_, String>(0),
+            )
+            .ok();
+        let emulator_version = emulator_exe
+            .as_deref()
+            .and_then(detect_emulator_version);
+
         let rom_file = Path::new(&rom_path);
         let rom_sha256 = if rom_file.is_file() { sha256_file(rom_file)? } else { "unknown".into() };
 
@@ -130,7 +142,7 @@ impl NanopackBundle {
             backdrop_path: backdrop_path.clone(),
             screenshot_path: screenshot_path.clone(),
             created_at,
-            emulator_version: None, // TODO: detect from emulator binary
+            emulator_version: emulator_version.map(|v| v.to_string()),
         };
 
         Ok(Self {
@@ -323,4 +335,81 @@ fn add_dir<W: Write + io::Seek>(
         add_file(zip, &f, &format!("{}/{}", prefix, rel), options)?;
     }
     Ok(())
+}
+
+/// Detect the version of an emulator executable.
+///
+/// On Windows reads the VERSION resource via GetFileVersionInfo.
+/// On other platforms looks for a VERSION / version.txt file next to the exe.
+fn detect_emulator_version(exe_path: &str) -> Option<String> {
+    let path = Path::new(exe_path);
+
+    #[cfg(windows)]
+    {
+        use std::ffi::OsStr;
+        use windows::Win32::System::SysInfo::GetFileVersionInfoSizeW;
+        use windows::Win32::System::SystemServices::VS_FIXEDFILEINFO;
+        use windows::Win32::Foundation::HANDLE;
+
+        let wide: Vec<u16> = OsStr::new(exe_path).encode_wide().collect();
+        let mut dummy: u32 = 0;
+        let size = unsafe { GetFileVersionInfoSizeW(wide.as_ptr(), &mut dummy) };
+        if size == 0 {
+            return None;
+        }
+        let mut buf = vec![0u8; size as usize];
+        if unsafe {
+            windows::Win32::System::SysInfo::GetFileVersionInfoW(
+                wide.as_ptr(),
+                0,
+                size,
+                buf.as_mut_ptr() as *mut _,
+            )
+        }
+        .is_err()
+        {
+            return None;
+        }
+        let mut info: *mut VS_FIXEDFILEINFO = std::ptr::null_mut();
+        let mut info_len: u32 = 0;
+        if unsafe {
+            windows::Win32::System::SysInfo::VerQueryValueW(
+                buf.as_ptr() as *mut _,
+                windows::core::w!("\\"),
+                &mut info as *mut *mut _ as *mut *mut _,
+                &mut info_len,
+            )
+        }
+        .is_err()
+        {
+            return None;
+        }
+        if info.is_null() || info_len == 0 {
+            return None;
+        }
+        let info = unsafe { &*info };
+        let major = (info.dwFileVersionMS >> 16) & 0xFFFF;
+        let minor = (info.dwFileVersionMS & 0xFFFF);
+        let build = (info.dwFileVersionLS >> 16) & 0xFFFF;
+        return Some(format!("{}.{}.{}", major, minor, build));
+    }
+
+    #[cfg(not(windows))]
+    {
+        // Look for a VERSION file next to the executable.
+        if let Some(parent) = path.parent() {
+            for name in ["VERSION", "version.txt", "version"] {
+                let vpath = parent.join(name);
+                if vpath.is_file() {
+                    if let Ok(contents) = fs::read_to_string(&vpath) {
+                        let trimmed = contents.trim();
+                        if !trimmed.is_empty() {
+                            return Some(trimmed.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
 }

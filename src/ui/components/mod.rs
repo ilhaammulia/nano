@@ -5,4 +5,6 @@ pub mod action_bar;
 
 pub use game_card::{game_card, GameCardProps};
 pub use launch_veil::launch_veil;
+#[allow(unused_imports)]
+pub use conflict_modal::{conflict_modal, ConflictModalProps, ConflictResolution};
 pub use action_bar::action_bar;

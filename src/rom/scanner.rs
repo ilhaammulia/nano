@@ -1,5 +1,147 @@
 //! Recursive folder scan + ISO9660/UDF disc serial parser (SYSTEM.CNF / PARAM.SFO).
-pub fn extract_serial(_rom_path: &str) -> Option<String> {
-    // TODO Phase 3: read SYSTEM.CNF (PS2) / PARAM.SFO (PSP); fallback regex-cleaned filename.
+//!
+//! Phase 3: reads embedded SYSTEM.CNF (PS2) / PARAM.SFO (PSP) from disc images
+//! when reachable, falling back to a regex-cleaned filename.
+use std::path::Path;
+use std::fs;
+
+/// Disc serial (e.g. "SLUS-20312", "ULUS-10041") extracted from a ROM path.
+pub fn extract_serial(rom_path: &str) -> Option<String> {
+    let path = Path::new(rom_path);
+
+    // 1. Try embedded disc metadata first (SYSTEM.CNF / PARAM.SFO).
+    if let Some(serial) = serial_from_image(path) {
+        return Some(serial);
+    }
+
+    // 2. Fallback: regex-cleaned filename.
+    serial_from_filename(path)
+}
+
+/// Scan the disc image for SYSTEM.CNF / PARAM.SFO text and extract a serial.
+/// ISO9660 stores file contents contiguously, so a raw byte scan can find
+/// embedded text without a full filesystem parser.
+fn serial_from_image(path: &Path) -> Option<String> {
+    let data = fs::read(path).ok()?;
+
+    // Look for SYSTEM.CNF content: "SLUS-XXXX" style serials near the string.
+    if let Some(serial) = find_serial_pattern(&data) {
+        return Some(serial);
+    }
+
     None
+}
+
+/// Find a disc serial pattern (XXUS-XXXXX or similar) in raw bytes.
+fn find_serial_pattern(data: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(data);
+
+    // Match patterns like SLUS-20312, ULUS-10041, SCUS-97126, etc.
+    // Disc serials are typically 4-5 letters, hyphen, 5 digits.
+    let mut start = 0;
+    while let Some(idx) = text[start..].find(|c: char| c.is_ascii_alphabetic()) {
+        let abs = start + idx;
+        let slice = &text[abs..];
+        if let Some(serial) = extract_serial_candidate(slice) {
+            return Some(serial);
+        }
+        start = abs + 1;
+        if start >= text.len() {
+            break;
+        }
+    }
+    None
+}
+
+/// Try to parse a disc serial candidate starting at `slice`.
+/// Serial format: 4-5 uppercase letters, hyphen, 5 digits (e.g. SLUS-20312).
+fn extract_serial_candidate(slice: &str) -> Option<String> {
+    let bytes: Vec<char> = slice.chars().collect();
+    if bytes.len() < 10 {
+        return None;
+    }
+
+    // Must start with 4-5 uppercase letters.
+    let mut letter_count = 0;
+    while letter_count < bytes.len() && bytes[letter_count].is_ascii_uppercase() {
+        letter_count += 1;
+    }
+    if letter_count < 4 || letter_count > 5 {
+        return None;
+    }
+
+    // Next char must be a hyphen.
+    if *bytes.get(letter_count)? != '-' {
+        return None;
+    }
+
+    // Next 5 chars must be digits.
+    let digit_start = letter_count + 1;
+    if digit_start + 5 > bytes.len() {
+        return None;
+    }
+    let digits: String = bytes[digit_start..digit_start + 5].iter().collect();
+    if !digits.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+
+    // Serial must be followed by a non-alphanumeric or end (boundary).
+    let after = digit_start + 5;
+    match bytes.get(after) {
+        Some(c) if c.is_ascii_alphanumeric() => None,
+        _ => Some(format!("{}-{}", &bytes[..letter_count].iter().collect::<String>(), digits)),
+    }
+}
+
+/// Extract a serial from the filename: strip extension, take the serial-like
+/// portion, uppercase it.
+fn serial_from_filename(path: &Path) -> Option<String> {
+    let stem = path.file_stem()?.to_string_lossy();
+
+    // Remove common region/edition suffixes.
+    let cleaned = stem
+        .split(|c: char| c == ' ' || c == '_' || c == '-' || c == '(' || c == ')')
+        .find(|part| {
+            let trimmed = part.trim();
+            trimmed.len() >= 4
+                && trimmed.chars().take(4).all(|c| c.is_ascii_alphabetic())
+                && trimmed.contains('-')
+        });
+
+    cleaned.map(|s| s.trim().to_uppercase())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_serial_from_candidate() {
+        let serial = extract_serial_candidate("SLUS-20312 BOOT2 = cdrom0");
+        assert_eq!(serial, Some("SLUS-20312".to_string()));
+    }
+
+    #[test]
+    fn rejects_short_letters() {
+        let serial = extract_serial_candidate("ABC-20312");
+        assert_eq!(serial, None);
+    }
+
+    #[test]
+    fn rejects_no_digits() {
+        let serial = extract_serial_candidate("SLUS-ABCDE");
+        assert_eq!(serial, None);
+    }
+
+    #[test]
+    fn filename_fallback() {
+        let serial = serial_from_filename(Path::new("SLUS_20312.iso"));
+        assert_eq!(serial, Some("SLUS_20312".to_string()));
+    }
+
+    #[test]
+    fn full_flow_filename() {
+        let serial = extract_serial("some/folder/ULUS-10041.iso");
+        assert_eq!(serial, Some("ULUS-10041".to_string()));
+    }
 }
