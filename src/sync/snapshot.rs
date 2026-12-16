@@ -1,5 +1,5 @@
 //! Local rolling .bak backup manager (data/backups/{game_id}/{timestamp}/) before overwrites.
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::fs;
 
 /// Create a backup snapshot before sync overwrite.
