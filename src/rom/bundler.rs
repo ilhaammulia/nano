@@ -456,6 +456,7 @@ fn detect_emulator_version(exe_path: &str) -> Option<String> {
     #[cfg(windows)]
     {
         use std::ffi::OsStr;
+        use std::os::windows::ffi::OsStrExt;
         use windows::Win32::Storage::FileSystem::{
             GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, VS_FIXEDFILEINFO,
         };
@@ -498,7 +499,7 @@ fn detect_emulator_version(exe_path: &str) -> Option<String> {
         }
         let info = unsafe { &*info };
         let major = (info.dwFileVersionMS >> 16) & 0xFFFF;
-        let minor = (info.dwFileVersionMS & 0xFFFF);
+        let minor = info.dwFileVersionMS & 0xFFFF;
         let build = (info.dwFileVersionLS >> 16) & 0xFFFF;
         return Some(format!("{}.{}.{}", major, minor, build));
     }
