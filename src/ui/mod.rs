@@ -16,9 +16,10 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 use std::fs;
+use gpui_kit::component::{label::Label, tab::{Tab, TabBar}};
 use gpui_kit::{
-    div, prelude::*, px, rgba, App, AsyncApp, Bounds, Context, Div, Entity, FocusHandle, Focusable,
-    KeyDownEvent, Rgba, SharedString, Subscription, Window, WindowBounds, WindowOptions, size,
+    AnyElement, div, prelude::*, px, rgba, App, AsyncApp, Bounds, Context, Entity, FocusHandle, Focusable,
+    KeyDownEvent, Rgba, Subscription, Window, WindowBounds, WindowOptions, size,
 };
 use theme::{NanoTheme, ThemeEngine};
 
@@ -551,10 +552,10 @@ impl NanoShell {
         }
     }
 
-    fn on_key(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn handle_key(&mut self, key: &str, cx: &mut Context<Self>) {
         match self.view {
             View::Home => {
-                match ev.keystroke.key.as_str() {
+                match key {
                     "right" => {
                         if !self.games.is_empty() {
                             self.focused = (self.focused + 1) % self.games.len();
@@ -573,7 +574,7 @@ impl NanoShell {
                 }
             }
             View::QuickMenu => {
-                match ev.keystroke.key.as_str() {
+                match key {
                     "up" => self.quick_menu_state.move_focus(-1),
                     "down" => self.quick_menu_state.move_focus(1),
                     "enter" => {
@@ -715,7 +716,7 @@ impl NanoShell {
                 }
             }
             View::Settings => {
-                match ev.keystroke.key.as_str() {
+                match key {
                     "up" => self.settings_state.move_focus(-1),
                     "down" => self.settings_state.move_focus(1),
                     "enter" => {
@@ -775,7 +776,7 @@ impl NanoShell {
                 }
             }
             View::RomManager => {
-                match ev.keystroke.key.as_str() {
+                match key {
                     "up" => self.rom_manager_state.move_focus(-1),
                     "down" => self.rom_manager_state.move_focus(1),
                     "enter" => {
@@ -846,6 +847,41 @@ impl NanoShell {
     }
 }
 
+impl NanoShell {
+    fn on_key(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.handle_key(ev.keystroke.key.as_str(), cx);
+    }
+
+    /// Click on a quick menu item: focus it and run the same action as Enter.
+    pub(crate) fn quick_menu_click(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.quick_menu_state.focused = index;
+        self.handle_key("enter", cx);
+    }
+
+    /// Click on a settings row: focus it and run the same action as Enter.
+    pub(crate) fn settings_click(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.settings_state.focused = index;
+        self.handle_key("enter", cx);
+    }
+
+    /// Click on a ROM manager row or action: focus it and run the same action as Enter.
+    pub(crate) fn rom_click(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.rom_manager_state.focused = index;
+        self.handle_key("enter", cx);
+    }
+
+    /// Stop the running emulator and return to the shell (same as the exit chord).
+    pub(crate) fn stop_emulator(&mut self) {
+        if let Some(mut handle) = self.launch_handle.take() {
+            handle.terminate();
+            thread::spawn(move || {
+                let _ = handle.wait();
+            });
+        }
+        self.launching = None;
+    }
+}
+
 impl Focusable for NanoShell {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -854,55 +890,56 @@ impl Focusable for NanoShell {
 
 impl Render for NanoShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        eprintln!("nano: render called, games={}, view={:?}", self.games.len(), self.view);
         window.focus(&self.focus, cx);
         let c = self.theme.colors.clone();
 
-        match self.view {
-            View::Home => self.render_home(window, cx, &c),
-            View::Settings => settings_view(&self.settings_state, &c),
-            View::QuickMenu => quick_menu_view(&self.quick_menu_state, &c),
-            View::RomManager => rom_manager_view(&self.rom_manager_state, &c),
+        let body: AnyElement = match self.view {
+            View::Home | View::QuickMenu => self.render_home(cx, &c),
+            View::Settings => settings_view(&self.settings_state, &c, cx).into_any_element(),
+            View::RomManager => rom_manager_view(&self.rom_manager_state, &c, cx).into_any_element(),
+        };
+
+        let mut root = div()
+            .id("nano-shell")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key))
+            .size_full()
+            .relative()
+            .bg(hex(&c.bg_base))
+            .text_color(hex(&c.text_primary))
+            .child(body);
+
+        if self.view == View::QuickMenu {
+            root = root.child(quick_menu_view(&self.quick_menu_state, &c, cx));
         }
+        if let Some(title) = self.launching.as_ref().map(|g| g.title.clone()) {
+            root = root.child(components::launch_veil(&title, &c, cx));
+        }
+        root
     }
 }
 
 impl NanoShell {
     fn render_home(
         &mut self,
-        _window: &mut Window,
         cx: &mut Context<Self>,
         c: &crate::ui::theme::SemanticColorTokens,
-    ) -> Div {
-        let style = &self.theme.style;
-        let radius = px(style.card_radius_px);
+    ) -> AnyElement {
+        let mut tabs = TabBar::new("ribbons").segmented().selected_index(self.ribbon);
+        for (i, label) in RIBBONS.iter().enumerate() {
+            tabs = tabs.child(Tab::new().label(*label).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.set_ribbon(i);
+                    cx.notify();
+                },
+            )));
+        }
 
-        let ribbons = RIBBONS.iter().enumerate().map(|(i, label)| {
-            let active = i == self.ribbon;
-            div()
-                .px_4()
-                .py_2()
-                .rounded(radius)
-                .text_color(hex(&c.text_primary))
-                .bg(if active { hex(&c.accent_primary) } else { hex(&c.bg_surface) })
-                .child(SharedString::from(*label))
-        });
-
-        let mut games_list = div().flex().gap_4().flex_wrap();
+        let mut games_list = div().flex().flex_col().gap_2();
         if self.games.is_empty() {
-            games_list = games_list.child(
-                div()
-                    .w(px(170.))
-                    .h(px(260.))
-                    .rounded(radius)
-                    .bg(hex(&c.bg_elevated))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_color(hex(&c.text_muted))
-                    .text_sm()
-                    .child("Import a ROM to add games"),
-            );
+            games_list = games_list.child(Label::new(
+                "No games in library. Import a ROM or scan a folder.",
+            ));
         } else {
             for (i, game) in self.games.iter().enumerate() {
                 games_list = games_list.child(components::game_card(
@@ -912,55 +949,35 @@ impl NanoShell {
                         index: i,
                     },
                     c,
+                    cx,
                 ));
             }
         }
 
         let hint = if self.games.is_empty() {
-            "No games in library — import a ROM or scan a folder".to_string()
+            "Nothing to play yet".to_string()
         } else {
-            format!(
-                "{} games · {} · arrows/d-pad: move, A/cross: play, B/circle: back",
-                self.games.len(),
-                RIBBONS[self.ribbon]
-            )
+            format!("{} games · {}", self.games.len(), RIBBONS[self.ribbon])
         };
 
-        let shell = div()
-            .id("nano-shell")
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::on_key))
+        div()
             .size_full()
             .flex()
             .flex_col()
-            .gap_6()
+            .gap_4()
             .p_8()
-            .bg(hex(&c.bg_base))
-            .text_color(hex(&c.text_primary))
-            .child(div().text_xl().font_weight(gpui_kit::FontWeight::BOLD).child("Nano"))
-            .child(div().flex().gap_3().children(ribbons))
-            .child(games_list)
+            .child(Label::new("Nano"))
+            .child(tabs)
             .child(
                 div()
-                    .mt_auto()
-                    .text_color(hex(&c.text_secondary))
-                    .child(SharedString::from(hint)),
+                    .id("games-scroll")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .child(games_list),
             )
-            .child(components::action_bar(c));
-
-        // Launch veil covers the shell while an emulator starts.
-        let mut root = div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .bg(hex(&c.bg_base))
-            .child(shell);
-        if let Some(ref game) = self.launching {
-            root = root.child(components::launch_veil(&game.title, c));
-        }
-        root
+            .child(Label::new(hint))
+            .child(components::action_bar(c, cx))
+            .into_any_element()
     }
 }
 
@@ -1029,8 +1046,7 @@ pub fn run() {
             ..Default::default()
         };
         eprintln!("nano: opening window (1280x720)");
-        let window_ctx = cx.open_window(options, move |_, cx| {
-            eprintln!("nano: window callback invoked");
+        let window_ctx = gpui_kit::open_window(options, cx, move |_, cx| {
             let theme = theme.clone();
             let config = config.clone();
             let db = db.clone();

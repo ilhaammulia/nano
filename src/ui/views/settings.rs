@@ -2,18 +2,13 @@
 //! Controller-navigable list of setting rows with live theme preview.
 
 use crate::core::config::{CloudConfig, NanoConfig, TwitchConfig};
+use crate::ui::components::buttons::{hex, nano_button};
+use crate::ui::NanoShell;
+use gpui_kit::component::label::Label;
 use gpui_kit::prelude::*;
-use gpui_kit::{div, px, rgba, Div, FontWeight, Rgba, SharedString};
+use gpui_kit::Context;
+use gpui_kit::div;
 
-fn hex(s: &str) -> Rgba {
-    let digits = s.trim_start_matches('#');
-    let value = u32::from_str_radix(digits, 16).unwrap_or(0xFF00FF);
-    if digits.len() == 6 {
-        rgba((value << 8) | 0xFF)
-    } else {
-        rgba(value)
-    }
-}
 
 /// A single settings row.
 #[derive(Debug, Clone)]
@@ -128,61 +123,21 @@ impl SettingsState {
 pub fn settings_view(
     state: &SettingsState,
     c: &crate::ui::theme::SemanticColorTokens,
-) -> Div {
+    cx: &mut Context<NanoShell>,
+) -> impl IntoElement {
     let rows: Vec<_> = state
         .rows
         .iter()
         .enumerate()
         .map(|(i, row)| {
-            let focused = i == state.focused;
-            let bg = if focused {
-                hex(&c.focus_ring)
-            } else {
-                hex(&c.bg_elevated)
-            };
-            div()
+            let label = format!("{}:  {}", row.label, row.value);
+            nano_button(("set", i), label, i == state.focused, c, cx)
                 .w_full()
-                .h(px(56.))
-                .rounded(px(8.))
-                .bg(bg)
-                .flex()
-                .items_center()
-                .px_4()
-                .gap_4()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(hex(&c.text_primary))
-                        .child(SharedString::from(&row.label)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .text_sm()
-                        .text_color(hex(&c.text_muted))
-                        .child(SharedString::from(&row.value)),
-                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings_click(i, cx);
+                }))
         })
         .collect();
-
-    let status = if state.status.is_empty() {
-        vec![]
-    } else {
-        vec![div()
-            .mt_4()
-            .text_xs()
-            .text_color(hex(&c.status_success))
-            .child(SharedString::from(&state.status))]
-    };
-
-    let footer = div()
-        .mt_auto()
-        .text_xs()
-        .text_color(hex(&c.text_muted))
-        .child(SharedString::from(
-            "D-pad: move · A/cross: select · B/circle: back",
-        ));
 
     div()
         .size_full()
@@ -190,17 +145,10 @@ pub fn settings_view(
         .flex()
         .flex_col()
         .p_8()
-        .gap_6()
-        .child(
-            div()
-                .text_xl()
-                .font_weight(FontWeight::BOLD)
-                .text_color(hex(&c.text_primary))
-                .child("Settings"),
-        )
+        .gap_4()
+        .child(Label::new("Settings"))
         .child(div().flex().flex_col().gap_2().children(rows))
-        .children(status)
-        .child(footer)
+        .child(Label::new(state.status.clone()))
 }
 
 impl Default for SettingsState {

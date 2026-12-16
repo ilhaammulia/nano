@@ -2,18 +2,13 @@
 //! Offers theme hot-swap, SFX toggle, cloud status, and manual library scan.
 
 use crate::core::config::NanoConfig;
+use crate::ui::components::buttons::{hex, nano_button};
+use crate::ui::NanoShell;
+use gpui_kit::component::label::Label;
 use gpui_kit::prelude::*;
-use gpui_kit::{div, px, rgba, Div, FontWeight, Rgba, SharedString};
+use gpui_kit::Context;
+use gpui_kit::{div, px};
 
-fn hex(s: &str) -> Rgba {
-    let digits = s.trim_start_matches('#');
-    let value = u32::from_str_radix(digits, 16).unwrap_or(0xFF00FF);
-    if digits.len() == 6 {
-        rgba((value << 8) | 0xFF)
-    } else {
-        rgba(value)
-    }
-}
 
 /// A quick menu item.
 #[derive(Debug, Clone)]
@@ -142,42 +137,19 @@ impl QuickMenuState {
 pub fn quick_menu_view(
     state: &QuickMenuState,
     c: &crate::ui::theme::SemanticColorTokens,
-) -> Div {
-    let radius = px(12.);
-
+    cx: &mut Context<NanoShell>,
+) -> impl IntoElement {
     let items: Vec<_> = state
         .items
         .iter()
         .enumerate()
         .map(|(i, item)| {
-            let focused = i == state.focused;
-            let bg = if focused {
-                hex(&c.focus_ring)
-            } else {
-                hex(&c.bg_elevated)
-            };
-            div()
+            let label = format!("{}  ·  {}", item.label, item.subtitle);
+            nano_button(("qm", i), label, i == state.focused, c, cx)
                 .w_full()
-                .h(px(48.))
-                .rounded(px(8.))
-                .bg(bg)
-                .flex()
-                .items_center()
-                .px_4()
-                .gap_3()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(hex(&c.text_primary))
-                        .child(SharedString::from(&item.label)),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(hex(&c.text_muted))
-                        .child(SharedString::from(&item.subtitle)),
-                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.quick_menu_click(i, cx);
+                }))
         })
         .collect();
 
@@ -192,38 +164,18 @@ pub fn quick_menu_view(
         .justify_center()
         .child(
             div()
-                .w(px(380.))
+                .w(px(420.))
                 .bg(hex(&c.bg_elevated))
-                .rounded(radius)
+                .rounded(px(12.))
                 .border_2()
                 .border_color(hex(&c.focus_ring))
                 .flex()
                 .flex_col()
                 .p_6()
                 .gap_3()
-                .child(
-                    div()
-                        .text_xl()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(hex(&c.text_primary))
-                        .child("Quick Access"),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(hex(&c.text_muted))
-                        .child(SharedString::from(format!("Cloud: {}", state.cloud_status))),
-                )
-                .child(div().flex().flex_col().gap_1().children(items))
-                .child(
-                    div()
-                        .mt_auto()
-                        .text_xs()
-                        .text_color(hex(&c.text_muted))
-                        .child(SharedString::from(
-                            "D-pad: move · A/cross: select · B/circle: back",
-                        )),
-                ),
+                .child(Label::new("Quick Access"))
+                .child(Label::new(format!("Cloud: {}", state.cloud_status)))
+                .child(div().flex().flex_col().gap_2().children(items)),
         )
 }
 

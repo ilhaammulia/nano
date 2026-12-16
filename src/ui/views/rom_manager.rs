@@ -5,18 +5,13 @@ use crate::core::database;
 use crate::core::models::Game;
 use crate::rom::bundler::NanopackBundle;
 use crate::rom::scanner::extract_serial;
+use crate::ui::components::buttons::{hex, nano_button};
+use crate::ui::NanoShell;
+use gpui_kit::component::label::Label;
 use gpui_kit::prelude::*;
-use gpui_kit::{div, px, rgba, Div, FontWeight, Rgba, SharedString};
+use gpui_kit::Context;
+use gpui_kit::div;
 
-fn hex(s: &str) -> Rgba {
-    let digits = s.trim_start_matches('#');
-    let value = u32::from_str_radix(digits, 16).unwrap_or(0xFF00FF);
-    if digits.len() == 6 {
-        rgba((value << 8) | 0xFF)
-    } else {
-        rgba(value)
-    }
-}
 
 /// What happens when a row or action is activated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,108 +85,41 @@ impl Default for RomManagerState {
 pub fn rom_manager_view(
     state: &RomManagerState,
     c: &crate::ui::theme::SemanticColorTokens,
-) -> Div {
+    cx: &mut Context<NanoShell>,
+) -> impl IntoElement {
+    let n_games = state.games.len();
     let rows: Vec<_> = state
         .games
         .iter()
         .enumerate()
         .map(|(i, game)| {
-            let focused = i == state.focused;
-            let bg = if focused {
-                hex(&c.focus_ring)
-            } else {
-                hex(&c.bg_elevated)
-            };
-            div()
+            let label = format!("{}  ·  {}  ·  {}", game.title, game.platform, game.id);
+            nano_button(("rom-game", i), label, i == state.focused, c, cx)
                 .w_full()
-                .h(px(56.))
-                .rounded(px(8.))
-                .bg(bg)
-                .flex()
-                .items_center()
-                .px_4()
-                .gap_4()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(hex(&c.text_primary))
-                        .child(SharedString::from(&game.title)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .text_sm()
-                        .text_color(hex(&c.text_muted))
-                        .child(SharedString::from(format!("{} · {}", game.platform, game.id))),
-                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.rom_click(i, cx);
+                }))
         })
         .collect();
 
-    let action_labels: Vec<(&str, RomManagerAction)> = vec![
-        ("Import ROM", RomManagerAction::ImportRom),
-        ("Export .nanopack", RomManagerAction::ExportNanopack),
-        ("Fix Match (serial)", RomManagerAction::FixMatch),
-        ("Back", RomManagerAction::Back),
+    let action_labels = [
+        ("Import ROM", "Add a game file to the library"),
+        ("Export .nanopack", "Export game + saves to archive"),
+        ("Fix Match (serial)", "Re-scan ROM serial from disc"),
+        ("Back", "Return to home"),
     ];
-    let n_actions = action_labels.len();
     let actions: Vec<_> = action_labels
-        .into_iter()
+        .iter()
         .enumerate()
-        .map(|(i, (label, action))| {
-            let focused = i == state.focused % n_actions;
-        let bg = if focused {
-            hex(&c.focus_ring)
-        } else {
-            hex(&c.bg_elevated)
-        };
-        div()
-            .w_full()
-            .h(px(56.))
-            .rounded(px(8.))
-            .bg(bg)
-            .flex()
-            .items_center()
-            .px_4()
-            .gap_4()
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(hex(&c.text_primary))
-                    .child(SharedString::from(label)),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(hex(&c.text_muted))
-                    .child(SharedString::from(match action {
-                        RomManagerAction::ImportRom => "Add a game file to the library",
-                        RomManagerAction::ExportNanopack => "Export game + saves to archive",
-                        RomManagerAction::FixMatch => "Re-scan ROM serial from disc",
-                        RomManagerAction::Back => "Return to home",
-                    })),
-            )
-    })
-    .collect();
-
-    let status = if state.status.is_empty() {
-        vec![]
-    } else {
-        vec![div()
-            .mt_4()
-            .text_xs()
-            .text_color(hex(&c.status_success))
-            .child(SharedString::from(&state.status))]
-    };
-
-    let footer = div()
-        .mt_auto()
-        .text_xs()
-        .text_color(hex(&c.text_muted))
-        .child(SharedString::from(
-            "D-pad: move · A/cross: select · B/circle: back",
-        ));
+        .map(|(i, (label, hint))| {
+            let index = n_games + i;
+            nano_button(("rom-action", i), format!("{}  ·  {}", label, hint), state.focused == index, c, cx)
+                .w_full()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.rom_click(index, cx);
+                }))
+        })
+        .collect();
 
     div()
         .size_full()
@@ -199,32 +127,13 @@ pub fn rom_manager_view(
         .flex()
         .flex_col()
         .p_8()
-        .gap_6()
-        .child(
-            div()
-                .text_xl()
-                .font_weight(FontWeight::BOLD)
-                .text_color(hex(&c.text_primary))
-                .child("ROM Manager"),
-        )
-        .child(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(hex(&c.text_primary))
-                .child("Registered Games"),
-        )
+        .gap_4()
+        .child(Label::new("ROM Manager"))
+        .child(Label::new("Registered Games"))
         .child(div().flex().flex_col().gap_2().children(rows))
-        .children(status)
-        .child(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(hex(&c.text_primary))
-                .child("Actions"),
-        )
+        .child(Label::new(state.status.clone()))
+        .child(Label::new("Actions"))
         .child(div().flex().flex_col().gap_2().children(actions))
-        .child(footer)
 }
 
 /// Fix the match for a game by re-extracting its serial from the ROM file.

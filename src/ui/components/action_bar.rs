@@ -1,41 +1,52 @@
-//! Phase 1 component: bottom action bar with controller glyph hints.
+//! Bottom action bar: clickable buttons for the main shell actions.
 
+use crate::ui::components::buttons::{hex, nano_button};
+use crate::ui::{NanoShell, View};
 use gpui_kit::prelude::*;
-use gpui_kit::{div, px, rgba, Rgba, SharedString};
+use gpui_kit::{div, px, Context};
 
-fn hex(s: &str) -> Rgba {
-    let digits = s.trim_start_matches('#');
-    let value = u32::from_str_radix(digits, 16).unwrap_or(0xFF00FF);
-    if digits.len() == 6 {
-        rgba((value << 8) | 0xFF)
-    } else {
-        rgba(value)
-    }
-}
-
-pub fn action_bar(c: &crate::ui::theme::SemanticColorTokens) -> impl IntoElement {
+pub fn action_bar(
+    c: &crate::ui::theme::SemanticColorTokens,
+    cx: &mut Context<NanoShell>,
+) -> impl IntoElement {
     div()
         .id("action-bar")
         .mt_auto()
         .flex()
-        .gap_4()
-        .px_4()
-        .py_2()
-        .bg(hex(&c.bg_surface))
+        .gap_3()
+        .p_2()
         .rounded(px(10.))
-        .text_color(hex(&c.text_secondary))
-        .text_sm()
-        .child(hint("A / Cross", "Play", c))
-        .child(hint("B / Circle", "Back", c))
-        .child(hint("D-pad", "Move", c))
-        .child(hint("Mode + Start", "Exit", c))
-}
-
-fn hint(button: &str, action: &str, c: &crate::ui::theme::SemanticColorTokens) -> impl IntoElement {
-    div()
-        .flex()
-        .gap_1()
-        .items_center()
-        .child(div().bg(hex(&c.bg_elevated)).px_2().py_0p5().rounded(px(4.)).text_color(hex(&c.accent_primary)).text_xs().child(SharedString::from(button)))
-        .child(SharedString::from(action))
+        .bg(hex(&c.bg_surface))
+        .child(
+            nano_button("act-play", "Play", false, c, cx).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.launch_focused();
+                    cx.notify();
+                },
+            )),
+        )
+        .child(
+            nano_button("act-quick", "Quick Access", false, c, cx).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.view = View::QuickMenu;
+                    cx.notify();
+                },
+            )),
+        )
+        .child(
+            nano_button("act-roms", "ROM Manager", false, c, cx).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.view = View::RomManager;
+                    cx.notify();
+                },
+            )),
+        )
+        .child(
+            nano_button("act-settings", "Settings", false, c, cx).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.view = View::Settings;
+                    cx.notify();
+                },
+            )),
+        )
 }
