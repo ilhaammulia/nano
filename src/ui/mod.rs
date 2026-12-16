@@ -888,34 +888,33 @@ impl NanoShell {
                 .child(SharedString::from(*label))
         });
 
-        let cards: Vec<Div> = if self.games.is_empty() {
-            vec![div()
-                .w(px(170.))
-                .h(px(260.))
-                .rounded(radius)
-                .bg(hex(&c.bg_elevated))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(hex(&c.text_muted))
-                .text_sm()
-                .child("Import a ROM to add games")]
+        let mut games_list = div().flex().gap_4().flex_wrap();
+        if self.games.is_empty() {
+            games_list = games_list.child(
+                div()
+                    .w(px(170.))
+                    .h(px(260.))
+                    .rounded(radius)
+                    .bg(hex(&c.bg_elevated))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(hex(&c.text_muted))
+                    .text_sm()
+                    .child("Import a ROM to add games"),
+            );
         } else {
-            self.games
-                .iter()
-                .enumerate()
-                .map(|(i, game)| {
-                    components::game_card(
-                        components::GameCardProps {
-                            game: game.clone(),
-                            focused: i == self.focused,
-                            index: i,
-                        },
-                        c,
-                    )
-                })
-                .collect()
-        };
+            for (i, game) in self.games.iter().enumerate() {
+                games_list = games_list.child(components::game_card(
+                    components::GameCardProps {
+                        game: game.clone(),
+                        focused: i == self.focused,
+                        index: i,
+                    },
+                    c,
+                ));
+            }
+        }
 
         let hint = if self.games.is_empty() {
             "No games in library — import a ROM or scan a folder".to_string()
@@ -940,7 +939,7 @@ impl NanoShell {
             .text_color(hex(&c.text_primary))
             .child(div().text_xl().font_weight(gpui::FontWeight::BOLD).child("Nano"))
             .child(div().flex().gap_3().children(ribbons))
-            .child(div().flex().gap_4().flex_wrap().children(cards))
+            .child(games_list)
             .child(
                 div()
                     .mt_auto()

@@ -2,7 +2,7 @@
 
 use crate::core::models::Game;
 use gpui::prelude::*;
-use gpui::{div, px, rgba, Div, FontWeight, Rgba, SharedString};
+use gpui::{div, px, rgba, ElementId, FontWeight, Rgba, SharedString};
 
 fn hex(s: &str) -> Rgba {
     let digits = s.trim_start_matches('#');
@@ -20,7 +20,7 @@ pub struct GameCardProps {
     pub index: usize,
 }
 
-pub fn game_card(props: GameCardProps, c: &crate::ui::theme::SemanticColorTokens) -> Div {
+pub fn game_card(props: GameCardProps, c: &crate::ui::theme::SemanticColorTokens) -> impl IntoElement {
     let radius = px(12.);
     let focused = props.focused;
 
@@ -31,6 +31,7 @@ pub fn game_card(props: GameCardProps, c: &crate::ui::theme::SemanticColorTokens
     };
 
     div()
+        .id(ElementId::named_usize("game-card", props.index))
         .w(px(170.))
         .h(px(260.))
         .rounded(radius)
@@ -52,7 +53,9 @@ pub fn game_card(props: GameCardProps, c: &crate::ui::theme::SemanticColorTokens
                 .h(px(150.))
                 .bg(hex(&c.bg_surface))
                 .rounded(px(8.))
-                .child(SharedString::from(format!("{}", props.game.id.chars().take(4).collect::<String>())))
+                .child(SharedString::from(
+                    props.game.id.chars().take(4).collect::<String>(),
+                ))
                 .text_color(hex(&c.text_muted))
                 .text_xs()
                 .items_center()
@@ -69,8 +72,6 @@ pub fn game_card(props: GameCardProps, c: &crate::ui::theme::SemanticColorTokens
             div()
                 .text_color(hex(&c.text_muted))
                 .text_xs()
-                .child(SharedString::from(
-                    format!("{}{}", props.game.platform, cover_hint),
-                )),
+                .child(format!("{}{}", props.game.platform, cover_hint)),
         )
 }
