@@ -15,6 +15,7 @@ use crate::ui::views::settings::{SettingsAction, SettingsState, settings_view};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
+use std::fs;
 use gpui::{
     div, prelude::*, px, rgba, App, AsyncApp, Bounds, Context, Div, Entity, FocusHandle, Focusable,
     KeyDownEvent, Rgba, SharedString, Subscription, Window, WindowBounds, WindowOptions, size,
@@ -946,6 +947,13 @@ pub fn run() {
     } else {
         std::env::current_dir().unwrap_or_default().join("data")
     };
+    fs::create_dir_all(&data_dir).expect("failed to create data dir");
+    fs::create_dir_all(data_dir.join("cache").join("media")).expect("failed to create cache dir");
+    fs::create_dir_all(data_dir.join("roms")).expect("failed to create roms dir");
+    fs::create_dir_all(data_dir.join("saves")).expect("failed to create saves dir");
+    fs::create_dir_all(data_dir.join("saves").join("states")).expect("failed to create states dir");
+    fs::create_dir_all(data_dir.join("backups")).expect("failed to create backups dir");
+    fs::create_dir_all(data_dir.join("themes")).expect("failed to create themes dir");
     let config_path = data_dir.join("nano.toml");
     let config = NanoConfig::load(&config_path).unwrap_or_default();
     let config = Arc::new(Mutex::new(config));
