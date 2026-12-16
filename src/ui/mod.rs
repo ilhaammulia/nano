@@ -238,30 +238,47 @@ impl NanoShell {
                                                                 if let Some(best) =
                                                                     results.into_iter().next()
                                                                 {
-                                                                    let conn =
-                                                                        match db.lock() {
-                                                                            Ok(c) => c,
-                                                                            Err(_) => continue,
-                                                                        };
-                                                                    let _ = conn.execute(
-                                                                        "UPDATE games SET igdb_id = ?1, title = ?2, summary = ?3, rating = ?4 WHERE id = ?5",
-                                                                        rusqlite::params![
-                                                                            best.id,
-                                                                            best.title,
-                                                                            best.summary,
-                                                                            best.rating,
-                                                                            game.id
-                                                                        ],
-                                                                    );
-                                                                    drop(conn);
-                                                                    if let Some(cover) = &best.cover {
-                                                                        let _ = crate::rom::igdb::download_cover_art(
-                                                                            cover,
-                                                                            &game.id,
-                                                                            &std::path::Path::new("data"),
-                                                                        )
-                                                                        .await;
-                                                                    }
+                                                                     let cover_path =
+                                                                         if let Some(cover) = &best.cover
+                                                                         {
+                                                                             match crate::rom::igdb::
+                                                                                 download_cover_art(
+                                                                                     cover,
+                                                                                     &game.id,
+                                                                                     &std::path::Path::
+                                                                                         new("data"),
+                                                                                 )
+                                                                                 .await
+                                                                             {
+                                                                                 Ok(p) => {
+                                                                                     Some(
+                                                                                         p
+                                                                                             .to_string_lossy()
+                                                                                             .to_string(),
+                                                                                     )
+                                                                                 }
+                                                                                 Err(_) => None,
+                                                                             }
+                                                                         } else {
+                                                                             None
+                                                                         };
+                                                                     let conn =
+                                                                         match db.lock() {
+                                                                             Ok(c) => c,
+                                                                             Err(_) => continue,
+                                                                         };
+                                                                     let _ = conn.execute(
+                                                                         "UPDATE games SET igdb_id = ?1, title = ?2, summary = ?3, rating = ?4, cover_path = ?5 WHERE id = ?6",
+                                                                         rusqlite::params![
+                                                                             best.id,
+                                                                             best.title,
+                                                                             best.summary,
+                                                                             best.rating,
+                                                                             cover_path,
+                                                                             game.id
+                                                                         ],
+                                                                     );
+                                                                     drop(conn);
                                                                 }
                                                             }
                                                             Err(_) => continue,
@@ -637,33 +654,47 @@ impl NanoShell {
                                                         if let Some(best) =
                                                             results.into_iter().next()
                                                         {
+                                                            let cover_path =
+                                                                if let Some(cover) = &best.cover
+                                                                {
+                                                                    match crate::rom::igdb::
+                                                                        download_cover_art(
+                                                                            cover,
+                                                                            &game.id,
+                                                                            &std::path::Path::
+                                                                                new("data"),
+                                                                        )
+                                                                        .await
+                                                                    {
+                                                                        Ok(p) => {
+                                                                            Some(
+                                                                                p
+                                                                                    .to_string_lossy()
+                                                                                    .to_string(),
+                                                                            )
+                                                                        }
+                                                                        Err(_) => None,
+                                                                    }
+                                                                } else {
+                                                                    None
+                                                                };
                                                             let conn =
                                                                 match db.lock() {
                                                                     Ok(c) => c,
                                                                     Err(_) => continue,
                                                                 };
                                                             let _ = conn.execute(
-                                                                "UPDATE games SET igdb_id = ?1, title = ?2, summary = ?3, rating = ?4 WHERE id = ?5",
+                                                                "UPDATE games SET igdb_id = ?1, title = ?2, summary = ?3, rating = ?4, cover_path = ?5 WHERE id = ?6",
                                                                 rusqlite::params![
                                                                     best.id,
                                                                     best.title,
                                                                     best.summary,
                                                                     best.rating,
+                                                                    cover_path,
                                                                     game.id
                                                                 ],
                                                             );
                                                             drop(conn);
-                                                            if let Some(cover) = &best.cover {
-                                                                let _ =
-                                                                    crate::rom::igdb::download_cover_art(
-                                                                        cover,
-                                                                        &game.id,
-                                                                        &std::path::Path::new(
-                                                                            "data",
-                                                                        ),
-                                                                    )
-                                                                    .await;
-                                                            }
                                                         }
                                                     }
                                                     Err(_) => continue,
@@ -993,7 +1024,7 @@ pub fn run() {
             ..Default::default()
         };
         eprintln!("nano: opening window (1280x720)");
-        let _ = cx.open_window(options, move |_, cx| {
+        let window_ctx = cx.open_window(options, move |_, cx| {
             eprintln!("nano: window callback invoked");
             let theme = theme.clone();
             let config = config.clone();
@@ -1003,6 +1034,8 @@ pub fn run() {
         eprintln!("nano: activating");
         cx.activate(true);
         eprintln!("nano: activated");
+        // Keep window_ctx alive for the duration of run() so the window stays open.
+        let _ = window_ctx;
     });
 }
 
