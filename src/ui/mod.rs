@@ -988,16 +988,20 @@ pub fn run() {
 
         let bounds = Bounds::centered(None, size(px(1280.), px(720.)), cx);
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Fullscreen(bounds)),
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
             ..Default::default()
         };
+        eprintln!("nano: opening window (1280x720)");
         let _ = cx.open_window(options, move |_, cx| {
+            eprintln!("nano: window callback invoked");
             let theme = theme.clone();
             let config = config.clone();
             let db = db.clone();
             cx.new(|cx| NanoShell::new(theme, config, db, cx))
         });
+        eprintln!("nano: activating");
         cx.activate(true);
+        eprintln!("nano: activated");
     });
 }
 
