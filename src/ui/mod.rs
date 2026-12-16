@@ -980,7 +980,7 @@ pub fn run() {
                 let mut gilrs = gilrs::Gilrs::new().ok();
                 loop {
                     app.update_global::<Gamepad, ()>(|gp, _app| gp.tick(&mut gilrs));
-                    tokio::time::sleep(Duration::from_millis(16)).await;
+                    std::thread::sleep(Duration::from_millis(16));
                 }
             }
         })
