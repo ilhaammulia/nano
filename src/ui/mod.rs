@@ -1011,7 +1011,11 @@ pub fn run() {
                 let mut gilrs = gilrs::Gilrs::new().ok();
                 loop {
                     app.update_global::<Gamepad, ()>(|gp, _app| gp.tick(&mut gilrs));
-                    std::thread::sleep(Duration::from_millis(16));
+                    // Yield to GPUI's executor instead of blocking the main thread,
+                    // which would stall the window event loop (nothing draws).
+                    app.background_executor()
+                        .timer(Duration::from_millis(16))
+                        .await;
                 }
             }
         })
