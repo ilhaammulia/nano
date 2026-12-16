@@ -1,9 +1,8 @@
 //! Local rolling .bak backup manager (data/backups/{game_id}/{timestamp}/) before overwrites.
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::fs;
 use std::io::Write;
-use std::sync::Mutex;
 
 /// Create a backup snapshot before sync overwrite.
 /// Path: data/backups/{game_id}/{timestamp}/

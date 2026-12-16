@@ -5,6 +5,8 @@
 //! - Media caching: t_cover_big, t_1080p saved to data/cache/media/{game_id}/
 //! - In-app "Fix Match" picker for manual overrides
 use serde::{Deserialize, Serialize};
+use std::convert::From;
+use std::time::SystemTimeError;
 
 /// IGDB client configured with a Twitch app.
 #[derive(Debug)]
@@ -48,18 +50,25 @@ impl IgdbClient {
 
         let data: TokenResponse = resp.json().await.map_err(|e| IgdbError::Json(e.to_string()))?;
         self.access_token = Some(data.access_token);
-        self.expires_at = Some(data.expires_in * 1000 + std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_millis() as i64 - data.expires_in * 1000);
+        self.expires_at = Some(
+            ((data.expires_in as u64) * 1000
+                + std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)?
+                    .as_millis() as u64
+                - (data.expires_in as u64) * 1000) as i64,
+        );
         Ok(())
     }
 
     /// Ensure we have a valid access token, refreshing if needed.
     async fn ensure_token(&mut self) -> Result<(), IgdbError> {
-        if self.access_token.is_none() || self.expires_at.map_or(true, |e| e < std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_millis() as i64) {
-            self.fetch_token().await?;
+        if self.access_token.is_none() {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?;
+            let expires = self.expires_at.map_or(true, |e| e < now.as_millis() as i64);
+            if expires {
+                self.fetch_token().await?;
+            }
         }
         Ok(())
     }
@@ -73,28 +82,14 @@ impl IgdbClient {
     ) -> Result<Vec<IgdbGame>, IgdbError> {
         self.ensure_token().await?;
         let client = reqwest::Client::new();
-        let mut params = serde_urlencoded::Serializer::new(String::new())
-            .append_key("search", query)
-            .append_key("fields", "id,title,summary,genres,release_date,rating,cover,artwork,first_release_date")
-            .append_key("limit", "50");
+
+        let mut url = "https://api-igdb.com/v4/games".to_string();
+        let mut query_str = format!("?search={}&fields=id,title,summary,genres,release_date,rating,cover,artwork,first_release_date&limit=50", query);
 
         if let Some(p) = platform {
-            params = params.finish_str().unwrap_or("").parse::<String>().map(|s| {
-                // IGDB API filter syntax: platform=({p})
-                format!("&platform=({p})")
-            }).unwrap_or_else(|_| String::new());
+            query_str = format!("{}&platform=({p})", query_str);
         }
 
-        let url = format!(
-            "https://api-igdb-com.ondigitalocean.app/v4/games?{}",
-            // using the official endpoint; some deployments use .ondigitalocean.app mirror
-            // fallback to https://api-igdb.com/v4/games
-            ""
-        );
-
-        // Actually build the URL properly:
-        let mut url = "https://api-igdb.com/v4/games".to_string();
-        // Append query via client
         let resp = client
             .get(&url)
             .query(&[("search", query), ("fields", "id,title,summary,genres,release_date,rating,cover,artwork,first_release_date"), ("limit", "50")])
@@ -146,6 +141,18 @@ impl std::fmt::Display for IgdbError {
             IgdbError::NotFound => write!(f, "Game not found on IGDB"),
             IgdbError::NoToken => write!(f, "IGDB access token not available"),
         }
+    }
+}
+
+impl From<serde_urlencoded::ser::Error> for IgdbError {
+    fn from(_: serde_urlencoded::ser::Error) -> Self {
+        IgdbError::NoToken
+    }
+}
+
+impl From<SystemTimeError> for IgdbError {
+    fn from(_: SystemTimeError) -> Self {
+        IgdbError::NoToken
     }
 }
 

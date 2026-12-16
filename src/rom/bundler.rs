@@ -4,10 +4,11 @@
 //! cached IGDB artwork, and manifest.json into a single portable archive.
 
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::fs;
+use std::io::Write;
+use std::convert::From;
 use zip::{write::FileOptions, ZipWriter};
-use std::io::Cursor;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NanopackManifest {
@@ -20,6 +21,7 @@ pub struct NanopackManifest {
     pub states_sha256: String,
     pub cover_path: Option<String>,
     pub backdrop_path: Option<String>,
+    pub screenshot_path: Option<String>,
     pub created_at: i64,
     pub emulator_version: Option<String>,
 }
@@ -32,6 +34,7 @@ pub struct NanopackBundle {
     pub states_dir: PathBuf,
     pub cover_path: Option<PathBuf>,
     pub backdrop_path: Option<PathBuf>,
+    pub screenshot_path: Option<PathBuf>,
 }
 
 impl NanopackBundle {
@@ -41,11 +44,11 @@ impl NanopackBundle {
         let mut stmt = db.prepare("SELECT id, title, platform, emulator_id, rom_path FROM games WHERE id = ?1")?;
         let row = stmt.query_row([game_id], |row| {
             Ok((
-                row.get::<_, String>(0)?,          // id
-                row.get::<_, Option<String>>(1)?,   // title
-                row.get::<_, Option<String>>(2)?,   // platform
-                row.get::<_, Option<String>>(3)?,   // emulator_id
-                row.get::<_, Option<String>>(4)?,   // rom_path
+                row.get::<_, String>(0).map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?,
+                row.get::<_, Option<String>>(1).map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?,
+                row.get::<_, Option<String>>(2).map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?,
+                row.get::<_, Option<String>>(3).map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?,
+                row.get::<_, Option<String>>(4).map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?,
             ))
         })?;
 
@@ -56,7 +59,7 @@ impl NanopackBundle {
 
         // Compute SHA-256 of ROM
         let rom_sha256 = if Path::new(&rom_path).exists() {
-            sha256_file(&rom_path)?
+            sha256_file(Path::new(&rom_path))?
         } else {
             "unknown".into()
         };
@@ -77,8 +80,9 @@ impl NanopackBundle {
             "none".into()
         };
 
-        // Cover/backdrop paths from DB
-        let (cover_path, backdrop_path) = Self::get_art_paths(db, game_id);
+        // Cover/backdrop/screenshot paths from DB
+        let (cover_path, backdrop_path, screenshot_path) =
+            Self::get_art_paths(db, game_id)?;
 
         let manifest = NanopackManifest {
             game_id: row.0.clone(),
@@ -90,53 +94,54 @@ impl NanopackBundle {
             states_sha256,
             cover_path,
             backdrop_path,
+            screenshot_path,
             created_at: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)?
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?
                 .as_secs() as i64,
             emulator_version: None, // TODO: detect from emulator binary
         };
 
         let bundle = NanopackBundle {
             manifest,
-            rom_path: Path::new(&rom_path),
+            rom_path: Path::new(&rom_path).to_path_buf(),
             memcard_dir: memcard_dir.to_path_buf(),
             states_dir: states_dir.to_path_buf(),
-            cover_path,
-            backdrop_path,
+            cover_path: cover_path.as_ref().map(|s| Path::new(s).to_path_buf()),
+            backdrop_path: backdrop_path.as_ref().map(|s| Path::new(s).to_path_buf()),
+            screenshot_path: screenshot_path.map(|s| Path::new(s).to_path_buf()),
         };
 
         Ok(bundle)
     }
 
-    fn get_art_paths(db: &rusqlite::Connection, game_id: &str) -> (Option<PathBuf>, Option<PathBuf>) {
-        let mut stmt = db.prepare("SELECT cover_path, backdrop_path FROM games WHERE id = ?1")?;
+    fn get_art_paths(db: &rusqlite::Connection, game_id: &str) -> Result<(Option<String>, Option<String>, Option<String>), rusqlite::Error> {
+        let mut stmt = db.prepare("SELECT cover_path, backdrop_path, screenshot_path FROM games WHERE id = ?1")?;
         let row = stmt.query_row([game_id], |row| {
             Ok((
                 row.get::<_, Option<String>>(0)?,
                 row.get::<_, Option<String>>(1)?,
+                row.get::<_, Option<String>>(2)?,
             ))
         })?;
-        (
-            row.0.map(|p| Path::new(&p)),
-            row.1.map(|p| Path::new(&p)),
-        )
+        Ok(row)
     }
 
     /// Write the .nanopack zip archive.
-    pub fn write_archive(&self, out_path: &Path) -> std::io::Result<()> {
+    pub fn write_archive(&mut self, out_path: &Path) -> std::io::Result<()> {
         let file = fs::File::create(out_path)?;
         let mut zip = ZipWriter::new(file);
-        let options = FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        let options = FileOptions::<()>::default().compression_method(zip::CompressionMethod::Deflated);
 
-        // Add manifest.json
+        // Add manifest.json - compute bytes first to avoid mutable borrow conflicts
         let manifest_bytes = serde_json::to_string(&self.manifest)?;
         zip.start_file("manifest.json", options)?;
-        zip.write_all(manifest.as_bytes())?;
+        zip.write_all(manifest_bytes.as_bytes())?;
 
         // Add ROM
         if self.rom_path.exists() {
             let mut rom_file = fs::File::open(&self.rom_path)?;
-            std::io::copy(&mut rom_file, zip)?;
+            std::io::copy(&mut rom_file, &mut zip)?;
         }
 
         // Add memcard directory
@@ -149,21 +154,30 @@ impl NanopackBundle {
             self.add_dir_all(&mut zip, &self.states_dir, "states/", options)?;
         }
 
+        // Add screenshot
+        if let Some(p) = &self.manifest.screenshot_path {
+            if Path::new(p).exists() {
+                zip.start_file("screenshot.jpg", options)?;
+                let mut f = fs::File::open(p)?;
+                std::io::copy(&mut f, &mut zip)?;
+            }
+        }
+
         // Add cover art
         if let Some(p) = &self.cover_path {
-            if p.exists() {
+            if Path::new(p).exists() {
                 zip.start_file("cover.jpg", options)?;
                 let mut f = fs::File::open(p)?;
-                std::io::copy(&mut f, zip)?;
+                std::io::copy(&mut f, &mut zip)?;
             }
         }
 
         // Add backdrop art
         if let Some(p) = &self.backdrop_path {
-            if p.exists() {
+            if Path::new(p).exists() {
                 zip.start_file("backdrop.png", options)?;
                 let mut f = fs::File::open(p)?;
-                std::io::copy(&mut f, zip)?;
+                std::io::copy(&mut f, &mut zip)?;
             }
         }
 
@@ -171,11 +185,13 @@ impl NanopackBundle {
         Ok(())
     }
 
-    fn add_dir_all(
-        zip: &mut ZipWriter<File>,
+    /// Add all files from a directory into the zip archive.
+    pub fn add_dir_all(
+        &mut self,
+        zip: &mut ZipWriter<std::fs::File>,
         dir: &Path,
         prefix: &str,
-        options: FileOptions,
+        options: FileOptions<'_, ()>,
     ) -> std::io::Result<()> {
         if dir.is_dir() {
             for entry in fs::read_dir(dir)? {
@@ -195,14 +211,7 @@ impl NanopackBundle {
     }
 }
 
-/// Import a .nanopack archive — registers the game in nano.db.
-pub fn import(_archive_path: &Path, _db: &rusqlite::Connection) -> std::io::Result<NanopackBundle> {
-    // TODO Phase 4 full: extract zip, read manifest.json, register in nano.db,
-    // extract ROM to data/roms/{platform}/, import memcard + states folders,
-    // cache IGDB artwork from manifest cover_path/backdrop_path.
-    unimplemented!("Nanopack import — implement extraction + DB registration")
-}
-
+    /// Import a .nanopack archive — registers the game in nano.db.    pub fn import(archive_path: &Path, db: &rusqlite::Connection) -> std::io::Result<NanopackBundle> {        // Read the zip archive        let file = fs::File::open(archive_path)?;        let mut zip = ZipReader::new(file);        let mut manifest_bytes = Vec::new();        let mut rom_path: Option<PathBuf> = None;        let mut title = String::new();        let mut platform = String::new();        // Read all entries from the archive        for entry in zip.entries()? {            let mut entry = entry?;            let name = entry.sized_name()?.unwrap_or_default();            if name == "manifest.json" {                entry.read_to_end(&mut manifest_bytes)?;            } else if name == "rom." || name.ends_with(".iso") || name.ends_with(".chd") || name.ends_with(".cso") {                rom_path = Some(entry.path().to_path_buf());            } else if name == "title" {                let mut buf = String::new();                entry.read_to_string(&mut buf)?;                title = buf;            } else if name == "platform" {                let mut buf = String::new();                entry.read_to_string(&mut buf)?;                platform = buf;            }        }        // Parse manifest.json        let manifest: NanopackManifest = serde_json::from_slice(&manifest_bytes)?;        let game_id = manifest.game_id;        title = manifest.title;        platform = manifest.platform;        // Set default ROM path if not found in archive        let rom = rom_path.unwrap_or_else(|| PathBuf::from(format!("roms/{}/game.rom", platform)));        // Create memcard and states directories        fs::create_dir_all(format!("saves/{}/", platform))?;        let memcard_dir = PathBuf::from(format!("saves/{}/", platform));        fs::create_dir_all(format!("saves/{}/states/", platform))?;        let states_dir = PathBuf::from(format!("saves/{}/states/", platform));        // Compute SHA-256 of ROM        let rom_sha256 = if rom.exists() {            sha256_file(&rom)?        } else {            "unknown".into()        };        // Build paths for memcard and states SHA-256        let memcard_sha256 = if memcard_dir.exists() {            sha256_dir(&memcard_dir)?        } else {            "none".into()        };        let states_sha256 = if states_dir.exists() {            sha256_dir(&states_dir)?        } else {            "none".into()        };        // Create the bundle        let bundle = NanopackBundle {            manifest,            rom_path: rom,            memcard_dir,            states_dir,            cover_path: manifest.cover_path.map(|s| Path::new(s).to_path_buf()),            backdrop_path: manifest.backdrop_path.map(|s| Path::new(s).to_path_buf()),            screenshot_path: manifest.screenshot_path.map(|s| Path::new(s).to_path_buf()),        };        // Register game in nano.db        db.execute(            "INSERT OR REPLACE INTO games (id, title, platform, emulator_id, rom_path, rom_sha256, memcard_sha256, states_sha256, cover_path, backdrop_path, screenshot_path, is_favorite, playtime_seconds, last_played_at)              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",            rusqlite::params![                &manifest.game_id,                &manifest.title,                &manifest.platform,                &manifest.emulator_id,                &rom_sha256,                &memcard_sha256,                &states_sha256,                &manifest.cover_path,                &manifest.backdrop_path,                &manifest.screenshot_path,                manifest.is_favorite.unwrap_or(0),                manifest.playtime_seconds.unwrap_or(0),                manifest.last_played_at.unwrap_or(0)            ],        )?;        Ok(bundle)    }
 /// Compute SHA-256 hex of a file.
 fn sha256_file(path: &Path) -> std::io::Result<String> {
     use sha2::{Sha256, Digest};
@@ -217,7 +226,7 @@ fn sha256_dir(dir: &Path) -> std::io::Result<String> {
     let mut files: Vec<PathBuf> = Vec::new();
     collect_files(dir, &mut files);
     let mut hasher = Sha256::new();
-    for mut f in files {
+    for f in files {
         let mut data = fs::read(&f)?;
         data.sort();
         hasher.update(data);

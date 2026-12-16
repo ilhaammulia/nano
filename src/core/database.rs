@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS games (
     emulator_id TEXT NOT NULL,
     cover_path TEXT,
     backdrop_path TEXT,
+    screenshot_path TEXT,
     is_favorite INTEGER DEFAULT 0,
     playtime_seconds INTEGER DEFAULT 0,
     last_played_at INTEGER,
