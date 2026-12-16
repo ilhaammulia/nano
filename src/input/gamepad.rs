@@ -1,2 +1,130 @@
-//! gilrs thread -> GPUI 2D spatial navigation; global Guide+Start (or L3+R3 1.5s) exit chord.
-//! Auto-detects Xbox / PlayStation / Nintendo glyphs.
+//! Controller input via gilrs, bridged into GPUI as a global.
+//! Polls gamepads on a foreground task and exposes button/axis state plus
+//! a Guide + Start (Mode + Start) or L3 + R3 exit chord held for 1.5s.
+
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
+
+use gilrs::{Axis, EventType, Gilrs};
+use gpui::Global;
+
+pub use gilrs::Button;
+
+const EXIT_CHORD_HOLD: Duration = Duration::from_millis(1500);
+
+/// Snapshot of gamepad state for one frame.
+#[derive(Clone, Default, Debug)]
+pub struct GamepadState {
+    pub connected: bool,
+    /// Buttons currently held down.
+    pub buttons: HashSet<Button>,
+    /// Buttons pressed this frame (edges, cleared each poll).
+    pub just_pressed: Vec<Button>,
+    pub left_stick: (f32, f32),
+    pub dpad: (f32, f32),
+    /// Exit chord (Mode+Start or L3+R3) held long enough this frame.
+    pub exit_requested: bool,
+}
+
+impl GamepadState {
+    fn clear_edges(&mut self) {
+        self.just_pressed.clear();
+        self.exit_requested = false;
+    }
+}
+
+/// GPUI global holding the live gamepad state. Updated every frame by the
+/// polling task spawned in [`crate::ui::run`].
+pub struct Gamepad {
+    state: GamepadState,
+    guide_start_since: Option<Instant>,
+    l3r3_since: Option<Instant>,
+    last_poll: Instant,
+}
+
+impl Default for Gamepad {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Global for Gamepad {}
+
+impl Gamepad {
+    pub fn new() -> Self {
+        Self {
+            state: GamepadState::default(),
+            guide_start_since: None,
+            l3r3_since: None,
+            last_poll: Instant::now(),
+        }
+    }
+
+    /// Called by the foreground poll task once per frame.
+    pub fn tick(&mut self, gilrs: &mut Option<Gilrs>) {
+        self.state.clear_edges();
+
+        if let Some(g) = gilrs.as_mut() {
+            while let Some(event) = g.next_event() {
+                match event.event {
+                    EventType::ButtonPressed(btn, _) => {
+                        self.state.buttons.insert(btn);
+                        self.state.just_pressed.push(btn);
+                    }
+                    EventType::ButtonReleased(btn, _) => {
+                        self.state.buttons.remove(&btn);
+                    }
+                    EventType::ButtonRepeated(btn, _) => {
+                        self.state.just_pressed.push(btn);
+                    }
+                    EventType::AxisChanged(axis, value, _) => {
+                        match axis {
+                            Axis::LeftStickX => self.state.left_stick.0 = value,
+                            Axis::LeftStickY => self.state.left_stick.1 = value,
+                            Axis::DPadX => self.state.dpad.0 = value,
+                            Axis::DPadY => self.state.dpad.1 = value,
+                            _ => {}
+                        }
+                    }
+                    EventType::Connected => self.state.connected = true,
+                    EventType::Disconnected => self.state.connected = false,
+                    _ => {}
+                }
+            }
+        }
+
+        let now = Instant::now();
+        self.last_poll = now;
+
+        // Exit chord: Guide (Mode) + Start, or L3 + R3, held 1.5s.
+        let guide_start = self.state.buttons.contains(&Button::Mode)
+            && self.state.buttons.contains(&Button::Start);
+        if guide_start {
+            self.guide_start_since.get_or_insert(now);
+            if self
+                .guide_start_since
+                .map(|t| t.elapsed() >= EXIT_CHORD_HOLD)
+                .unwrap_or(false)
+            {
+                self.state.exit_requested = true;
+            }
+        } else {
+            self.guide_start_since = None;
+        }
+
+        let l3r3 = self.state.buttons.contains(&Button::LeftThumb)
+            && self.state.buttons.contains(&Button::RightThumb);
+        if l3r3 {
+            self.l3r3_since.get_or_insert(now);
+            if self.l3r3_since.map(|t| t.elapsed() >= EXIT_CHORD_HOLD).unwrap_or(false) {
+                self.state.exit_requested = true;
+            }
+        } else {
+            self.l3r3_since = None;
+        }
+    }
+
+    pub fn state(&self) -> &GamepadState {
+        &self.state
+    }
+}

@@ -1,4 +1,5 @@
 //! Portable SQLite database (data/nano.db): schema, migrations, CRUD.
+use crate::core::models::Game;
 use rusqlite::Connection;
 
 pub const SCHEMA: &str = r#"
@@ -46,4 +47,42 @@ pub fn open(path: &str) -> rusqlite::Result<Connection> {
     let conn = Connection::open(path)?;
     conn.execute_batch(SCHEMA)?;
     Ok(conn)
+}
+
+/// Load every registered game, optionally filtered by platform.
+pub fn load_games(conn: &Connection, platform: Option<&str>) -> rusqlite::Result<Vec<Game>> {
+    let sql = if platform.is_some() {
+        "SELECT id, igdb_id, title, summary, genres, release_year, rating, platform, rom_path, emulator_id, cover_path, backdrop_path, screenshot_path, is_favorite, playtime_seconds, last_played_at FROM games WHERE platform = ?1 ORDER BY title"
+    } else {
+        "SELECT id, igdb_id, title, summary, genres, release_year, rating, platform, rom_path, emulator_id, cover_path, backdrop_path, screenshot_path, is_favorite, playtime_seconds, last_played_at FROM games ORDER BY title"
+    };
+    let mut stmt = conn.prepare(sql)?;
+    let map_row = |row: &rusqlite::Row| {
+        Ok(Game {
+            id: row.get(0)?,
+            igdb_id: row.get(1)?,
+            title: row.get(2)?,
+            summary: row.get(3)?,
+            genres: row.get::<_, String>(4).map(|s| serde_json::from_str(&s).unwrap_or_default()).unwrap_or_default(),
+            release_year: row.get(5)?,
+            rating: row.get(6)?,
+            platform: row.get(7)?,
+            rom_path: row.get(8)?,
+            emulator_id: row.get(9)?,
+            cover_path: row.get(10)?,
+            backdrop_path: row.get(11)?,
+            is_favorite: row.get::<_, i32>(13)? != 0,
+            playtime_seconds: row.get(14)?,
+            last_played_at: row.get(15)?,
+        })
+    };
+    let rows = match platform {
+        Some(p) => stmt.query_map([p], map_row)?,
+        None => stmt.query_map([], map_row)?,
+    };
+    let mut out = Vec::new();
+    for g in rows {
+        out.push(g?);
+    }
+    Ok(out)
 }
