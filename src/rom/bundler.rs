@@ -456,9 +456,9 @@ fn detect_emulator_version(exe_path: &str) -> Option<String> {
     #[cfg(windows)]
     {
         use std::ffi::OsStr;
-        use windows::Win32::System::SysInfo::GetFileVersionInfoSizeW;
-        use windows::Win32::System::SystemServices::VS_FIXEDFILEINFO;
-        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::System::SystemServices::{
+            GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, VS_FIXEDFILEINFO,
+        };
 
         let wide: Vec<u16> = OsStr::new(exe_path).encode_wide().collect();
         let mut dummy: u32 = 0;
@@ -468,7 +468,7 @@ fn detect_emulator_version(exe_path: &str) -> Option<String> {
         }
         let mut buf = vec![0u8; size as usize];
         if unsafe {
-            windows::Win32::System::SysInfo::GetFileVersionInfoW(
+            GetFileVersionInfoW(
                 wide.as_ptr(),
                 0,
                 size,
@@ -482,7 +482,7 @@ fn detect_emulator_version(exe_path: &str) -> Option<String> {
         let mut info: *mut VS_FIXEDFILEINFO = std::ptr::null_mut();
         let mut info_len: u32 = 0;
         if unsafe {
-            windows::Win32::System::SysInfo::VerQueryValueW(
+            VerQueryValueW(
                 buf.as_ptr() as *mut _,
                 windows::core::w!("\\"),
                 &mut info as *mut *mut _ as *mut *mut _,
