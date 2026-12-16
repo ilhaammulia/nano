@@ -5,8 +5,8 @@ edition = "2021"
 description = "Nano - standalone console-grade emulator launcher (Rust + GPUI)"
 
 [dependencies]
-gpui = "0.3"
-gpui-component = "1.0"
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "940e261dc6f46970dfb7b0dfc49ade437e344d50" }
+gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "940e261dc6f46970dfb7b0dfc49ade437e344d50" }
 tokio = { version = "1", features = ["full"] }
 reqwest = { version = "0.12", features = ["json"] }
 serde = { version = "1", features = ["derive"] }
@@ -23,6 +23,10 @@ sha2 = "0.10"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = ["Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+
+# Planned deps (gilrs, opendal, sevenz-rust, gpui-component, windows) are not wired yet.
+[lints.cargo]
+unused_dependencies = "allow"
 
 [profile.release]
 lto = true
