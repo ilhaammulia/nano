@@ -1302,31 +1302,47 @@ impl NanoShell {
         cx.spawn(move |this: WeakEntity<NanoShell>, cx: &mut AsyncApp| {
             let mut app = (&*cx).clone();
             async move {
-                let mut igdb = igdb;
                 let total = ids.len();
                 let mut updated = 0;
                 let mut first_error: Option<String> = None;
                 let mut first_cover_note: Option<String> = None;
-                for (n, id) in ids.iter().enumerate() {
-                    let title = db
-                        .lock()
-                        .ok()
-                        .and_then(|c| {
-                            c.query_row("SELECT title FROM games WHERE id = ?1", [id], |r| r.get::<_, String>(0)).ok()
-                        })
-                        .unwrap_or_else(|| id.clone());
-                    set_progress(&progress, "Fetching covers and info", n, total, &title);
-                    match NanopackBundle::enrich_with_rawg(id, db.clone(), &mut igdb).await {
-                        Ok(Some(m)) => {
+                // Several games at once: each one is a few small web requests, so waiting
+                // for them one by one wastes almost all of the time.
+                let gate = std::sync::Arc::new(tokio::sync::Semaphore::new(6));
+                let finished = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+                let mut jobs = tokio::task::JoinSet::new();
+                for id in ids.iter().cloned() {
+                    let (db, progress, gate, finished, mut igdb) =
+                        (db.clone(), progress.clone(), gate.clone(), finished.clone(), igdb.clone());
+                    jobs.spawn(async move {
+                        let _slot = gate.acquire_owned().await.ok();
+                        let title = db
+                            .lock()
+                            .ok()
+                            .and_then(|c| {
+                                c.query_row("SELECT title FROM games WHERE id = ?1", [&id], |r| r.get::<_, String>(0)).ok()
+                            })
+                            .unwrap_or_else(|| id.clone());
+                        let out = NanopackBundle::enrich_with_rawg(&id, db, &mut igdb).await;
+                        let n = finished.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                        set_progress(&progress, "Fetching covers and info", n, total, &title);
+                        out.map(|o| o.map(|m| (m.title, m.cover_note))).map_err(|e| e.to_string())
+                    });
+                }
+                set_progress(&progress, "Fetching covers and info", 0, total, "Starting");
+                while let Some(done) = jobs.join_next().await {
+                    match done {
+                        Ok(Ok(Some((title, note)))) => {
                             updated += 1;
-                            if let Some(n) = m.cover_note {
-                                first_cover_note.get_or_insert(format!("{}: {n}", m.title));
+                            if let Some(n) = note {
+                                first_cover_note.get_or_insert(format!("{title}: {n}"));
                             }
                         }
-                        Ok(None) => {}
-                        Err(e) => {
-                            first_error.get_or_insert(e.to_string());
+                        Ok(Ok(None)) => {}
+                        Ok(Err(e)) => {
+                            first_error.get_or_insert(e);
                         }
+                        Err(_) => {}
                     }
                 }
                 let mut message = format!("Info found for {updated} of {total} game(s)");

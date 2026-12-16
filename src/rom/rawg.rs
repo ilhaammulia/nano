@@ -22,7 +22,14 @@ pub struct RawgClient {
 
 impl RawgClient {
     pub fn new(api_key: String) -> Self {
-        Self { api_key, http: Client::new() }
+        Self {
+            api_key,
+            http: Client::builder()
+                .pool_max_idle_per_host(8)
+                .tcp_nodelay(true)
+                .build()
+                .unwrap_or_default(),
+        }
     }
 
     async fn get_json<T: for<'de> Deserialize<'de>>(
@@ -256,8 +263,17 @@ pub async fn download_cover_art(
     game_id: &str,
     cache_dir: &Path,
 ) -> Result<std::path::PathBuf, RawgError> {
-    let resp = Client::new()
-        .get(&image.url)
+    // RAWG can resize on its side: ask for a 640px wide picture instead of the full-size one.
+    let url = match image.url.split_once("/media/") {
+        Some((host, rest)) if image.url.contains("media.rawg.io") && !rest.starts_with("resize/") && !rest.starts_with("crop/") => {
+            format!("{host}/media/resize/640/-/{rest}")
+        }
+        _ => image.url.clone(),
+    };
+    static HTTP: std::sync::OnceLock<Client> = std::sync::OnceLock::new();
+    let resp = HTTP
+        .get_or_init(Client::new)
+        .get(&url)
         .header("User-Agent", "Nano-Launcher")
         .send()
         .await
