@@ -823,6 +823,7 @@ impl Focusable for NanoShell {
 
 impl Render for NanoShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        eprintln!("nano: render called, games={}, view={:?}", self.games.len(), self.view);
         window.focus(&self.focus, cx);
         let c = self.theme.colors.clone();
 
