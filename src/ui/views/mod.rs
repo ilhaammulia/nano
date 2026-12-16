@@ -1,3 +1,4 @@
+pub mod emulators;
 pub mod home;
 pub mod game_detail;
 pub mod quick_menu;

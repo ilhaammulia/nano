@@ -3,6 +3,7 @@
 //! focused item, big rounded targets.
 
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
+use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
 use gpui_kit::{div, px, App, FontWeight, Rgba, SharedString, rgba};
 
@@ -19,12 +20,18 @@ pub fn hex(s: &str) -> Rgba {
     }
 }
 
-fn variant(cx: &App, bg: Rgba, fg: Rgba, hover: Rgba, active: Rgba) -> ButtonCustomVariant {
+/// Colors for one button state. GPUI Component paints a custom button's base color
+/// at 20% opacity, so a resting button uses a light tint, while the selected
+/// (focused) state is painted solid with the `active` color.
+fn style(cx: &App, c: &Colors, selected: bool) -> ButtonCustomVariant {
+    let base = if selected { hex(&c.accent_primary) } else { hex(&c.text_primary) };
+    let fg = if selected { hex(&c.bg_base) } else { hex(&c.text_primary) };
     ButtonCustomVariant::new(cx)
-        .color(bg.into())
+        .color(base.into())
         .foreground(fg.into())
-        .hover(hover.into())
-        .active(active.into())
+        .hover(hex(&c.accent_secondary).into())
+        .hover_foreground(hex(&c.bg_base).into())
+        .active(hex(&c.accent_primary).into())
 }
 
 /// A themed button. `active` marks the focused or selected item.
@@ -35,14 +42,10 @@ pub fn nano_button(
     c: &Colors,
     cx: &App,
 ) -> Button {
-    let (bg, fg) = if active {
-        (hex(&c.accent_primary), hex(&c.bg_base))
-    } else {
-        (hex(&c.bg_elevated), hex(&c.text_primary))
-    };
     Button::new(id)
         .label(label)
-        .custom(variant(cx, bg, fg, hex(&c.accent_secondary), hex(&c.accent_primary)))
+        .custom(style(cx, c, active))
+        .selected(active)
 }
 
 /// The big call-to-action button (Play), accent colored.
@@ -53,13 +56,8 @@ pub fn primary_button(
     cx: &App,
 ) -> Button {
     Button::new(id)
-        .custom(variant(
-            cx,
-            hex(&c.accent_primary),
-            hex(&c.bg_base),
-            hex(&c.accent_secondary),
-            hex(&c.accent_secondary),
-        ))
+        .custom(style(cx, c, true))
+        .selected(true)
         .h(px(52.))
         .px_8()
         .rounded(px(26.))
@@ -79,13 +77,9 @@ pub fn pill_button(
     c: &Colors,
     cx: &App,
 ) -> Button {
-    let (bg, fg) = if selected {
-        (hex(&c.accent_primary), hex(&c.bg_base))
-    } else {
-        (hex(&c.bg_surface), hex(&c.text_secondary))
-    };
     Button::new(id)
-        .custom(variant(cx, bg, fg, hex(&c.accent_secondary), hex(&c.accent_primary)))
+        .custom(style(cx, c, selected))
+        .selected(selected)
         .h(px(40.))
         .px_5()
         .rounded(px(20.))
@@ -102,13 +96,9 @@ pub fn row_button(
     c: &Colors,
     cx: &App,
 ) -> Button {
-    let (bg, fg) = if focused {
-        (hex(&c.accent_primary), hex(&c.bg_base))
-    } else {
-        (hex(&c.bg_surface), hex(&c.text_primary))
-    };
     Button::new(id)
-        .custom(variant(cx, bg, fg, hex(&c.accent_secondary), hex(&c.accent_primary)))
+        .custom(style(cx, c, focused))
+        .selected(focused)
         .w_full()
         .h(px(56.))
         .rounded(px(10.))

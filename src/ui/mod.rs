@@ -5,12 +5,14 @@ pub mod components;
 use crate::core::config::NanoConfig;
 use crate::core::database;
 use crate::core::models::Game;
+use crate::emulator::installer;
 use crate::emulator::{registry, runner};
 use crate::input::audio::AudioPlayer;
 use crate::input::gamepad::{Button, Gamepad};
 use crate::rom::bundler::NanopackBundle;
 use crate::rom::igdb::IgdbClient;
 use crate::ui::components::buttons::{hex, pill_button, primary_button};
+use crate::ui::views::emulators::{emulators_view, EmuAction, EmulatorsState};
 use crate::ui::views::quick_menu::{QuickAction, QuickMenuState, quick_menu_view};
 use crate::ui::views::rom_manager::{
     RomManagerState, export_nanopack, fix_match, import_nanopack, rom_manager_view,
@@ -18,18 +20,18 @@ use crate::ui::views::rom_manager::{
 use crate::ui::views::settings::{SettingsAction, SettingsState, settings_view};
 use gpui_kit::{
     AnyElement, App, AsyncApp, Bounds, Context, Entity, FocusHandle, Focusable, FontWeight,
-    KeyDownEvent, Subscription, WeakEntity, Window, WindowBounds, WindowOptions, div,
+    ExternalPaths, KeyDownEvent, Subscription, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowOptions, div,
     prelude::*, px, size,
 };
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 use theme::{NanoTheme, ThemeEngine};
 
 /// Library ribbons switched with LB / RB.
-const RIBBONS: [&str; 5] = ["All Games", "Recently Played", "PS2", "PSP", "Favorites"];
+const RIBBONS: [&str; 3] = ["All Games", "Recently Played", "Favorites"];
 /// Built-in theme names, in the same order as `ThemeEngine`.
 const THEMES: [&str; 6] = [
     "Nano Dark",
@@ -58,6 +60,7 @@ pub(crate) enum View {
     Settings,
     QuickMenu,
     RomManager,
+    Emulators,
 }
 
 /// Root view of the console shell.
@@ -75,6 +78,11 @@ pub struct NanoShell {
     settings_state: SettingsState,
     quick_menu_state: QuickMenuState,
     rom_manager_state: RomManagerState,
+    emulators_state: EmulatorsState,
+    /// Files chosen in the native picker, waiting to be added.
+    picked_paths: Arc<Mutex<Option<Vec<PathBuf>>>>,
+    /// Result of the last batch add, waiting to be shown.
+    add_report: Arc<Mutex<Option<crate::rom::library::AddReport>>>,
     /// One line of feedback on the home screen (launch errors, favorites).
     notice: String,
     launching: Option<Game>,
@@ -168,6 +176,8 @@ impl NanoShell {
                 }
             }
 
+            this.poll_background();
+
             // Reap an emulator that exited on its own.
             let exited = this
                 .launch_handle
@@ -196,6 +206,9 @@ impl NanoShell {
             settings_state,
             quick_menu_state,
             rom_manager_state,
+            emulators_state: EmulatorsState::default(),
+            picked_paths: Arc::new(Mutex::new(None)),
+            add_report: Arc::new(Mutex::new(None)),
             notice: String::new(),
             launching: None,
             launch_handle: None,
@@ -207,7 +220,7 @@ impl NanoShell {
         } else {
             THEMES[0].to_string()
         };
-        shell.apply_theme(&initial);
+        shell.apply_theme(&initial, cx);
         shell.settings_state.status.clear();
         shell
     }
@@ -218,14 +231,14 @@ impl NanoShell {
         let mut games = db
             .lock()
             .ok()
-            .and_then(|conn| database::load_games(&conn, platform_for_ribbon(ribbon)).ok())
+            .and_then(|conn| database::load_games(&conn, None).ok())
             .unwrap_or_default();
         match ribbon {
             1 => {
                 games.retain(|g| g.last_played_at.is_some());
                 games.sort_by(|a, b| b.last_played_at.cmp(&a.last_played_at));
             }
-            4 => games.retain(|g| g.is_favorite),
+            2 => games.retain(|g| g.is_favorite),
             _ => {}
         }
         games
@@ -333,7 +346,7 @@ impl NanoShell {
         self.config.lock().map(|c| c.clone()).unwrap_or_default()
     }
 
-    fn apply_theme(&mut self, name: &str) {
+    fn apply_theme(&mut self, name: &str, cx: &mut Context<Self>) {
         let Some(index) = THEMES.iter().position(|n| *n == name) else {
             return;
         };
@@ -347,6 +360,30 @@ impl NanoShell {
         }
         self.settings_state.set_theme(name);
         self.refresh_quick_menu(None);
+        self.sync_component_theme(cx);
+    }
+
+    /// Push the active Nano colors into GPUI Component's global theme so every
+    /// stock component (scrollbars, tooltips, focus rings) follows the Nano theme.
+    fn sync_component_theme(&self, cx: &mut Context<Self>) {
+        let c = &self.theme.colors;
+        let app: &mut App = &mut *cx;
+        let t = gpui_kit::component::Theme::global_mut(app);
+        t.background = hex(&c.bg_base).into();
+        t.foreground = hex(&c.text_primary).into();
+        t.border = hex(&c.bg_elevated).into();
+        t.accent = hex(&c.accent_secondary).into();
+        t.accent_foreground = hex(&c.bg_base).into();
+        t.primary = hex(&c.accent_primary).into();
+        t.primary_foreground = hex(&c.bg_base).into();
+        t.secondary = hex(&c.bg_surface).into();
+        t.secondary_foreground = hex(&c.text_primary).into();
+        t.muted = hex(&c.bg_surface).into();
+        t.muted_foreground = hex(&c.text_muted).into();
+        t.ring = hex(&c.focus_ring).into();
+        t.popover = hex(&c.bg_elevated).into();
+        t.popover_foreground = hex(&c.text_primary).into();
+        cx.refresh_windows();
     }
 
     fn set_sounds(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -409,12 +446,12 @@ impl NanoShell {
                 let on = !self.cfg().ui_sounds;
                 self.set_sounds(on, cx);
             }
-            QuickAction::ThemeNanoDark => self.apply_theme("Nano Dark"),
-            QuickAction::ThemeDracula => self.apply_theme("Dracula"),
-            QuickAction::ThemeCatppuccin => self.apply_theme("Catppuccin Mocha"),
-            QuickAction::ThemeNord => self.apply_theme("Nord"),
-            QuickAction::ThemeTokyoNight => self.apply_theme("Tokyo Night"),
-            QuickAction::ThemeGruvbox => self.apply_theme("Gruvbox Dark"),
+            QuickAction::ThemeNanoDark => self.apply_theme("Nano Dark", cx),
+            QuickAction::ThemeDracula => self.apply_theme("Dracula", cx),
+            QuickAction::ThemeCatppuccin => self.apply_theme("Catppuccin Mocha", cx),
+            QuickAction::ThemeNord => self.apply_theme("Nord", cx),
+            QuickAction::ThemeTokyoNight => self.apply_theme("Tokyo Night", cx),
+            QuickAction::ThemeGruvbox => self.apply_theme("Gruvbox Dark", cx),
             QuickAction::CloudStatus => {
                 self.update_cloud_status();
                 self.quick_menu_state.status = "Cloud status refreshed".into();
@@ -445,12 +482,10 @@ impl NanoShell {
                     .position(|n| *n == current)
                     .map(|i| (i + 1) % THEMES.len())
                     .unwrap_or(0);
-                self.apply_theme(THEMES[next]);
+                self.apply_theme(THEMES[next], cx);
             }
             SettingsAction::CloudProvider => self.cycle_cloud_provider(),
-            SettingsAction::EmulatorPath => {
-                self.settings_state.status = emulator_report();
-            }
+            SettingsAction::EmulatorPath => self.view = View::Emulators,
             SettingsAction::ToggleSounds => {
                 let on = !self.settings_state.ui_sounds;
                 self.set_sounds(on, cx);
@@ -468,11 +503,112 @@ impl NanoShell {
             return;
         }
         match focused - n_games {
-            0 => self.import_nanopacks(),
-            1 => self.export_selected(),
-            2 => self.fix_match_selected(cx),
+            0 => self.pick_games(false),
+            1 => self.pick_games(true),
+            2 => self.import_nanopacks(),
+            3 => self.export_selected(),
+            4 => self.fix_match_selected(cx),
             _ => self.view = View::Home,
         }
+    }
+
+    // ----- adding games --------------------------------------------------
+
+    /// Open the native file picker (many files at once) or folder picker. The dialog runs
+    /// on its own thread; the result is picked up by the frame loop.
+    fn pick_games(&mut self, folder: bool) {
+        let slot = self.picked_paths.clone();
+        self.notice = "Choose your games in the window that just opened...".into();
+        self.rom_manager_state.status = self.notice.clone();
+        thread::spawn(move || {
+            let dialog = rfd::FileDialog::new().set_title(if folder {
+                "Choose a folder with games"
+            } else {
+                "Choose game files (select as many as you like)"
+            });
+            let picked = if folder {
+                dialog.pick_folder().map(|p| vec![p])
+            } else {
+                dialog
+                    .add_filter("Game images", &crate::rom::library::ROM_EXTENSIONS)
+                    .pick_files()
+            };
+            if let Ok(mut slot) = slot.lock() {
+                *slot = Some(picked.unwrap_or_default());
+            }
+        });
+    }
+
+    /// Register files or folders in the background. Works for one file or thousands.
+    pub(crate) fn add_paths(&mut self, paths: Vec<PathBuf>) {
+        if paths.is_empty() {
+            self.notice.clear();
+            self.rom_manager_state.status.clear();
+            return;
+        }
+        self.notice = "Adding games...".into();
+        self.rom_manager_state.status = self.notice.clone();
+        let db = self.db.clone();
+        let slot = self.add_report.clone();
+        thread::spawn(move || {
+            let report = match db.lock() {
+                Ok(conn) => crate::rom::library::add_games(&paths, &conn),
+                Err(_) => crate::rom::library::AddReport {
+                    failed: vec!["database is busy".into()],
+                    ..Default::default()
+                },
+            };
+            if let Ok(mut slot) = slot.lock() {
+                *slot = Some(report);
+            }
+        });
+    }
+
+    /// Called every frame: collect finished pickers and finished batch adds.
+    fn poll_background(&mut self) {
+        let picked = self.picked_paths.lock().ok().and_then(|mut s| s.take());
+        if let Some(paths) = picked {
+            self.add_paths(paths);
+        }
+        let report = self.add_report.lock().ok().and_then(|mut s| s.take());
+        if let Some(report) = report {
+            let text = report.summary();
+            self.notice = text.clone();
+            self.rom_manager_state.status = text;
+            self.after_library_change();
+        }
+    }
+
+    // ----- emulators -----------------------------------------------------
+
+    fn run_emulator_action(&mut self) {
+        let rows = crate::ui::views::emulators::rows();
+        let Some(row) = rows.get(self.emulators_state.focused) else { return };
+        self.emulators_state.status = match &row.action {
+            EmuAction::Install(id) => match installer::install(id) {
+                Ok(()) => "Installing... this can take a minute".into(),
+                Err(e) => e,
+            },
+            EmuAction::Remove(id) => match installer::remove(id) {
+                Ok(()) => "Removed".into(),
+                Err(e) => e,
+            },
+            EmuAction::Busy => "Still working, please wait".into(),
+            EmuAction::Unsupported => "This emulator has no build for your computer".into(),
+            EmuAction::Back => {
+                self.view = View::Home;
+                String::new()
+            }
+        };
+        let n = crate::ui::views::emulators::rows().len();
+        if self.emulators_state.focused >= n {
+            self.emulators_state.focused = n.saturating_sub(1);
+        }
+    }
+
+    pub(crate) fn emulator_click(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.emulators_state.focused = index;
+        self.handle_key("enter", cx);
     }
 
     /// Import every `.nanopack` found in `data/import`.
@@ -647,6 +783,13 @@ impl NanoShell {
                 "escape" | "menu" => self.view = View::Home,
                 _ => return,
             },
+            View::Emulators => match key {
+                "up" | "left" => self.emulators_state.move_focus(-1),
+                "down" | "right" => self.emulators_state.move_focus(1),
+                "enter" => self.run_emulator_action(),
+                "escape" | "menu" => self.view = View::Home,
+                _ => return,
+            },
             View::RomManager => match key {
                 "up" | "left" => self.rom_manager_state.move_focus(-1),
                 "down" | "right" => self.rom_manager_state.move_focus(1),
@@ -732,6 +875,7 @@ impl Render for NanoShell {
             View::Home | View::QuickMenu => self.render_home(cx, &c),
             View::Settings => settings_view(&self.settings_state, &c, cx).into_any_element(),
             View::RomManager => rom_manager_view(&self.rom_manager_state, &c, cx).into_any_element(),
+            View::Emulators => emulators_view(&self.emulators_state, &c, cx).into_any_element(),
         };
 
         let mut root = div()
@@ -742,7 +886,14 @@ impl Render for NanoShell {
             .relative()
             .bg(hex(&c.bg_base))
             .text_color(hex(&c.text_primary))
-            .child(body);
+            .flex()
+            .flex_col()
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                this.add_paths(paths.paths().to_vec());
+                cx.notify();
+            }))
+            .child(components::title_strip(&c))
+            .child(div().flex_1().w_full().overflow_hidden().child(body));
 
         if self.view == View::QuickMenu {
             root = root.child(quick_menu_view(&self.quick_menu_state, &c, cx));
@@ -772,6 +923,14 @@ impl NanoShell {
                 ),
             );
         }
+        ribbons = ribbons.child(
+            pill_button(("ribbon", RIBBONS.len()), "Emulators", false, c, cx).on_click(
+                cx.listener(|this, _, _, cx| {
+                    this.view = View::Emulators;
+                    cx.notify();
+                }),
+            ),
+        );
         let top = div()
             .flex()
             .items_center()
@@ -805,7 +964,7 @@ impl NanoShell {
                     div()
                         .text_2xl()
                         .font_weight(FontWeight::BOLD)
-                        .child(if self.ribbon == 4 {
+                        .child(if self.ribbon == 2 {
                             "No favorites yet"
                         } else if self.ribbon == 1 {
                             "Nothing played yet"
@@ -816,15 +975,24 @@ impl NanoShell {
                 .child(
                     div()
                         .text_color(hex(&c.text_secondary))
-                        .child("Import games with the ROM Manager to see them here."),
+                        .child("Add ISO files (one or many), or drag them onto this window."),
                 )
                 .child(
-                    primary_button("empty-roms", "Open ROM Manager", c, cx).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.view = View::RomManager;
-                            cx.notify();
-                        }),
-                    ),
+                    div()
+                        .flex()
+                        .gap_3()
+                        .child(primary_button("empty-add", "Add Games", c, cx).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.pick_games(false);
+                                cx.notify();
+                            }),
+                        ))
+                        .child(pill_button("empty-folder", "Add Folder", false, c, cx).h(px(52.)).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.pick_games(true);
+                                cx.notify();
+                            }),
+                        )),
                 )
                 .into_any_element()
         } else {
@@ -931,32 +1099,6 @@ impl NanoShell {
     }
 }
 
-/// Report whether the supported emulators can be found.
-fn emulator_report() -> String {
-    registry::default_profiles()
-        .iter()
-        .map(|e| {
-            format!(
-                "{}: {}",
-                e.name,
-                if exe_available(&e.exe_path) { "found" } else { "not found (add it to PATH)" }
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("   ·   ")
-}
-
-fn exe_available(name: &str) -> bool {
-    let path = Path::new(name);
-    if path.is_absolute() {
-        return path.exists();
-    }
-    let in_path = std::env::var_os("PATH")
-        .map(|paths| std::env::split_paths(&paths).any(|dir| dir.join(name).exists()))
-        .unwrap_or(false);
-    in_path || std::env::current_dir().map(|d| d.join(name).exists()).unwrap_or(false)
-}
-
 pub fn run() {
     let engine = ThemeEngine::load_builtin();
     assert!(engine.active().is_some(), "no built-in theme loaded");
@@ -996,6 +1138,7 @@ pub fn run() {
         .expect("failed to open nano.db");
     let db = Arc::new(Mutex::new(conn));
 
+    installer::set_root(data_dir.join("emulators"));
     let shell_data_dir = data_dir.clone();
     let mut engine = Some(engine);
     gpui_kit::application().run(move |cx: &mut App| {
@@ -1032,6 +1175,12 @@ pub fn run() {
         let bounds = Bounds::centered(None, size(px(1280.), px(720.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            // Hide the OS caption; Nano draws its own title strip with window buttons.
+            titlebar: Some(TitlebarOptions {
+                title: Some("Nano".into()),
+                appears_transparent: true,
+                traffic_light_position: None,
+            }),
             ..Default::default()
         };
         eprintln!("nano: opening window (1280x720)");
@@ -1059,12 +1208,3 @@ pub fn run() {
 
 #[allow(dead_code)]
 type _ShellEntity = Entity<NanoShell>;
-
-/// Map ribbon index to a platform filter for the database query.
-fn platform_for_ribbon(index: usize) -> Option<&'static str> {
-    match index {
-        2 => Some("PS2"),
-        3 => Some("PSP"),
-        _ => None,
-    }
-}

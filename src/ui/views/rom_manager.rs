@@ -16,11 +16,16 @@ use gpui_kit::{div, px, AnyElement};
 /// What happens when a row or action is activated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RomManagerAction {
+    AddGames,
+    AddFolder,
     ImportRom,
     ExportNanopack,
     FixMatch,
     Back,
 }
+
+/// Number of action buttons beside the game list.
+pub const ACTION_COUNT: usize = 6;
 
 /// A single game row for the ROM manager.
 #[derive(Debug, Clone)]
@@ -57,7 +62,7 @@ impl RomManagerState {
     }
 
     pub fn move_focus(&mut self, delta: isize) {
-        let n = self.games.len() + 4;
+        let n = self.games.len() + ACTION_COUNT;
         if n == 0 {
             return;
         }
@@ -67,7 +72,7 @@ impl RomManagerState {
 
     pub fn refresh_games(&mut self, db: &rusqlite::Connection) {
         self.games = database::load_games(db, None).unwrap_or_default();
-        if self.focused >= self.games.len() + 4 {
+        if self.focused >= self.games.len() + ACTION_COUNT {
             self.focused = 0;
         }
         if self.selected >= self.games.len() {
@@ -122,13 +127,15 @@ pub fn rom_manager_view(
     let list: AnyElement = if rows.is_empty() {
         div()
             .text_color(hex(&c.text_secondary))
-            .child("No games registered yet. Use Import to add .nanopack files.")
+            .child("No games yet. Use Add Games (or drag ISO files onto this window).")
             .into_any_element()
     } else {
         div().flex().flex_col().gap_2().children(rows).into_any_element()
     };
 
     let action_labels = [
+        ("Add Games", "pick one or many ISO files"),
+        ("Add Folder", "scan a whole folder"),
         ("Import", "from data/import"),
         ("Export", "selected game"),
         ("Fix Match", "re-read serial"),

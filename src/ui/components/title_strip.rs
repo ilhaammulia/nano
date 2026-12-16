@@ -1,0 +1,47 @@
+//! Slim custom title strip that replaces the OS caption: drag area plus window buttons.
+//! The window controls use GPUI's control areas, so Windows handles the clicks natively
+//! (including snap layouts on the maximize button).
+
+use crate::ui::components::buttons::hex;
+use gpui_kit::prelude::*;
+use gpui_kit::{div, px, WindowControlArea};
+
+pub fn title_strip(c: &crate::ui::theme::SemanticColorTokens) -> impl IntoElement {
+    let button = |id: &'static str, glyph: &'static str, area: WindowControlArea, danger: bool| {
+        let hover = if danger { "#E81123".to_string() } else { c.bg_surface.clone() };
+        div()
+            .id(id)
+            .window_control_area(area)
+            .w(px(46.))
+            .h_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_color(hex(&c.text_secondary))
+            .hover(move |s| s.bg(hex(&hover)).text_color(gpui_kit::white()))
+            .child(glyph)
+    };
+    div()
+        .id("title-strip")
+        .window_control_area(WindowControlArea::Drag)
+        .w_full()
+        .h(px(32.))
+        .flex()
+        .items_center()
+        .justify_between()
+        .bg(hex(&c.bg_base))
+        .child(
+            div()
+                .px_4()
+                .text_color(hex(&c.text_secondary))
+                .child("Nano"),
+        )
+        .child(
+            div()
+                .h_full()
+                .flex()
+                .child(button("win-min", "—", WindowControlArea::Min, false))
+                .child(button("win-max", "☐", WindowControlArea::Max, false))
+                .child(button("win-close", "✕", WindowControlArea::Close, true)),
+        )
+}

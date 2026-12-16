@@ -33,6 +33,18 @@ pub fn action_bar(
                         cx.notify();
                     }),
                 ))
+                .child(pill_button("act-add", "Add Games", false, c, cx).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.pick_games(false);
+                        cx.notify();
+                    }),
+                ))
+                .child(pill_button("act-emus", "Emulators", false, c, cx).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.view = View::Emulators;
+                        cx.notify();
+                    }),
+                ))
                 .child(pill_button("act-roms", "ROM Manager", false, c, cx).on_click(
                     cx.listener(|this, _, _, cx| {
                         this.view = View::RomManager;

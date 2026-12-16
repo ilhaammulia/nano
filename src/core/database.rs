@@ -86,3 +86,54 @@ pub fn load_games(conn: &Connection, platform: Option<&str>) -> rusqlite::Result
     }
     Ok(out)
 }
+
+
+/// Make sure the emulator rows that games point at exist (games.emulator_id is a
+/// foreign key).
+pub fn ensure_emulators(conn: &Connection) -> rusqlite::Result<()> {
+    for e in crate::emulator::registry::default_profiles() {
+        conn.execute(
+            "INSERT OR IGNORE INTO emulators (id, name, platform, exe_path, version, launch_args, saves_dir, states_dir)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            rusqlite::params![e.id, e.name, e.platform, e.exe_path, e.version, e.launch_args, e.saves_dir, e.states_dir],
+        )?;
+    }
+    Ok(())
+}
+
+/// Insert a new game row.
+pub fn insert_game(conn: &Connection, g: &Game) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO games (id, igdb_id, title, summary, genres, release_year, rating, platform, rom_path, emulator_id, cover_path, backdrop_path, is_favorite, playtime_seconds, last_played_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+        rusqlite::params![
+            g.id,
+            g.igdb_id,
+            g.title,
+            g.summary,
+            serde_json::to_string(&g.genres).unwrap_or_else(|_| "[]".into()),
+            g.release_year,
+            g.rating,
+            g.platform,
+            g.rom_path,
+            g.emulator_id,
+            g.cover_path,
+            g.backdrop_path,
+            g.is_favorite as i64,
+            g.playtime_seconds as i64,
+            g.last_played_at,
+        ],
+    )?;
+    Ok(())
+}
+
+/// Is a ROM path already registered?
+pub fn rom_exists(conn: &Connection, rom_path: &str) -> bool {
+    conn.query_row("SELECT 1 FROM games WHERE rom_path = ?1", [rom_path], |_| Ok(()))
+        .is_ok()
+}
+
+/// Is a game id already taken?
+pub fn id_exists(conn: &Connection, id: &str) -> bool {
+    conn.query_row("SELECT 1 FROM games WHERE id = ?1", [id], |_| Ok(())).is_ok()
+}

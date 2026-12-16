@@ -9,6 +9,11 @@ use std::fs;
 pub fn extract_serial(rom_path: &str) -> Option<String> {
     let path = Path::new(rom_path);
 
+    // 0. Real disc metadata (PS2 SYSTEM.CNF boot line, PSP DISC_ID).
+    if let Some((serial, _)) = identify_disc(path) {
+        return Some(serial);
+    }
+
     // 1. Try embedded disc metadata first (SYSTEM.CNF / PARAM.SFO).
     if let Some(serial) = serial_from_image(path) {
         return Some(serial);
@@ -22,7 +27,8 @@ pub fn extract_serial(rom_path: &str) -> Option<String> {
 /// ISO9660 stores file contents contiguously, so a raw byte scan can find
 /// embedded text without a full filesystem parser.
 fn serial_from_image(path: &Path) -> Option<String> {
-    let data = fs::read(path).ok()?;
+    // Disc images are multi-GB: only the first 16 MiB holds the file tables.
+    let data = read_head(path, SCAN_LIMIT)?;
 
     // Look for SYSTEM.CNF content: "SLUS-XXXX" style serials near the string.
     if let Some(serial) = find_serial_pattern(&data) {
@@ -93,22 +99,41 @@ fn extract_serial_candidate(slice: &str) -> Option<String> {
     }
 }
 
-/// Extract a serial from the filename: strip extension, take the serial-like
-/// portion, uppercase it.
-fn serial_from_filename(path: &Path) -> Option<String> {
-    let stem = path.file_stem()?.to_string_lossy();
-
-    // Remove common region/edition suffixes.
-    let cleaned = stem
-        .split(|c: char| c == ' ' || c == '_' || c == '-' || c == '(' || c == ')')
-        .find(|part| {
-            let trimmed = part.trim();
-            trimmed.len() >= 4
-                && trimmed.chars().take(4).all(|c| c.is_ascii_alphabetic())
-                && trimmed.contains('-')
-        });
-
-    cleaned.map(|s| s.trim().to_uppercase())
+/// Extract a serial from the filename, e.g. "SLUS_203.12", "SLUS-20312" or
+/// "God of War [SCUS-97399]" all become the canonical "XXXX-NNNNN".
+pub(crate) fn serial_from_filename(path: &Path) -> Option<String> {
+    let stem = path.file_stem()?.to_string_lossy().to_uppercase();
+    let chars: Vec<char> = stem.chars().collect();
+    for start in 0..chars.len() {
+        if start > 0 && chars[start - 1].is_ascii_alphanumeric() {
+            continue;
+        }
+        let letters = chars[start..].iter().take_while(|c| c.is_ascii_uppercase()).count();
+        if letters != 4 {
+            continue;
+        }
+        let mut i = start + letters;
+        if matches!(chars.get(i), Some('-') | Some('_') | Some(' ')) {
+            i += 1;
+        }
+        let mut digits = String::new();
+        while let Some(c) = chars.get(i) {
+            if c.is_ascii_digit() {
+                digits.push(*c);
+            } else if *c == '.' && digits.len() == 3 {
+                // PS2 style "203.12"
+            } else {
+                break;
+            }
+            i += 1;
+        }
+        let boundary = chars.get(i).map_or(true, |c| !c.is_ascii_alphanumeric());
+        if digits.len() == 5 && boundary {
+            let prefix: String = chars[start..start + letters].iter().collect();
+            return Some(format!("{prefix}-{digits}"));
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -136,12 +161,105 @@ mod tests {
     #[test]
     fn filename_fallback() {
         let serial = serial_from_filename(Path::new("SLUS_20312.iso"));
-        assert_eq!(serial, Some("SLUS_20312".to_string()));
+        assert_eq!(serial, Some("SLUS-20312".to_string()));
     }
 
     #[test]
     fn full_flow_filename() {
         let serial = extract_serial("some/folder/ULUS-10041.iso");
         assert_eq!(serial, Some("ULUS-10041".to_string()));
+    }
+}
+
+
+/// How much of a disc image is searched for its serial.
+const SCAN_LIMIT: u64 = 16 * 1024 * 1024;
+
+fn read_head(path: &Path, limit: u64) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let file = fs::File::open(path).ok()?;
+    let mut buf = Vec::new();
+    file.take(limit).read_to_end(&mut buf).ok()?;
+    Some(buf)
+}
+
+/// Identify a disc image: returns (serial like "SLUS-20312", platform "PS2" | "PSP").
+/// Only reads the head of the file, so it is fast on multi-GB images.
+pub fn identify_disc(path: &Path) -> Option<(String, &'static str)> {
+    let data = read_head(path, SCAN_LIMIT)?;
+    find_ps2_serial(&data)
+        .map(|s| (s, "PS2"))
+        .or_else(|| find_psp_serial(&data).map(|s| (s, "PSP")))
+}
+
+/// PS2: SYSTEM.CNF contains `BOOT2 = cdrom0:\SLUS_203.12;1`.
+fn find_ps2_serial(data: &[u8]) -> Option<String> {
+    let needle = b"cdrom0:";
+    let mut from = 0;
+    while let Some(pos) = find_bytes(&data[from..], needle) {
+        let mut i = from + pos + needle.len();
+        while i < data.len() && (data[i] == b'\\' || data[i] == b'/') {
+            i += 1;
+        }
+        let rest = &data[i..data.len().min(i + 16)];
+        if rest.len() >= 11
+            && rest[..4].iter().all(|b| b.is_ascii_uppercase())
+            && rest[4] == b'_'
+            && rest[5..8].iter().all(|b| b.is_ascii_digit())
+            && rest[8] == b'.'
+            && rest[9..11].iter().all(|b| b.is_ascii_digit())
+        {
+            let letters = String::from_utf8_lossy(&rest[..4]).to_string();
+            let digits = String::from_utf8_lossy(&[&rest[5..8], &rest[9..11]].concat()).to_string();
+            return Some(format!("{letters}-{digits}"));
+        }
+        from += pos + needle.len();
+    }
+    None
+}
+
+/// PSP: PARAM.SFO holds a DISC_ID like `ULUS10041` (also `NPUH10001` for digital).
+fn find_psp_serial(data: &[u8]) -> Option<String> {
+    const PREFIXES: [&[u8]; 3] = [b"UL", b"UC", b"NP"];
+    let mut i = 0;
+    while i + 9 <= data.len() {
+        let w = &data[i..i + 9];
+        let boundary_before = i == 0 || !data[i - 1].is_ascii_alphanumeric();
+        let boundary_after = data.get(i + 9).map_or(true, |b| !b.is_ascii_alphanumeric());
+        if boundary_before
+            && boundary_after
+            && PREFIXES.iter().any(|p| w.starts_with(p))
+            && w[..4].iter().all(|b| b.is_ascii_uppercase())
+            && w[4..].iter().all(|b| b.is_ascii_digit())
+        {
+            return Some(format!(
+                "{}-{}",
+                String::from_utf8_lossy(&w[..4]),
+                String::from_utf8_lossy(&w[4..])
+            ));
+        }
+        i += 1;
+    }
+    None
+}
+
+fn find_bytes(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+#[cfg(test)]
+mod identify_tests {
+    use super::*;
+
+    #[test]
+    fn ps2_boot_line() {
+        let data = b"xxBOOT2 = cdrom0:\\SLUS_203.12;1\nVER = 1.00";
+        assert_eq!(find_ps2_serial(data), Some("SLUS-20312".to_string()));
+    }
+
+    #[test]
+    fn psp_disc_id() {
+        let data = b"\0\0DISC_ID\0\0ULUS10041\0\0";
+        assert_eq!(find_psp_serial(data), Some("ULUS-10041".to_string()));
     }
 }
