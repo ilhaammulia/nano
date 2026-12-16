@@ -451,8 +451,6 @@ fn add_dir<W: Write + io::Seek>(
 /// On Windows reads the VERSION resource via GetFileVersionInfo.
 /// On other platforms looks for a VERSION / version.txt file next to the exe.
 fn detect_emulator_version(exe_path: &str) -> Option<String> {
-    let path = Path::new(exe_path);
-
     #[cfg(windows)]
     {
         use std::ffi::OsStr;
@@ -509,6 +507,7 @@ fn detect_emulator_version(exe_path: &str) -> Option<String> {
 
     #[cfg(not(windows))]
     {
+        let path = Path::new(exe_path);
         // Look for a VERSION file next to the executable.
         if let Some(parent) = path.parent() {
             for name in ["VERSION", "version.txt", "version"] {
