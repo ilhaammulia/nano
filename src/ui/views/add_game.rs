@@ -3,6 +3,7 @@
 //! filename-based serial detection, and manual entry.
 
 use crate::core::database;
+use crate::rom::igdb::{IgdbClient, IgdbError};
 
 /// State for the add-game dialog
 #[derive(Debug, Clone)]
@@ -94,9 +95,11 @@ impl AddGameState {
         )
     }
 
-    /// Attempt IGDB lookup (simplified sync version)
-    /// In full implementation, this would use IgdbClient with tokio async
-    pub fn lookup_igdb(&mut self) {
+    /// Attempt IGDB lookup using the real IgdbClient.
+    pub async fn lookup_igdb(
+        &mut self,
+        igdb: &mut IgdbClient,
+    ) -> Result<(), IgdbError> {
         self.loading_igdb = true;
         self.status = "Looking up IGDB...".to_string();
 
@@ -104,17 +107,37 @@ impl AddGameState {
             self.status = "No IGDB token — manual entry".to_string();
             self.loading_igdb = false;
             self.mode = AddGameMode::Manual;
-            return;
+            return Err(IgdbError::NoToken);
         }
 
-        // Placeholder: real IGDB lookup would go here
-        // self.igdb_title = Some("Game Title from IGDB".to_string());
-        // self.summary = Some("Game summary".to_string());
-        // self.genres = Some("Action, Adventure".to_string());
+        let query = &self.title;
+        let platform_id = match self.platform.as_str() {
+            "PS2" => Some(8),
+            "PSP" => Some(38),
+            _ => None,
+        };
 
-        self.status = "IGDB lookup complete".to_string();
+        let results = igdb.search_games(query, platform_id).await?;
+        if let Some(best) = results.into_iter().next() {
+            self.igdb_title = Some(best.title.clone());
+            self.title = best.title;
+            self.summary = best.summary.unwrap_or_default();
+            if let Some(genres) = best.genres {
+                self.genres = genres
+                    .iter()
+                    .map(|g| g.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+            }
+            self.mode = AddGameMode::Igdb;
+            self.status = "IGDB lookup complete".to_string();
+        } else {
+            self.status = "No IGDB match found".to_string();
+            self.mode = AddGameMode::Manual;
+        }
+
         self.loading_igdb = false;
-        self.mode = AddGameMode::Igdb;
+        Ok(())
     }
 
     /// Save the game — register in nano.db and complete

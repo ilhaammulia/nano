@@ -4,12 +4,17 @@
 //! - Platform filters: (8) PS2, (38) PSP
 //! - Media caching: t_cover_big, t_1080p saved to data/cache/media/{game_id}/
 //! - In-app "Fix Match" picker for manual overrides
+use gpui::Global;
+use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::convert::From;
+use std::fs;
+use std::io::Write;
+use std::path::Path;
 use std::time::SystemTimeError;
 
 /// IGDB client configured with a Twitch app.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct IgdbClient {
     /// Twitch Client ID (set in nano.toml)
     pub client_id: String,
@@ -131,6 +136,7 @@ impl IgdbClient {
 pub enum IgdbError {
     Http(reqwest::Error),
     Json(String),
+    Io(String),
     NotFound,
     NoToken,
 }
@@ -139,6 +145,7 @@ impl std::fmt::Display for IgdbError {
         match self {
             IgdbError::Http(e) => write!(f, "HTTP error: {e}"),
             IgdbError::Json(e) => write!(f, "JSON parse error: {e}"),
+            IgdbError::Io(e) => write!(f, "IO error: {e}"),
             IgdbError::NotFound => write!(f, "Game not found on IGDB"),
             IgdbError::NoToken => write!(f, "IGDB access token not available"),
         }
@@ -156,6 +163,8 @@ impl From<SystemTimeError> for IgdbError {
         IgdbError::NoToken
     }
 }
+
+impl Global for IgdbClient {}
 
 #[derive(Debug, Serialize, Deserialize)]
 struct TokenResponse {
@@ -189,4 +198,39 @@ pub struct IgdbImage {
     pub url: String,
     /// Version suffix, e.g. t_cover_big, t_1080p
     pub version: String,
+}
+
+/// Download cover art from an IGDB image URL and save to `data/cache/media/{game_id}/cover.jpg`.
+/// Returns the local path on success.
+pub async fn download_cover_art(
+    image: &IgdbImage,
+    game_id: &str,
+    cache_dir: &Path,
+) -> Result<std::path::PathBuf, IgdbError> {
+    let image_url = format!(
+        "https://images.igdb.com/igdb/image/upload/{}.jpg",
+        image.url
+    );
+    let resp = Client::new()
+        .get(&image_url)
+        .send()
+        .await
+        .map_err(IgdbError::Http)?;
+
+    if !resp.status().is_success() {
+        return Err(IgdbError::NotFound);
+    }
+
+    let media_dir = cache_dir.join("media").join(game_id);
+    fs::create_dir_all(&media_dir)
+        .map_err(|e| IgdbError::Io(e.to_string()))?;
+
+    let out_path = media_dir.join("cover.jpg");
+    let bytes = resp.bytes().await.map_err(IgdbError::Http)?;
+    let mut file = fs::File::create(&out_path)
+        .map_err(|e| IgdbError::Io(e.to_string()))?;
+    file.write_all(&bytes)
+        .map_err(|e| IgdbError::Io(e.to_string()))?;
+
+    Ok(out_path)
 }

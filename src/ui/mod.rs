@@ -7,7 +7,9 @@ use crate::core::database;
 use crate::core::models::Game;
 use crate::emulator::{registry, runner};
 use crate::input::gamepad::{Button, Gamepad};
+use crate::input::audio::AudioPlayer;
 use crate::ui::views::quick_menu::{QuickAction, QuickMenuState, quick_menu_view};
+use crate::rom::igdb::IgdbClient;
 use crate::ui::views::rom_manager::{RomManagerState, fix_match, rom_manager_view};
 use crate::ui::views::settings::{SettingsAction, SettingsState, settings_view};
 use std::sync::{Arc, Mutex};
@@ -89,6 +91,7 @@ impl NanoShell {
                 let s = gp.state();
                 (s.just_pressed.clone(), s.exit_requested, s.left_stick)
             };
+            let audio = cx.global::<AudioPlayer>();
 
             match this.view {
                 View::Home => {
@@ -97,18 +100,23 @@ impl NanoShell {
                         for btn in &just_pressed {
                             match btn {
                                 Button::DPadUp | Button::DPadLeft => {
+                                    audio.play_navigate();
                                     this.focused = this.focused.saturating_sub(1);
                                 }
                                 Button::DPadDown | Button::DPadRight => {
+                                    audio.play_navigate();
                                     this.focused = (this.focused + 1) % n;
                                 }
                                 Button::South | Button::Start => {
+                                    audio.play_select();
                                     this.launch_focused();
                                 }
                                 Button::East | Button::Select => {
+                                    audio.play_back();
                                     this.launching = None;
                                 }
                                 Button::Mode => {
+                                    audio.play_back();
                                     this.view = View::QuickMenu;
                                 }
                                 _ => {}
@@ -127,6 +135,7 @@ impl NanoShell {
                         };
                         if let Some(dir) = stick_dir {
                             if this.stick_dir != Some(dir) {
+                                audio.play_navigate();
                                 match dir {
                                     StickDir::Up => this.focused = this.focused.saturating_sub(1),
                                     StickDir::Down => this.focused = (this.focused + 1) % n,
@@ -142,12 +151,15 @@ impl NanoShell {
                     for btn in &just_pressed {
                         match btn {
                             Button::DPadUp | Button::DPadLeft => {
+                                audio.play_navigate();
                                 this.quick_menu_state.move_focus(-1);
                             }
                             Button::DPadDown | Button::DPadRight => {
+                                audio.play_navigate();
                                 this.quick_menu_state.move_focus(1);
                             }
                             Button::South | Button::Start => {
+                                audio.play_select();
                                 if let Some(action) = this.quick_menu_state.activate() {
                                     match action {
                                         QuickAction::Close => {
@@ -194,7 +206,69 @@ impl NanoShell {
                                         }
                                         QuickAction::ScanLibrary => {
                                             this.quick_menu_state.cloud_status =
-                                                "Scan not yet wired".into();
+                                                "Scanning IGDB...".into();
+                                            let db = this.db.clone();
+                                            let igdb = cx.global::<IgdbClient>().clone();
+                                            cx.spawn(move |_, cx: &mut AsyncApp| {
+                                                let _app = (&*cx).clone();
+                                                async move {
+                                                    let mut igdb = igdb;
+                                                    let conn = match db.lock() {
+                                                        Ok(c) => c,
+                                                        Err(_) => return,
+                                                    };
+                                                    let games = match database::load_games(&conn, None) {
+                                                        Ok(g) => g,
+                                                        Err(_) => return,
+                                                    };
+                                                    drop(conn);
+
+                                                    for game in games {
+                                                        let platform_id = match game.platform.as_str() {
+                                                            "PS2" => Some(8),
+                                                            "PSP" => Some(38),
+                                                            _ => None,
+                                                        };
+                                                        match igdb
+                                                            .search_games(&game.id, platform_id)
+                                                            .await
+                                                        {
+                                                            Ok(results) => {
+                                                                if let Some(best) =
+                                                                    results.into_iter().next()
+                                                                {
+                                                                    let conn =
+                                                                        match db.lock() {
+                                                                            Ok(c) => c,
+                                                                            Err(_) => continue,
+                                                                        };
+                                                                    let _ = conn.execute(
+                                                                        "UPDATE games SET igdb_id = ?1, title = ?2, summary = ?3, rating = ?4 WHERE id = ?5",
+                                                                        rusqlite::params![
+                                                                            best.id,
+                                                                            best.title,
+                                                                            best.summary,
+                                                                            best.rating,
+                                                                            game.id
+                                                                        ],
+                                                                    );
+                                                                    drop(conn);
+                                                                    if let Some(cover) = &best.cover {
+                                                                        let _ = crate::rom::igdb::download_cover_art(
+                                                                            cover,
+                                                                            &game.id,
+                                                                            &std::path::Path::new("data"),
+                                                                        )
+                                                                        .await;
+                                                                    }
+                                                                }
+                                                            }
+                                                            Err(_) => continue,
+                                                        }
+                                                    }
+                                                }
+                                            })
+                                            .detach();
                                         }
                                         QuickAction::RomManager => {
                                             this.view = View::RomManager;
@@ -203,9 +277,11 @@ impl NanoShell {
                                 }
                             }
                             Button::East | Button::Select => {
+                                audio.play_back();
                                 this.view = View::Home;
                             }
                             Button::Mode => {
+                                audio.play_back();
                                 this.view = View::Home;
                             }
                             _ => {}
@@ -216,12 +292,15 @@ impl NanoShell {
                     for btn in &just_pressed {
                         match btn {
                             Button::DPadUp | Button::DPadLeft => {
+                                audio.play_navigate();
                                 this.settings_state.move_focus(-1);
                             }
                             Button::DPadDown | Button::DPadRight => {
+                                audio.play_navigate();
                                 this.settings_state.move_focus(1);
                             }
                             Button::South | Button::Start => {
+                                audio.play_select();
                                 if let Some(action) = this.settings_state.activate() {
                                     match action {
                                         SettingsAction::Back => {
@@ -262,6 +341,7 @@ impl NanoShell {
                                         SettingsAction::ToggleSounds => {
                                             this.settings_state.ui_sounds =
                                                 !this.settings_state.ui_sounds;
+                                            audio.set_enabled(this.settings_state.ui_sounds);
                                             this.settings_state.rows[3].value = if this.settings_state.ui_sounds {
                                                 "On".into()
                                             } else {
@@ -280,9 +360,11 @@ impl NanoShell {
                                 }
                             }
                             Button::East | Button::Select => {
+                                audio.play_back();
                                 this.view = View::Home;
                             }
                             Button::Mode => {
+                                audio.play_back();
                                 this.view = View::Home;
                             }
                             _ => {}
@@ -293,12 +375,15 @@ impl NanoShell {
                     for btn in &just_pressed {
                         match btn {
                             Button::DPadUp | Button::DPadLeft => {
+                                audio.play_navigate();
                                 this.rom_manager_state.move_focus(-1);
                             }
                             Button::DPadDown | Button::DPadRight => {
+                                audio.play_navigate();
                                 this.rom_manager_state.move_focus(1);
                             }
                             Button::South | Button::Start => {
+                                audio.play_select();
                                 let n_games = this.rom_manager_state.games.len();
                                 if this.rom_manager_state.focused < n_games {
                                     // Focused on a game row - no-op for now
@@ -340,9 +425,11 @@ impl NanoShell {
                                 }
                             }
                             Button::East | Button::Select => {
+                                audio.play_back();
                                 this.view = View::Home;
                             }
                             Button::Mode => {
+                                audio.play_back();
                                 this.view = View::Home;
                             }
                             _ => {}
@@ -498,7 +585,74 @@ impl NanoShell {
                                 }
                                 QuickAction::ScanLibrary => {
                                     self.quick_menu_state.cloud_status =
-                                        "Scan not yet wired".into();
+                                        "Scanning IGDB...".into();
+                                    let db = self.db.clone();
+                                    let igdb = cx.global::<IgdbClient>().clone();
+                                    cx.spawn(move |_, cx: &mut AsyncApp| {
+                                        let _app = (&*cx).clone();
+                                        async move {
+                                            let mut igdb = igdb;
+                                            let conn = match db.lock() {
+                                                Ok(c) => c,
+                                                Err(_) => return,
+                                            };
+                                            let games =
+                                                match database::load_games(&conn, None) {
+                                                    Ok(g) => g,
+                                                    Err(_) => return,
+                                                };
+                                            drop(conn);
+
+                                            for game in games {
+                                                let platform_id =
+                                                    match game.platform.as_str() {
+                                                        "PS2" => Some(8),
+                                                        "PSP" => Some(38),
+                                                        _ => None,
+                                                    };
+                                                match igdb
+                                                    .search_games(&game.id, platform_id)
+                                                    .await
+                                                {
+                                                    Ok(results) => {
+                                                        if let Some(best) =
+                                                            results.into_iter().next()
+                                                        {
+                                                            let conn =
+                                                                match db.lock() {
+                                                                    Ok(c) => c,
+                                                                    Err(_) => continue,
+                                                                };
+                                                            let _ = conn.execute(
+                                                                "UPDATE games SET igdb_id = ?1, title = ?2, summary = ?3, rating = ?4 WHERE id = ?5",
+                                                                rusqlite::params![
+                                                                    best.id,
+                                                                    best.title,
+                                                                    best.summary,
+                                                                    best.rating,
+                                                                    game.id
+                                                                ],
+                                                            );
+                                                            drop(conn);
+                                                            if let Some(cover) = &best.cover {
+                                                                let _ =
+                                                                    crate::rom::igdb::download_cover_art(
+                                                                        cover,
+                                                                        &game.id,
+                                                                        &std::path::Path::new(
+                                                                            "data",
+                                                                        ),
+                                                                    )
+                                                                    .await;
+                                                            }
+                                                        }
+                                                    }
+                                                    Err(_) => continue,
+                                                }
+                                            }
+                                        }
+                                    })
+                                    .detach();
                                 }
                                 QuickAction::RomManager => {
                                     self.view = View::RomManager;
@@ -761,6 +915,15 @@ pub fn run() {
 
     gpui_platform::application().run(move |cx: &mut App| {
         cx.set_global(Gamepad::new());
+        cx.set_global(AudioPlayer::new());
+        let twitch_cfg = {
+            let lock = config.lock().ok();
+            lock.as_deref()
+                .unwrap_or(&NanoConfig::default())
+                .twitch
+                .clone()
+        };
+        cx.set_global(IgdbClient::new(twitch_cfg.client_id, twitch_cfg.client_secret));
         cx.spawn(|cx: &mut AsyncApp| {
             let app = (&*cx).clone();
             async move {
