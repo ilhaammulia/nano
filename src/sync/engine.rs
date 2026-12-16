@@ -68,9 +68,9 @@ pub enum SyncStatus {
 
 /// Pre-launch sync: pull remote saves if newer, snapshot local before overwrite.
 pub fn pre_launch_sync(
-    config: &OpenDALConfig,
-    game_id: &str,
-    db: &rusqlite::Connection,
+    _config: &OpenDALConfig,
+    _game_id: &str,
+    _db: &rusqlite::Connection,
 ) -> std::io::Result<SyncManifest> {
     // TODO Phase 4 full:
     // - Build OpenDAL operator from config.provider + credentials
@@ -84,11 +84,11 @@ pub fn pre_launch_sync(
 
 /// Post-exit atomic push: zip saves, upload via .tmp rename, update manifest.
 pub fn post_exit_sync(
-    config: &OpenDALConfig,
-    game_id: &str,
-    db: &rusqlite::Connection,
-    device_name: &str,
-    playtime_seconds: u64,
+    _config: &OpenDALConfig,
+    _game_id: &str,
+    _db: &rusqlite::Connection,
+    _device_name: &str,
+    _playtime_seconds: u64,
 ) -> std::io::Result<SyncManifest> {
     // TODO Phase 4 full:
     // - Zip modified saves to a temp file {game_id}.tmp
@@ -101,11 +101,11 @@ pub fn post_exit_sync(
 
 /// Queue an offline sync for when the device comes back online.
 pub fn queue_offline_sync(
-    db: &rusqlite::Connection,
-    game_id: &str,
-    local_memcard_hash: &str,
-    local_states_hash: &str,
-    playtime_seconds: u64,
+    _db: &rusqlite::Connection,
+    _game_id: &str,
+    _local_memcard_hash: &str,
+    _local_states_hash: &str,
+    _playtime_seconds: u64,
 ) -> std::io::Result<()> {
     // TODO Phase 4 full:
     // - Insert row into sync_records with sync_status = "pending_upload"

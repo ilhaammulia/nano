@@ -10,7 +10,7 @@ pub fn create_backup(game_id: &str, timestamp: i64) -> std::io::Result<PathBuf> 
 
     // Copy nano.db
     let db_src = format!("data/nano.db");
-    let db_dst = format!("{}.bak", backup_dir);
+    let db_dst = format!("{}nano.bak", backup_dir);
     if Path::new(&db_src).exists() {
         fs::copy(&db_src, &db_dst)?;
     }
