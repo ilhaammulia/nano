@@ -409,6 +409,24 @@ impl NanoShell {
                                                             .status = format!("Fixed match: {}", serial);
                                                         this.rom_manager_state
                                                             .refresh_games(&this.db.lock().unwrap());
+                                                        let db = this.db.clone();
+                                                        let igdb = cx.global::<IgdbClient>().clone();
+                                                        cx.spawn(move |_, cx: &mut AsyncApp| {
+                                                            let _app = (&*cx).clone();
+                                                            async move {
+                                                                let mut igdb = igdb;
+                                                                let _ =
+                                                                    crate::rom::bundler::
+                                                                        NanopackBundle::
+                                                                            enrich_with_igdb(
+                                                                                &serial,
+                                                                                db,
+                                                                                &mut igdb,
+                                                                            )
+                                                                        .await;
+                                                            }
+                                                        })
+                                                        .detach();
                                                     }
                                                     Err(e) => {
                                                         this.rom_manager_state
@@ -742,26 +760,44 @@ impl NanoShell {
                                     self.rom_manager_state.status =
                                         "Export .nanopack not yet wired".into();
                                 }
-                                2 => {
-                                    if let Some(game) =
-                                        self.rom_manager_state.focused_game().cloned()
-                                    {
-                                        let mut g = game;
-                                        match fix_match(&mut g, &self.db.lock().unwrap()) {
-                                            Ok(serial) => {
-                                                self.rom_manager_state.status =
-                                                    format!("Fixed match: {}", serial);
-                                                self
-                                                    .rom_manager_state
-                                                    .refresh_games(&self.db.lock().unwrap());
-                                            }
-                                            Err(e) => {
-                                                self.rom_manager_state
-                                                    .status = format!("Fix match failed: {}", e);
+                                        2 => {
+                                            if let Some(game) =
+                                                self.rom_manager_state.focused_game().cloned()
+                                            {
+                                                let mut g = game;
+                                                match fix_match(&mut g, &self.db.lock().unwrap()) {
+                                                    Ok(serial) => {
+                                                        self.rom_manager_state.status =
+                                                            format!("Fixed match: {}", serial);
+                                                        self
+                                                            .rom_manager_state
+                                                            .refresh_games(&self.db.lock().unwrap());
+                                                        let db = self.db.clone();
+                                                        let igdb =
+                                                            cx.global::<IgdbClient>().clone();
+                                                        cx.spawn(move |_, cx: &mut AsyncApp| {
+                                                            let _app = (&*cx).clone();
+                                                            async move {
+                                                                let mut igdb = igdb;
+                                                                let _ =
+                                                                    crate::rom::bundler::
+                                                                        NanopackBundle::
+                                                                            enrich_with_igdb(
+                                                                                &serial, db,
+                                                                                &mut igdb,
+                                                                            )
+                                                                        .await;
+                                                            }
+                                                        })
+                                                        .detach();
+                                                    }
+                                                    Err(e) => {
+                                                        self.rom_manager_state
+                                                            .status = format!("Fix match failed: {}", e);
+                                                    }
+                                                }
                                             }
                                         }
-                                    }
-                                }
                                 3 => {
                                     self.view = View::Home;
                                 }

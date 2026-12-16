@@ -3,17 +3,20 @@
 //! Export bundles the ROM image, isolated memory card folder, save states,
 //! cached IGDB artwork, and manifest.json into a single portable archive.
 
+use crate::rom::igdb::IgdbClient;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NanopackManifest {
     pub game_id: String,
+    pub igdb_id: Option<i32>,
     pub title: String,
     pub platform: String,
     pub emulator_id: String,
@@ -23,6 +26,8 @@ pub struct NanopackManifest {
     pub cover_path: Option<String>,
     pub backdrop_path: Option<String>,
     pub screenshot_path: Option<String>,
+    pub genres: Vec<String>,
+    pub rating: Option<f64>,
     pub created_at: i64,
     pub emulator_version: Option<String>,
 }
@@ -85,21 +90,24 @@ fn sha256_dir(dir: &Path) -> io::Result<String> {
 impl NanopackBundle {
     /// Export a .nanopack archive from a registered game.
     pub fn export(game_id: &str, db: &rusqlite::Connection) -> io::Result<Self> {
-        let (id, title, platform, emulator_id, rom_path, cover_path, backdrop_path, screenshot_path) = db
+        let (id, igdb_id, title, platform, emulator_id, rom_path, cover_path, backdrop_path, screenshot_path, genres, rating) = db
             .query_row(
-                "SELECT id, title, platform, emulator_id, rom_path, cover_path, backdrop_path, screenshot_path \
+                "SELECT id, igdb_id, title, platform, emulator_id, rom_path, cover_path, backdrop_path, screenshot_path, genres, rating \
                  FROM games WHERE id = ?1",
                 [game_id],
                 |row| {
                     Ok((
                         row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<i32>>(1)?,
                         row.get::<_, String>(2)?,
                         row.get::<_, String>(3)?,
                         row.get::<_, String>(4)?,
-                        row.get::<_, Option<String>>(5)?,
+                        row.get::<_, String>(5)?,
                         row.get::<_, Option<String>>(6)?,
                         row.get::<_, Option<String>>(7)?,
+                        row.get::<_, Option<String>>(8)?,
+                        row.get::<_, String>(9).map(|s: String| serde_json::from_str(&s).unwrap_or_default()).unwrap_or_default(),
+                        row.get::<_, Option<f64>>(10)?,
                     ))
                 },
             )
@@ -132,6 +140,7 @@ impl NanopackBundle {
 
         let manifest = NanopackManifest {
             game_id: id,
+            igdb_id,
             title,
             platform,
             emulator_id,
@@ -141,6 +150,8 @@ impl NanopackBundle {
             cover_path: cover_path.clone(),
             backdrop_path: backdrop_path.clone(),
             screenshot_path: screenshot_path.clone(),
+            genres,
+            rating,
             created_at,
             emulator_version: emulator_version.map(|v| v.to_string()),
         };
@@ -267,13 +278,15 @@ impl NanopackBundle {
         let cover_str = cover_path.as_ref().map(|p| p.to_string_lossy().into_owned());
         let backdrop_str = backdrop_path.as_ref().map(|p| p.to_string_lossy().into_owned());
         let screenshot_str = screenshot_path.as_ref().map(|p| p.to_string_lossy().into_owned());
+        let genres_json = serde_json::to_string(&manifest.genres).map_err(io_err)?;
 
         db.execute(
             "INSERT OR REPLACE INTO games \
-             (id, title, platform, emulator_id, rom_path, cover_path, backdrop_path, screenshot_path) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+             (id, igdb_id, title, platform, emulator_id, rom_path, cover_path, backdrop_path, screenshot_path, genres, rating) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             rusqlite::params![
                 manifest.game_id,
+                manifest.igdb_id,
                 manifest.title,
                 manifest.platform,
                 manifest.emulator_id,
@@ -281,6 +294,8 @@ impl NanopackBundle {
                 cover_str,
                 backdrop_str,
                 screenshot_str,
+                genres_json,
+                manifest.rating,
             ],
         )
         .map_err(io_err)?;
@@ -302,6 +317,100 @@ impl NanopackBundle {
             backdrop_path,
             screenshot_path,
         })
+    }
+
+    /// Enrich a registered game with IGDB metadata (title, summary, genres, rating,
+    /// cover art) fetched via the IgdbClient. Downloads cover art to
+    /// data/cache/media/{game_id}/cover.jpg and updates the games row.
+    pub async fn enrich_with_igdb(
+        game_id: &str,
+        db: Arc<Mutex<rusqlite::Connection>>,
+        igdb: &mut IgdbClient,
+    ) -> io::Result<Option<NanopackManifest>> {
+        let (title, platform) = {
+            let conn = db.lock().map_err(|e| {
+                io::Error::new(io::ErrorKind::Other, format!("DB lock error: {e}"))
+            })?;
+            conn.query_row(
+                "SELECT title, platform FROM games WHERE id = ?1",
+                [game_id],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .map_err(io_err)?
+        };
+
+        let platform_id = match platform.as_str() {
+            "PS2" => Some(8),
+            "PSP" => Some(38),
+            _ => None,
+        };
+
+        let results = igdb.search_games(&title, platform_id).await.map_err(|e| {
+            io::Error::new(io::ErrorKind::Other, format!("IGDB error: {e}"))
+        })?;
+
+        let Some(best) = results.into_iter().next() else {
+            return Ok(None);
+        };
+
+        let mut cover_path: Option<String> = None;
+        if let Some(image) = &best.cover {
+            let cache_dir = PathBuf::from("data");
+            match crate::rom::igdb::download_cover_art(image, game_id, &cache_dir).await {
+                Ok(p) => cover_path = Some(p.to_string_lossy().into_owned()),
+                Err(_) => {}
+            }
+        }
+
+        let genres: Vec<String> = best
+            .genres
+            .unwrap_or_default()
+            .into_iter()
+            .map(|g| g.to_string())
+            .collect();
+        let genres_json = serde_json::to_string(&genres).map_err(io_err)?;
+
+        {
+            let conn = db.lock().map_err(|e| {
+                io::Error::new(io::ErrorKind::Other, format!("DB lock error: {e}"))
+            })?;
+            conn.execute(
+                "UPDATE games SET igdb_id = ?1, title = ?2, summary = ?3, rating = ?4, cover_path = ?5, genres = ?6 WHERE id = ?7",
+                rusqlite::params![
+                    best.id,
+                    best.title,
+                    best.summary,
+                    best.rating,
+                    cover_path,
+                    genres_json,
+                    game_id,
+                ],
+            )
+            .map_err(io_err)?;
+        }
+
+        let manifest = NanopackManifest {
+            game_id: game_id.to_string(),
+            igdb_id: Some(best.id),
+            title: best.title,
+            platform,
+            emulator_id: String::new(),
+            rom_sha256: String::new(),
+            memcard_sha256: String::new(),
+            states_sha256: String::new(),
+            cover_path: cover_path.clone(),
+            backdrop_path: None,
+            screenshot_path: None,
+            genres,
+            rating: best.rating,
+            created_at: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(io_err)?
+                .as_secs() as i64,
+            emulator_version: None,
+        };
+
+        Ok(Some(manifest))
     }
 }
 
