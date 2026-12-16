@@ -12,7 +12,7 @@ pub struct NanoConfig {
     #[serde(default)]
     pub device_id: String,
     #[serde(default)]
-    pub twitch: TwitchConfig,
+    pub rawg: RawgConfig,
     #[serde(default)]
     pub cloud: CloudConfig,
     #[serde(default)]
@@ -40,12 +40,11 @@ impl NanoConfig {
     }
 }
 
+/// RAWG.io API key (free at https://rawg.io/apidocs).
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct TwitchConfig {
+pub struct RawgConfig {
     #[serde(default)]
-    pub client_id: String,
-    #[serde(default)]
-    pub client_secret: String,
+    pub api_key: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

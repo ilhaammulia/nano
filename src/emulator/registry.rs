@@ -36,3 +36,15 @@ fn base_profiles() -> Vec<EmulatorEngine> {
         },
     ]
 }
+
+/// Can this emulator be started right now? True for an installed copy (absolute path) or a
+/// program found on PATH.
+pub fn is_available(engine: &EmulatorEngine) -> bool {
+    let path = std::path::Path::new(&engine.exe_path);
+    if path.is_absolute() || path.components().count() > 1 {
+        return path.exists();
+    }
+    std::env::var_os("PATH")
+        .map(|paths| std::env::split_paths(&paths).any(|dir| dir.join(path).exists()))
+        .unwrap_or(false)
+}

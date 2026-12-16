@@ -11,10 +11,24 @@ use std::path::{Path, PathBuf};
 /// File types Nano can register.
 pub const ROM_EXTENSIONS: [&str; 5] = ["iso", "cso", "chd", "pbp", "cue"];
 
+/// What the progress panel shows while a long job runs. Shared between the worker thread
+/// and the UI, which polls it every frame.
+#[derive(Debug, Clone, Default)]
+pub struct ProgressState {
+    pub active: bool,
+    pub title: String,
+    pub done: usize,
+    /// 0 while the total is still unknown.
+    pub total: usize,
+    pub detail: String,
+}
+
 /// Outcome of a batch add.
 #[derive(Debug, Default, Clone)]
 pub struct AddReport {
     pub added: usize,
+    /// Ids of the newly added games (used to fetch their metadata).
+    pub added_ids: Vec<String>,
     pub already_present: usize,
     pub failed: Vec<String>,
 }
@@ -99,7 +113,17 @@ fn guess_platform(path: &Path) -> &'static str {
 }
 
 /// Register every ROM in `paths` (files or folders). Safe to call with one file.
+#[allow(dead_code)]
 pub fn add_games(paths: &[PathBuf], conn: &rusqlite::Connection) -> AddReport {
+    add_games_with(paths, conn, |_, _, _| {})
+}
+
+/// Like [`add_games`], and calls `progress(done, total, current_file)` as it goes.
+pub fn add_games_with(
+    paths: &[PathBuf],
+    conn: &rusqlite::Connection,
+    progress: impl Fn(usize, usize, &str),
+) -> AddReport {
     let mut report = AddReport::default();
     let files = collect_rom_files(paths);
     if files.is_empty() {
@@ -110,7 +134,11 @@ pub fn add_games(paths: &[PathBuf], conn: &rusqlite::Connection) -> AddReport {
         report.failed.push(format!("database: {e}"));
         return report;
     }
-    for file in files {
+    let total = files.len();
+    progress(0, total, "");
+    for (n, file) in files.into_iter().enumerate() {
+        let name = file.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+        progress(n, total, &name);
         let rom_path = file.to_string_lossy().to_string();
         if database::rom_exists(conn, &rom_path) {
             report.already_present += 1;
@@ -152,7 +180,10 @@ pub fn add_games(paths: &[PathBuf], conn: &rusqlite::Connection) -> AddReport {
             last_played_at: None,
         };
         match database::insert_game(conn, &game) {
-            Ok(()) => report.added += 1,
+            Ok(()) => {
+                report.added += 1;
+                report.added_ids.push(game.id.clone());
+            }
             Err(e) => report.failed.push(format!("{}: {e}", game.title)),
         }
     }

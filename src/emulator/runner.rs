@@ -31,9 +31,33 @@ impl LaunchHandle {
 /// Spawn `engine` headless/fullscreen with `rom_path` substituted into its
 /// launch args.
 pub fn launch(engine: &EmulatorEngine, rom_path: &str) -> io::Result<LaunchHandle> {
-    let args = engine.launch_args.replace("{rom_path}", rom_path);
+    // Always hand the emulator an absolute path, and keep it as ONE argument: ROM paths
+    // often contain spaces, and splitting them makes the emulator open without a game.
+    let rom = std::fs::canonicalize(rom_path)
+        .map(|p| {
+            let s = p.to_string_lossy().to_string();
+            // canonicalize adds a \\?\ prefix on Windows that emulators do not understand.
+            s.strip_prefix(r"\\?\").map(str::to_string).unwrap_or(s)
+        })
+        .unwrap_or_else(|_| rom_path.to_string());
+    if !std::path::Path::new(&rom).exists() {
+        return Err(io::Error::new(io::ErrorKind::NotFound, format!("game file not found: {rom_path}")));
+    }
+
     let mut cmd = Command::new(&engine.exe_path);
-    cmd.args(args.split_whitespace());
+    for token in engine.launch_args.split_whitespace() {
+        if token == "{rom_path}" {
+            cmd.arg(&rom);
+        } else {
+            cmd.arg(token.replace("{rom_path}", &rom));
+        }
+    }
+    // Emulators look for their data files next to the program.
+    if let Some(dir) = std::path::Path::new(&engine.exe_path).parent() {
+        if dir.is_dir() {
+            cmd.current_dir(dir);
+        }
+    }
 
     #[cfg(windows)]
     {

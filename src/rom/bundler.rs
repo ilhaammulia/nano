@@ -3,7 +3,7 @@
 //! Export bundles the ROM image, isolated memory card folder, save states,
 //! cached IGDB artwork, and manifest.json into a single portable archive.
 
-use crate::rom::igdb::IgdbClient;
+use crate::rom::rawg::RawgClient;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -320,12 +320,12 @@ impl NanopackBundle {
     }
 
     /// Enrich a registered game with IGDB metadata (title, summary, genres, rating,
-    /// cover art) fetched via the IgdbClient. Downloads cover art to
+    /// cover art) fetched via the RawgClient. Downloads cover art to
     /// data/cache/media/{game_id}/cover.jpg and updates the games row.
-    pub async fn enrich_with_igdb(
+    pub async fn enrich_with_rawg(
         game_id: &str,
         db: Arc<Mutex<rusqlite::Connection>>,
-        igdb: &mut IgdbClient,
+        igdb: &mut RawgClient,
     ) -> io::Result<Option<NanopackManifest>> {
         let (title, platform) = {
             let conn = db.lock().map_err(|e| {
@@ -355,13 +355,14 @@ impl NanopackBundle {
 
         let mut cover_path: Option<String> = None;
         if let Some(image) = &best.cover {
-            let cache_dir = PathBuf::from("data");
-            match crate::rom::igdb::download_cover_art(image, game_id, &cache_dir).await {
+            let cache_dir = crate::rom::rawg::data_dir();
+            match crate::rom::rawg::download_cover_art(image, game_id, &cache_dir).await {
                 Ok(p) => cover_path = Some(p.to_string_lossy().into_owned()),
                 Err(_) => {}
             }
         }
 
+        let release_year = best.release_year();
         let genres: Vec<String> = best
             .genres
             .unwrap_or_default()
@@ -375,7 +376,7 @@ impl NanopackBundle {
                 io::Error::new(io::ErrorKind::Other, format!("DB lock error: {e}"))
             })?;
             conn.execute(
-                "UPDATE games SET igdb_id = ?1, title = ?2, summary = ?3, rating = ?4, cover_path = ?5, genres = ?6 WHERE id = ?7",
+                "UPDATE games SET igdb_id = ?1, title = ?2, summary = ?3, rating = ?4, cover_path = COALESCE(?5, cover_path), genres = ?6, release_year = COALESCE(?8, release_year) WHERE id = ?7",
                 rusqlite::params![
                     best.id,
                     best.title,
@@ -384,6 +385,7 @@ impl NanopackBundle {
                     cover_path,
                     genres_json,
                     game_id,
+                    release_year,
                 ],
             )
             .map_err(io_err)?;

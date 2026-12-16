@@ -81,6 +81,8 @@ pub fn footer(hints: &[(&str, &str)], c: &Colors) -> impl IntoElement {
         .w_full()
         .px_8()
         .py_3()
-        .bg(hex(&c.bg_surface))
+        .bg(hex(&format!("{}E6", c.bg_surface)))
+        .border_t_1()
+        .border_color(hex(&format!("{}33", c.accent_primary)))
         .child(hint_row(hints, c))
 }

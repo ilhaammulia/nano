@@ -1,7 +1,7 @@
 //! Settings view: theme gallery, cloud config, emulator paths.
 //! Controller-navigable list of setting rows with live theme preview.
 
-use crate::core::config::{CloudConfig, NanoConfig, TwitchConfig};
+use crate::core::config::{CloudConfig, NanoConfig, RawgConfig};
 use crate::ui::components::buttons::{hex, row_button};
 use crate::ui::components::steam::{footer, screen_header, status_line};
 use crate::ui::NanoShell;
@@ -36,7 +36,7 @@ pub struct SettingsState {
     pub focused: usize,
     pub theme_names: Vec<String>,
     pub cloud_config: CloudConfig,
-    pub twitch_config: TwitchConfig,
+    pub rawg_config: RawgConfig,
     pub ui_sounds: bool,
     pub status: String,
 }
@@ -90,7 +90,7 @@ impl SettingsState {
             focused: 0,
             theme_names,
             cloud_config: config.cloud.clone(),
-            twitch_config: config.twitch.clone(),
+            rawg_config: config.rawg.clone(),
             ui_sounds: config.ui_sounds,
             status: String::new(),
         }

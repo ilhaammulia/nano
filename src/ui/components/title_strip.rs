@@ -4,7 +4,25 @@
 
 use crate::ui::components::buttons::hex;
 use gpui_kit::prelude::*;
-use gpui_kit::{div, px, WindowControlArea};
+use gpui_kit::{div, img, px, Image, ImageFormat, ObjectFit, WindowControlArea};
+use std::sync::{Arc, OnceLock};
+
+/// The Nano logo, embedded so the portable exe needs no loose files.
+fn logo_image() -> Arc<Image> {
+    static LOGO: OnceLock<Arc<Image>> = OnceLock::new();
+    LOGO.get_or_init(|| {
+        Arc::new(Image::from_bytes(
+            ImageFormat::Png,
+            include_bytes!("../../../assets/icons/nano-256.png").to_vec(),
+        ))
+    })
+    .clone()
+}
+
+/// The logo at a square size in pixels.
+pub fn logo(size: f32) -> impl IntoElement {
+    img(logo_image()).size(px(size)).flex_none().object_fit(ObjectFit::Contain)
+}
 
 pub fn title_strip(c: &crate::ui::theme::SemanticColorTokens) -> impl IntoElement {
     let button = |id: &'static str, glyph: &'static str, area: WindowControlArea, danger: bool| {
@@ -29,11 +47,14 @@ pub fn title_strip(c: &crate::ui::theme::SemanticColorTokens) -> impl IntoElemen
         .flex()
         .items_center()
         .justify_between()
-        .bg(hex(&c.bg_base))
         .child(
             div()
-                .px_4()
+                .px_3()
+                .flex()
+                .items_center()
+                .gap_2()
                 .text_color(hex(&c.text_secondary))
+                .child(logo(18.))
                 .child("Nano"),
         )
         .child(

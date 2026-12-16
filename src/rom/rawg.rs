@@ -1,0 +1,277 @@
+//! RAWG.io game database client (https://rawg.io/apidocs).
+//! - Auth: one API key, passed as `?key=` (set `[rawg] api_key` in nano.toml)
+//! - Search: GET /api/games?search=..&platforms=15 (PS2) / 17 (PSP)
+//! - Summary comes from GET /api/games/{id}
+//! - Cover caching: saved to data/cache/media/{game_id}/cover.jpg
+use gpui_kit::Global;
+use reqwest::Client;
+use serde::Deserialize;
+use std::fs;
+use std::io::Write;
+use std::path::Path;
+
+const BASE: &str = "https://api.rawg.io/api";
+
+/// RAWG client configured with the user's API key.
+#[derive(Debug, Clone)]
+pub struct RawgClient {
+    /// RAWG API key (set in nano.toml)
+    pub api_key: String,
+    http: Client,
+}
+
+impl RawgClient {
+    pub fn new(api_key: String) -> Self {
+        Self { api_key, http: Client::new() }
+    }
+
+    async fn get_json<T: for<'de> Deserialize<'de>>(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+    ) -> Result<T, RawgError> {
+        let resp = self
+            .http
+            .get(format!("{BASE}{path}"))
+            .query(&[("key", self.api_key.as_str())])
+            .query(query)
+            .header("User-Agent", "Nano-Launcher")
+            .send()
+            .await
+            .map_err(RawgError::Http)?;
+        let status = resp.status();
+        let text = resp.text().await.map_err(RawgError::Http)?;
+        if !status.is_success() {
+            let msg = serde_json::from_str::<serde_json::Value>(&text)
+                .ok()
+                .and_then(|v| v.get("detail").or_else(|| v.get("error")).and_then(|m| m.as_str().map(str::to_string)))
+                .unwrap_or_else(|| text.chars().take(120).collect());
+            return Err(RawgError::Api(format!("RAWG said {status}: {msg}")));
+        }
+        serde_json::from_str(&text).map_err(|e| RawgError::Json(e.to_string()))
+    }
+
+    async fn search_raw(&self, name: &str, platform: Option<u32>) -> Result<Vec<RawgHit>, RawgError> {
+        let mut q = vec![
+            ("search", name.to_string()),
+            ("search_precise", "true".to_string()),
+            ("page_size", "10".to_string()),
+        ];
+        if let Some(p) = platform {
+            q.push(("platforms", p.to_string()));
+        }
+        Ok(self.get_json::<RawgPage>("/games", &q).await?.results)
+    }
+
+    /// Search RAWG by game name. Platform filter: PS2 = 15, PSP = 17 (RAWG's ids; the
+    /// callers pass IGDB-style 8 / 38, which are translated here). When the platform
+    /// filter finds nothing, search again without it. The first hit also gets its
+    /// description from the detail endpoint.
+    pub async fn search_games(
+        &mut self,
+        query: &str,
+        platform: Option<u32>,
+    ) -> Result<Vec<RawgGame>, RawgError> {
+        let name = clean_query(query);
+        let rawg_platform = platform.map(|p| match p {
+            8 => 15,
+            38 => 17,
+            other => other,
+        });
+        let mut hits = Vec::new();
+        if rawg_platform.is_some() {
+            hits = self.search_raw(&name, rawg_platform).await?;
+        }
+        if hits.is_empty() {
+            hits = self.search_raw(&name, None).await?;
+        }
+        let mut games: Vec<RawgGame> = hits.into_iter().map(RawgGame::from).collect();
+        if let Some(first) = games.first_mut() {
+            if let Ok(d) = self.get_json::<RawgDetail>(&format!("/games/{}", first.id), &[]).await {
+                first.summary = d.description_raw.filter(|t| !t.trim().is_empty());
+            }
+        }
+        Ok(games)
+    }
+}
+
+#[derive(Deserialize)]
+struct RawgPage {
+    #[serde(default)]
+    results: Vec<RawgHit>,
+}
+
+#[derive(Deserialize)]
+struct RawgHit {
+    id: i32,
+    #[serde(default)]
+    name: String,
+    released: Option<String>,
+    background_image: Option<String>,
+    rating: Option<f64>,
+    #[serde(default)]
+    genres: Vec<RawgGenre>,
+}
+
+#[derive(Deserialize)]
+struct RawgDetail {
+    description_raw: Option<String>,
+}
+
+/// "God_of_War_(USA) [v1.0]" -> "God of War". Removes bracketed tags and characters that
+/// would break the query string.
+pub fn clean_query(title: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 0;
+    for ch in title.chars() {
+        match ch {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth = (depth - 1).max(0),
+            _ if depth > 0 => {}
+            '_' | '.' | '"' | '\\' | ';' => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    let cleaned = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    if cleaned.is_empty() { title.replace('"', " ") } else { cleaned }
+}
+
+/// Where covers are cached (`<data dir>/cache/media/<game id>/cover.jpg`).
+static DATA_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+pub fn set_data_dir(path: std::path::PathBuf) {
+    let _ = DATA_DIR.set(path);
+}
+
+pub fn data_dir() -> std::path::PathBuf {
+    DATA_DIR.get().cloned().unwrap_or_else(|| std::path::PathBuf::from("data"))
+}
+
+/// RAWG error types.
+#[derive(Debug)]
+pub enum RawgError {
+    Http(reqwest::Error),
+    Json(String),
+    Io(String),
+    NotFound,
+    Api(String),
+}
+impl std::fmt::Display for RawgError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RawgError::Http(e) => write!(f, "HTTP error: {e}"),
+            RawgError::Json(e) => write!(f, "JSON parse error: {e}"),
+            RawgError::Io(e) => write!(f, "IO error: {e}"),
+            RawgError::NotFound => write!(f, "Game not found on RAWG"),
+            RawgError::Api(m) => write!(f, "{m}"),
+        }
+    }
+}
+
+impl Global for RawgClient {}
+
+/// The slice of a RAWG game Nano uses.
+#[derive(Debug)]
+pub struct RawgGame {
+    pub id: i32,
+    pub title: String,
+    pub summary: Option<String>,
+    pub genres: Option<Vec<RawgGenre>>,
+    /// 0-100 (RAWG sends 0-5).
+    pub rating: Option<f64>,
+    pub cover: Option<RawgImage>,
+    released: Option<String>,
+}
+
+impl From<RawgHit> for RawgGame {
+    fn from(h: RawgHit) -> Self {
+        Self {
+            id: h.id,
+            title: h.name,
+            summary: None,
+            genres: if h.genres.is_empty() { None } else { Some(h.genres) },
+            rating: h.rating.filter(|r| *r > 0.0).map(|r| r * 20.0),
+            cover: h.background_image.map(|url| RawgImage { url }),
+            released: h.released,
+        }
+    }
+}
+
+impl RawgGame {
+    /// Release year from RAWG's "YYYY-MM-DD" date.
+    pub fn release_year(&self) -> Option<i32> {
+        self.released.as_deref().and_then(|d| d.get(..4)).and_then(|y| y.parse().ok())
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RawgGenre {
+    pub name: String,
+}
+
+impl std::fmt::Display for RawgGenre {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.name)
+    }
+}
+
+#[derive(Debug)]
+pub struct RawgImage {
+    /// Full picture URL.
+    pub url: String,
+}
+
+/// Download cover art from an RAWG image URL and save to `data/cache/media/{game_id}/cover.jpg`.
+/// Returns the local path on success.
+pub async fn download_cover_art(
+    image: &RawgImage,
+    game_id: &str,
+    cache_dir: &Path,
+) -> Result<std::path::PathBuf, RawgError> {
+    let resp = Client::new()
+        .get(&image.url)
+        .send()
+        .await
+        .map_err(RawgError::Http)?;
+
+    if !resp.status().is_success() {
+        return Err(RawgError::NotFound);
+    }
+
+    let media_dir = cache_dir.join("media").join(game_id);
+    fs::create_dir_all(&media_dir)
+        .map_err(|e| RawgError::Io(e.to_string()))?;
+
+    let out_path = media_dir.join("cover.jpg");
+    let bytes = resp.bytes().await.map_err(RawgError::Http)?;
+    let mut file = fs::File::create(&out_path)
+        .map_err(|e| RawgError::Io(e.to_string()))?;
+    file.write_all(&bytes)
+        .map_err(|e| RawgError::Io(e.to_string()))?;
+
+    Ok(out_path)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rating_and_year_convert() {
+        let hit = RawgHit {
+            id: 1,
+            name: "X".into(),
+            released: Some("2004-11-09".into()),
+            background_image: None,
+            rating: Some(4.0),
+            genres: vec![],
+        };
+        let g = RawgGame::from(hit);
+        assert_eq!(g.release_year(), Some(2004));
+        assert_eq!(g.rating, Some(80.0));
+    }
+
+    #[test]
+    fn query_is_cleaned() {
+        assert_eq!(clean_query("God_of_War_(USA) [v1.0]"), "God of War");
+    }
+}

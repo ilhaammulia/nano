@@ -38,22 +38,32 @@ fn serial_from_image(path: &Path) -> Option<String> {
     None
 }
 
-/// Find a disc serial pattern (XXUS-XXXXX or similar) in raw bytes.
+/// Find a disc serial pattern (XXXX-XXXXX) in raw bytes. Single pass, no copying: the
+/// buffer can be 16 MiB, so anything slower than linear freezes the app.
 fn find_serial_pattern(data: &[u8]) -> Option<String> {
-    let text = String::from_utf8_lossy(data);
-
-    // Match patterns like SLUS-20312, ULUS-10041, SCUS-97126, etc.
-    // Disc serials are typically 4-5 letters, hyphen, 5 digits.
-    let mut start = 0;
-    while let Some(idx) = text[start..].find(|c: char| c.is_ascii_alphabetic()) {
-        let abs = start + idx;
-        let slice = &text[abs..];
-        if let Some(serial) = extract_serial_candidate(slice) {
-            return Some(serial);
-        }
-        start = abs + 1;
-        if start >= text.len() {
-            break;
+    let mut i = 0;
+    while i < data.len() {
+        // Only start at the beginning of a word.
+        if data[i].is_ascii_uppercase() && (i == 0 || !data[i - 1].is_ascii_alphanumeric()) {
+            let letters = data[i..].iter().take(6).take_while(|b| b.is_ascii_uppercase()).count();
+            if (4..=5).contains(&letters) && data.get(i + letters) == Some(&b'-') {
+                let d = i + letters + 1;
+                if let Some(digits) = data.get(d..d + 5) {
+                    let after = data.get(d + 5);
+                    if digits.iter().all(|b| b.is_ascii_digit())
+                        && after.map_or(true, |b| !b.is_ascii_alphanumeric())
+                    {
+                        return Some(format!(
+                            "{}-{}",
+                            String::from_utf8_lossy(&data[i..i + letters]),
+                            String::from_utf8_lossy(digits)
+                        ));
+                    }
+                }
+            }
+            i += letters.max(1);
+        } else {
+            i += 1;
         }
     }
     None
@@ -61,6 +71,7 @@ fn find_serial_pattern(data: &[u8]) -> Option<String> {
 
 /// Try to parse a disc serial candidate starting at `slice`.
 /// Serial format: 4-5 uppercase letters, hyphen, 5 digits (e.g. SLUS-20312).
+#[cfg_attr(not(test), allow(dead_code))]
 fn extract_serial_candidate(slice: &str) -> Option<String> {
     let bytes: Vec<char> = slice.chars().collect();
     if bytes.len() < 10 {
@@ -261,5 +272,23 @@ mod identify_tests {
     fn psp_disc_id() {
         let data = b"\0\0DISC_ID\0\0ULUS10041\0\0";
         assert_eq!(find_psp_serial(data), Some("ULUS-10041".to_string()));
+    }
+}
+
+#[cfg(test)]
+mod perf_tests {
+    use super::*;
+
+    #[test]
+    fn serial_scan_is_fast_on_big_buffers_without_serial() {
+        let data = vec![b'A'; 16 * 1024 * 1024];
+        let start = std::time::Instant::now();
+        assert_eq!(find_serial_pattern(&data), None);
+        assert!(start.elapsed().as_secs() < 2);
+    }
+
+    #[test]
+    fn serial_scan_finds_dash_form() {
+        assert_eq!(find_serial_pattern(b"..\0SLUS-20312 x"), Some("SLUS-20312".to_string()));
     }
 }

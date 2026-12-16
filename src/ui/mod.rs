@@ -10,7 +10,7 @@ use crate::emulator::{registry, runner};
 use crate::input::audio::AudioPlayer;
 use crate::input::gamepad::{Button, Gamepad};
 use crate::rom::bundler::NanopackBundle;
-use crate::rom::igdb::IgdbClient;
+use crate::rom::rawg::RawgClient;
 use crate::ui::components::buttons::{hex, pill_button, primary_button};
 use crate::ui::views::emulators::{emulators_view, EmuAction, EmulatorsState};
 use crate::ui::views::quick_menu::{QuickAction, QuickMenuState, quick_menu_view};
@@ -20,7 +20,7 @@ use crate::ui::views::rom_manager::{
 use crate::ui::views::settings::{SettingsAction, SettingsState, settings_view};
 use gpui_kit::{
     AnyElement, App, AsyncApp, Bounds, Context, Entity, FocusHandle, Focusable, FontWeight,
-    ExternalPaths, KeyDownEvent, Subscription, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowOptions, div,
+    ExternalPaths, KeyDownEvent, ScrollHandle, Subscription, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowOptions, div,
     prelude::*, px, size,
 };
 use std::fs;
@@ -79,6 +79,18 @@ pub struct NanoShell {
     quick_menu_state: QuickMenuState,
     rom_manager_state: RomManagerState,
     emulators_state: EmulatorsState,
+    /// Scroll position of the game grid.
+    grid_scroll: ScrollHandle,
+    /// Result message of a finished import / export, waiting to be shown.
+    job_result: Arc<Mutex<Option<String>>>,
+    /// Short-lived message bubble.
+    toast: Option<(String, std::time::Instant)>,
+    /// Cards per row, measured from the window width each frame.
+    grid_cols: usize,
+    /// Last focused card the grid was scrolled to.
+    scrolled_to: Option<usize>,
+    /// Progress panel for long jobs (adding games, fetching covers).
+    progress: Arc<Mutex<crate::rom::library::ProgressState>>,
     /// Files chosen in the native picker, waiting to be added.
     picked_paths: Arc<Mutex<Option<Vec<PathBuf>>>>,
     /// Result of the last batch add, waiting to be shown.
@@ -176,7 +188,7 @@ impl NanoShell {
                 }
             }
 
-            this.poll_background();
+            this.poll_background(cx);
 
             // Reap an emulator that exited on its own.
             let exited = this
@@ -207,6 +219,12 @@ impl NanoShell {
             quick_menu_state,
             rom_manager_state,
             emulators_state: EmulatorsState::default(),
+            grid_scroll: ScrollHandle::new(),
+            job_result: Arc::new(Mutex::new(None)),
+            toast: None,
+            grid_cols: 6,
+            scrolled_to: None,
+            progress: Arc::new(Mutex::new(Default::default())),
             picked_paths: Arc::new(Mutex::new(None)),
             add_report: Arc::new(Mutex::new(None)),
             notice: String::new(),
@@ -266,10 +284,30 @@ impl NanoShell {
         self.games = Self::load_games(&self.db, self.ribbon);
     }
 
+    /// Left / right: previous or next card (wraps around the whole list).
     fn move_game(&mut self, delta: isize) {
         let n = self.games.len();
         if n > 0 {
             self.focused = (self.focused as isize + delta).rem_euclid(n as isize) as usize;
+        }
+    }
+
+    /// Up / down: one row in the grid. Stays put at the first and last row.
+    fn move_row(&mut self, rows: isize) {
+        let n = self.games.len();
+        let cols = self.grid_cols.max(1) as isize;
+        if n == 0 {
+            return;
+        }
+        let target = self.focused as isize + rows * cols;
+        if (0..n as isize).contains(&target) {
+            self.focused = target as usize;
+        } else if rows > 0 {
+            // Last row may be shorter: jump to the final card.
+            let last_row_start = ((n as isize - 1) / cols) * cols;
+            if (self.focused as isize) < last_row_start {
+                self.focused = n - 1;
+            }
         }
     }
 
@@ -315,6 +353,21 @@ impl NanoShell {
             self.notice = format!("No emulator profile for '{}'", game.emulator_id);
             return;
         };
+        if !registry::is_available(&engine) {
+            // Games can be added before any emulator exists: send the user to the installer.
+            let rows = crate::ui::views::emulators::rows();
+            self.emulators_state.focused = rows
+                .iter()
+                .position(|r| r.action == EmuAction::Install(engine.id.clone()))
+                .unwrap_or(0);
+            self.emulators_state.status = format!(
+                "{} is not installed yet. Press A on Install to set it up, then play {}.",
+                engine.name, game.title
+            );
+            self.notice = format!("Install {} to play this game", engine.name);
+            self.view = View::Emulators;
+            return;
+        }
         match runner::launch(&engine, &game.rom_path) {
             Ok(handle) => {
                 let now = std::time::SystemTime::now()
@@ -550,9 +603,16 @@ impl NanoShell {
         self.rom_manager_state.status = self.notice.clone();
         let db = self.db.clone();
         let slot = self.add_report.clone();
+        let progress = self.progress.clone();
+        set_progress(&progress, "Looking for games...", 0, 0, "Scanning folders");
         thread::spawn(move || {
             let report = match db.lock() {
-                Ok(conn) => crate::rom::library::add_games(&paths, &conn),
+                Ok(conn) => {
+                    let p = progress.clone();
+                    crate::rom::library::add_games_with(&paths, &conn, move |done, total, name| {
+                        set_progress(&p, "Adding games", done, total, name);
+                    })
+                }
                 Err(_) => crate::rom::library::AddReport {
                     failed: vec!["database is busy".into()],
                     ..Default::default()
@@ -565,17 +625,27 @@ impl NanoShell {
     }
 
     /// Called every frame: collect finished pickers and finished batch adds.
-    fn poll_background(&mut self) {
+    fn poll_background(&mut self, cx: &mut Context<Self>) {
         let picked = self.picked_paths.lock().ok().and_then(|mut s| s.take());
         if let Some(paths) = picked {
             self.add_paths(paths);
         }
+        let finished = self.job_result.lock().ok().and_then(|mut s| s.take());
+        if let Some(text) = finished {
+            self.announce(&text);
+            self.after_library_change();
+        }
         let report = self.add_report.lock().ok().and_then(|mut s| s.take());
         if let Some(report) = report {
+            if let Ok(mut p) = self.progress.lock() {
+                p.active = false;
+            }
             let text = report.summary();
-            self.notice = text.clone();
-            self.rom_manager_state.status = text;
+            self.announce(&text);
             self.after_library_change();
+            if !report.added_ids.is_empty() {
+                self.fetch_metadata(report.added_ids.clone(), cx);
+            }
         }
     }
 
@@ -612,50 +682,61 @@ impl NanoShell {
     }
 
     /// Import every `.nanopack` found in `data/import`.
+    /// Import: pick one or many .nanopack files, then unpack them in the background.
     fn import_nanopacks(&mut self) {
         let dir = self.data_dir.join("import");
         let _ = fs::create_dir_all(&dir);
-        let files: Vec<PathBuf> = fs::read_dir(&dir)
-            .map(|rd| {
-                rd.filter_map(|e| e.ok())
-                    .map(|e| e.path())
-                    .filter(|p| {
-                        p.extension()
-                            .map(|x| x.eq_ignore_ascii_case("nanopack"))
-                            .unwrap_or(false)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        if files.is_empty() {
-            self.rom_manager_state.status =
-                format!("No .nanopack files found. Drop them into {}", dir.display());
-            return;
-        }
-        let mut imported = 0;
-        let mut failures: Vec<String> = Vec::new();
-        if let Ok(conn) = self.db.lock() {
-            for file in &files {
-                match import_nanopack(file, &conn) {
-                    Ok(_) => {
-                        imported += 1;
-                        let _ = fs::rename(file, file.with_extension("nanopack.imported"));
+        let db = self.db.clone();
+        let slot = self.job_result.clone();
+        let progress = self.progress.clone();
+        self.announce("Choose .nanopack files in the window that just opened...");
+        thread::spawn(move || {
+            let picked = rfd::FileDialog::new()
+                .set_title("Import .nanopack files")
+                .set_directory(&dir)
+                .add_filter("Nano packs", &["nanopack"])
+                .pick_files()
+                .unwrap_or_default();
+            let message = if picked.is_empty() {
+                "Import cancelled".to_string()
+            } else {
+                let total = picked.len();
+                let mut imported = 0;
+                let mut failures: Vec<String> = Vec::new();
+                for (n, file) in picked.iter().enumerate() {
+                    let name = file.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+                    set_progress(&progress, "Importing", n, total, &name);
+                    let result = match db.lock() {
+                        Ok(conn) => {
+                            let _ = database::ensure_emulators(&conn);
+                            import_nanopack(file, &conn)
+                        }
+                        Err(e) => Err(e.to_string()),
+                    };
+                    match result {
+                        Ok(_) => imported += 1,
+                        Err(e) => failures.push(e),
                     }
-                    Err(e) => failures.push(e),
                 }
+                if failures.is_empty() {
+                    format!("Imported {imported} game(s)")
+                } else {
+                    format!("Imported {imported}, failed {}: {}", failures.len(), failures[0])
+                }
+            };
+            if let Ok(mut p) = progress.lock() {
+                p.active = false;
             }
-        }
-        self.after_library_change();
-        self.rom_manager_state.status = if failures.is_empty() {
-            format!("Imported {imported} game(s)")
-        } else {
-            format!("Imported {imported}, failed {}: {}", failures.len(), failures[0])
-        };
+            if let Ok(mut slot) = slot.lock() {
+                *slot = Some(message);
+            }
+        });
     }
 
+    /// Export: choose where to save, then pack the selected game in the background.
     fn export_selected(&mut self) {
         let Some(game) = self.rom_manager_state.focused_game().cloned() else {
-            self.rom_manager_state.status = "Select a game first".into();
+            self.announce("Select a game in the list first, then press Export");
             return;
         };
         let dir = self.data_dir.join("exports");
@@ -665,80 +746,170 @@ impl NanoShell {
             .chars()
             .map(|ch| if ch.is_alphanumeric() || ch == ' ' || ch == '-' { ch } else { '_' })
             .collect();
-        let out = dir.join(format!("{}.nanopack", safe.trim()));
-        let result = match self.db.lock() {
-            Ok(conn) => export_nanopack(&game, &conn, &out),
-            Err(e) => Err(e.to_string()),
-        };
-        self.rom_manager_state.status = match result {
-            Ok(()) => format!("Exported to {}", out.display()),
-            Err(e) => format!("Export failed: {e}"),
-        };
+        let default_name = format!("{}.nanopack", safe.trim());
+        let db = self.db.clone();
+        let slot = self.job_result.clone();
+        let progress = self.progress.clone();
+        self.announce(&format!("Choose where to save {}...", game.title));
+        thread::spawn(move || {
+            let target = rfd::FileDialog::new()
+                .set_title("Export game as .nanopack")
+                .set_directory(&dir)
+                .set_file_name(&default_name)
+                .add_filter("Nano packs", &["nanopack"])
+                .save_file();
+            let message = match target {
+                None => "Export cancelled".to_string(),
+                Some(out) => {
+                    set_progress(&progress, "Exporting (big games take a while)", 0, 0, &game.title);
+                    let result = match db.lock() {
+                        Ok(conn) => export_nanopack(&game, &conn, &out),
+                        Err(e) => Err(e.to_string()),
+                    };
+                    match result {
+                        Ok(()) => format!("Exported to {}", out.display()),
+                        Err(e) => format!("Export failed: {e}"),
+                    }
+                }
+            };
+            if let Ok(mut p) = progress.lock() {
+                p.active = false;
+            }
+            if let Ok(mut slot) = slot.lock() {
+                *slot = Some(message);
+            }
+        });
+    }
+
+    /// Show a message on every screen's status line and as a toast.
+    fn announce(&mut self, text: &str) {
+        self.notice = text.to_string();
+        self.rom_manager_state.status = text.to_string();
+        self.quick_menu_state.status = text.to_string();
+        self.toast = Some((text.to_string(), std::time::Instant::now()));
     }
 
     fn fix_match_selected(&mut self, cx: &mut Context<Self>) {
-        let Some(mut game) = self.rom_manager_state.focused_game().cloned() else {
+        let Some(game) = self.rom_manager_state.focused_game().cloned() else {
             self.rom_manager_state.status = "Select a game first".into();
             return;
         };
-        let result = match self.db.lock() {
-            Ok(conn) => fix_match(&mut game, &conn),
-            Err(e) => Err(e.to_string()),
-        };
-        match result {
-            Ok(serial) => {
-                self.rom_manager_state.status = format!("Fixed match: {serial}");
-                self.after_library_change();
-                let db = self.db.clone();
-                let igdb = cx.global::<IgdbClient>().clone();
-                cx.spawn(move |this: WeakEntity<NanoShell>, cx: &mut AsyncApp| {
-                    let mut app = (&*cx).clone();
-                    async move {
-                        let mut igdb = igdb;
-                        let _ = NanopackBundle::enrich_with_igdb(&serial, db, &mut igdb).await;
-                        let _ = this.update(&mut app, |this, cx| {
-                            this.after_library_change();
-                            cx.notify();
-                        });
+        self.rom_manager_state.status = format!("Re-reading {}...", game.title);
+        let db = self.db.clone();
+        let igdb = cx.global::<RawgClient>().clone();
+        cx.spawn(move |this: WeakEntity<NanoShell>, cx: &mut AsyncApp| {
+            let mut app = (&*cx).clone();
+            async move {
+                let title = game.title.clone();
+                let original_id = game.id.clone();
+                // Reading the disc can take a moment: do it off the UI thread.
+                let worker_db = db.clone();
+                let result = app
+                    .background_executor()
+                    .spawn(async move {
+                        let mut game = game;
+                        match worker_db.lock() {
+                            Ok(conn) => fix_match(&mut game, &conn),
+                            Err(e) => Err(e.to_string()),
+                        }
+                    })
+                    .await;
+                // Even when the disc has no readable serial, still refresh from RAWG by title.
+                let (id, serial_note) = match &result {
+                    Ok(serial) => (serial.clone(), format!("Serial {serial}")),
+                    Err(e) => (original_id, format!("Serial not re-read ({e})")),
+                };
+                let _ = this.update(&mut app, |this, cx| {
+                    this.rom_manager_state.status = format!("{serial_note}. Looking up \"{title}\" on RAWG...");
+                    this.after_library_change();
+                    cx.notify();
+                });
+                let message = if igdb.api_key.trim().is_empty() {
+                    format!("{serial_note}. No RAWG key: add api_key under [rawg] in data/nano.toml (free at rawg.io/apidocs)")
+                } else {
+                    let mut igdb = igdb;
+                    match NanopackBundle::enrich_with_rawg(&id, db, &mut igdb).await {
+                        Ok(Some(m)) => format!("{serial_note}. Matched \"{}\" on RAWG, info updated", m.title),
+                        Ok(None) => format!("{serial_note}. No RAWG match for \"{title}\""),
+                        Err(e) => format!("{serial_note}. {e}"),
                     }
-                })
-                .detach();
+                };
+                let _ = this.update(&mut app, |this, cx| {
+                    this.announce(&message);
+                    this.after_library_change();
+                    cx.notify();
+                });
             }
-            Err(e) => self.rom_manager_state.status = format!("Fix match failed: {e}"),
-        }
+        })
+        .detach();
     }
 
-    /// Fetch IGDB metadata for every registered game in the background.
+    /// Fetch RAWG metadata for every registered game in the background.
     fn scan_library(&mut self, cx: &mut Context<Self>) {
-        self.quick_menu_state.status = "Scanning library with IGDB...".into();
+        let ids: Vec<String> = self
+            .db
+            .lock()
+            .ok()
+            .and_then(|c| database::load_games(&c, None).ok())
+            .map(|games| games.into_iter().map(|g| g.id).collect())
+            .unwrap_or_default();
+        if ids.is_empty() {
+            self.quick_menu_state.status = "No games to scan".into();
+            return;
+        }
+        self.fetch_metadata(ids, cx);
+    }
+
+    /// Look the given games up on RAWG (title, cover, summary) in the background and
+    /// report progress on every screen that has a status line.
+    fn fetch_metadata(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
+        let igdb = cx.global::<RawgClient>().clone();
+        if igdb.api_key.trim().is_empty() {
+            let msg = "Covers and info need a RAWG key: add api_key under [rawg] in data/nano.toml (free at rawg.io/apidocs)";
+            self.notice.push_str(&format!("  ·  {msg}"));
+            self.quick_menu_state.status = msg.into();
+            self.rom_manager_state.status = msg.into();
+            return;
+        }
+        let msg = format!("Fetching covers and info for {} game(s)...", ids.len());
+        self.notice = msg.clone();
+        self.quick_menu_state.status = msg.clone();
+        self.rom_manager_state.status = msg;
         let db = self.db.clone();
-        let igdb = cx.global::<IgdbClient>().clone();
+        let progress = self.progress.clone();
         cx.spawn(move |this: WeakEntity<NanoShell>, cx: &mut AsyncApp| {
             let mut app = (&*cx).clone();
             async move {
                 let mut igdb = igdb;
-                let ids: Vec<String> = {
-                    let conn = db.lock().ok();
-                    conn.and_then(|c| database::load_games(&c, None).ok())
-                        .map(|games| games.into_iter().map(|g| g.id).collect())
-                        .unwrap_or_default()
-                };
                 let total = ids.len();
                 let mut updated = 0;
-                for id in &ids {
-                    if let Ok(Some(_)) =
-                        NanopackBundle::enrich_with_igdb(id, db.clone(), &mut igdb).await
-                    {
-                        updated += 1;
+                let mut first_error: Option<String> = None;
+                for (n, id) in ids.iter().enumerate() {
+                    let title = db
+                        .lock()
+                        .ok()
+                        .and_then(|c| {
+                            c.query_row("SELECT title FROM games WHERE id = ?1", [id], |r| r.get::<_, String>(0)).ok()
+                        })
+                        .unwrap_or_else(|| id.clone());
+                    set_progress(&progress, "Fetching covers and info", n, total, &title);
+                    match NanopackBundle::enrich_with_rawg(id, db.clone(), &mut igdb).await {
+                        Ok(Some(_)) => updated += 1,
+                        Ok(None) => {}
+                        Err(e) => {
+                            first_error.get_or_insert(e.to_string());
+                        }
                     }
                 }
-                let message = if total == 0 {
-                    "No games to scan".to_string()
-                } else {
-                    format!("Scan finished: {updated} of {total} games updated")
-                };
+                let mut message = format!("Info found for {updated} of {total} game(s)");
+                if let Some(e) = first_error {
+                    message.push_str(&format!("  ·  {e}"));
+                }
+                if let Ok(mut p) = progress.lock() {
+                    p.active = false;
+                }
                 let _ = this.update(&mut app, |this, cx| {
-                    this.quick_menu_state.status = message;
+                    this.announce(&message);
                     this.after_library_change();
                     cx.notify();
                 });
@@ -754,8 +925,10 @@ impl NanoShell {
             View::Home => match key {
                 "right" => self.move_game(1),
                 "left" => self.move_game(-1),
-                "down" | "rb" | "pagedown" => self.set_ribbon(self.ribbon + 1),
-                "up" | "lb" | "pageup" => self.set_ribbon(self.ribbon + RIBBONS.len() - 1),
+                "down" => self.move_row(1),
+                "up" => self.move_row(-1),
+                "rb" | "pagedown" => self.set_ribbon(self.ribbon + 1),
+                "lb" | "pageup" => self.set_ribbon(self.ribbon + RIBBONS.len() - 1),
                 "enter" => self.launch_focused(),
                 "y" | "f" => self.toggle_favorite(),
                 "menu" | "tab" => self.view = View::QuickMenu,
@@ -870,6 +1043,13 @@ impl Render for NanoShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         window.focus(&self.focus, cx);
         let c = self.theme.colors.clone();
+        // Cards are 180 wide with 16 gaps and 32 padding on each side.
+        let width: f32 = window.viewport_size().width.into();
+        self.grid_cols = (((width - 64. + 16.) / (180. + 16.)).floor() as usize).max(1);
+        if self.view == View::Home && self.scrolled_to != Some(self.focused) {
+            self.grid_scroll.scroll_to_item(self.focused);
+            self.scrolled_to = Some(self.focused);
+        }
 
         let body: AnyElement = match self.view {
             View::Home | View::QuickMenu => self.render_home(cx, &c),
@@ -884,7 +1064,12 @@ impl Render for NanoShell {
             .on_key_down(cx.listener(Self::on_key))
             .size_full()
             .relative()
-            .bg(hex(&c.bg_base))
+            // Deep indigo that lifts toward violet in the top left, like the logo tile.
+            .bg(gpui_kit::linear_gradient(
+                155.,
+                gpui_kit::linear_color_stop(hex(&mix(&c.bg_elevated, &c.bg_base, 0.55)), 0.),
+                gpui_kit::linear_color_stop(hex(&c.bg_base), 0.65),
+            ))
             .text_color(hex(&c.text_primary))
             .flex()
             .flex_col()
@@ -897,6 +1082,16 @@ impl Render for NanoShell {
 
         if self.view == View::QuickMenu {
             root = root.child(quick_menu_view(&self.quick_menu_state, &c, cx));
+        }
+        if self.toast.as_ref().map_or(false, |(_, at)| at.elapsed().as_secs() >= 6) {
+            self.toast = None;
+        }
+        if let Some((text, _)) = self.toast.clone() {
+            root = root.child(components::toast_panel(&text, &c));
+        }
+        let job = self.progress.lock().ok().map(|p| p.clone()).filter(|p| p.active);
+        if let Some(job) = job {
+            root = root.child(components::progress_panel(&job, &c));
         }
         if let Some(title) = self.launching.as_ref().map(|g| g.title.clone()) {
             root = root.child(components::launch_veil(&title, &c, cx));
@@ -939,10 +1134,17 @@ impl NanoShell {
             .py_4()
             .child(
                 div()
-                    .text_2xl()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(hex(&c.accent_primary))
-                    .child("NANO"),
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(components::logo(34.))
+                    .child(
+                        div()
+                            .text_2xl()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(hex(&c.text_primary))
+                            .child("NANO"),
+                    ),
             )
             .child(ribbons)
             .child(
@@ -996,23 +1198,23 @@ impl NanoShell {
                 )
                 .into_any_element()
         } else {
-            // Show a window of tiles around the focused one so the row always fits.
-            let visible = 6usize;
-            let start = self
-                .focused
-                .saturating_sub(2)
-                .min(n.saturating_sub(visible));
-            let end = (start + visible).min(n);
-            let mut row = div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap_4()
-                .h(px(330.))
+            // Fixed-size cards in a wrapping grid; the grid scrolls vertically and the
+            // scroll follows the focused card.
+            let mut grid = div()
+                .id("game-grid")
+                .track_scroll(&self.grid_scroll)
+                .overflow_y_scroll()
+                .flex_1()
+                .min_h_0()
                 .w_full()
-                .overflow_hidden();
-            for i in start..end {
-                row = row.child(components::game_card(
+                .flex()
+                .flex_wrap()
+                .gap_4()
+                .px_8()
+                .py_3()
+                .content_start();
+            for i in 0..n {
+                grid = grid.child(components::game_card(
                     components::GameCardProps {
                         game: self.games[i].clone(),
                         focused: i == self.focused,
@@ -1038,45 +1240,52 @@ impl NanoShell {
 
             div()
                 .flex_1()
+                .min_h_0()
                 .flex()
                 .flex_col()
-                .items_center()
-                .gap_4()
-                .child(row)
+                .child(grid)
                 .child(
                     div()
+                        .px_8()
+                        .py_3()
                         .flex()
-                        .flex_col()
                         .items_center()
-                        .gap_1()
+                        .justify_between()
+                        .bg(hex(&c.bg_surface))
                         .child(
                             div()
-                                .text_3xl()
-                                .font_weight(FontWeight::BOLD)
-                                .child(game.title.clone()),
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_2xl()
+                                        .font_weight(FontWeight::BOLD)
+                                        .child(game.title.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_color(hex(&c.text_secondary))
+                                        .child(meta.join("  ·  ")),
+                                ),
                         )
                         .child(
                             div()
-                                .text_color(hex(&c.text_secondary))
-                                .child(meta.join("  ·  ")),
+                                .flex()
+                                .gap_3()
+                                .child(primary_button("play", "▶  Play", c, cx).on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.launch_focused();
+                                        cx.notify();
+                                    },
+                                )))
+                                .child(pill_button("fav", fav_label, game.is_favorite, c, cx).h(px(52.)).on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        this.toggle_favorite();
+                                        cx.notify();
+                                    }),
+                                )),
                         ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .gap_3()
-                        .child(primary_button("play", "▶  Play", c, cx).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.launch_focused();
-                                cx.notify();
-                            },
-                        )))
-                        .child(pill_button("fav", fav_label, game.is_favorite, c, cx).h(px(52.)).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.toggle_favorite();
-                                cx.notify();
-                            }),
-                        )),
                 )
                 .into_any_element()
         };
@@ -1136,9 +1345,12 @@ pub fn run() {
     let db_path = data_dir.join("nano.db");
     let conn = database::open(db_path.to_str().unwrap_or("data/nano.db"))
         .expect("failed to open nano.db");
+    // Games reference emulator rows, so they must exist before the first game is added.
+    let _ = database::ensure_emulators(&conn);
     let db = Arc::new(Mutex::new(conn));
 
     installer::set_root(data_dir.join("emulators"));
+    crate::rom::rawg::set_data_dir(data_dir.clone());
     let shell_data_dir = data_dir.clone();
     let mut engine = Some(engine);
     gpui_kit::application().run(move |cx: &mut App| {
@@ -1148,14 +1360,14 @@ pub fn run() {
         let audio = AudioPlayer::new();
         audio.set_enabled(config.lock().map(|c| c.ui_sounds).unwrap_or(false));
         cx.set_global(audio);
-        let twitch_cfg = {
+        let rawg_cfg = {
             let lock = config.lock().ok();
             lock.as_deref()
                 .unwrap_or(&NanoConfig::default())
-                .twitch
+                .rawg
                 .clone()
         };
-        cx.set_global(IgdbClient::new(twitch_cfg.client_id, twitch_cfg.client_secret));
+        cx.set_global(RawgClient::new(rawg_cfg.api_key));
         cx.spawn(|cx: &mut AsyncApp| {
             let app = (&*cx).clone();
             async move {
@@ -1208,3 +1420,31 @@ pub fn run() {
 
 #[allow(dead_code)]
 type _ShellEntity = Entity<NanoShell>;
+
+/// Update the shared progress panel (called from worker threads and futures).
+fn set_progress(
+    progress: &Arc<Mutex<crate::rom::library::ProgressState>>,
+    title: &str,
+    done: usize,
+    total: usize,
+    detail: &str,
+) {
+    if let Ok(mut p) = progress.lock() {
+        p.active = true;
+        p.title = title.to_string();
+        p.done = done;
+        p.total = total;
+        p.detail = detail.to_string();
+    }
+}
+
+/// Blend two "#RRGGBB" colors: `t` = 0 gives `a`, 1 gives `b`.
+pub(crate) fn mix(a: &str, b: &str, t: f32) -> String {
+    let parse = |s: &str| {
+        let v = u32::from_str_radix(s.trim_start_matches('#').get(..6).unwrap_or("000000"), 16).unwrap_or(0);
+        [(v >> 16) as f32, ((v >> 8) & 0xFF) as f32, (v & 0xFF) as f32]
+    };
+    let (x, y) = (parse(a), parse(b));
+    let ch = |i: usize| (x[i] + (y[i] - x[i]) * t).round() as u32;
+    format!("#{:02X}{:02X}{:02X}", ch(0), ch(1), ch(2))
+}

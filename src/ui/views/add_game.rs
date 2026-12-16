@@ -3,7 +3,7 @@
 //! filename-based serial detection, and manual entry.
 
 use crate::core::database;
-use crate::rom::igdb::{IgdbClient, IgdbError};
+use crate::rom::rawg::{RawgClient, RawgError};
 
 /// State for the add-game dialog
 #[derive(Debug, Clone)]
@@ -95,11 +95,11 @@ impl AddGameState {
         )
     }
 
-    /// Attempt IGDB lookup using the real IgdbClient.
-    pub async fn lookup_igdb(
+    /// Attempt IGDB lookup using the real RawgClient.
+    pub async fn lookup_rawg(
         &mut self,
-        igdb: &mut IgdbClient,
-    ) -> Result<(), IgdbError> {
+        igdb: &mut RawgClient,
+    ) -> Result<(), RawgError> {
         self.loading_igdb = true;
         self.status = "Looking up IGDB...".to_string();
 
@@ -107,7 +107,7 @@ impl AddGameState {
             self.status = "No IGDB token — manual entry".to_string();
             self.loading_igdb = false;
             self.mode = AddGameMode::Manual;
-            return Err(IgdbError::NoToken);
+            return Err(RawgError::NotFound);
         }
 
         let query = &self.title;
