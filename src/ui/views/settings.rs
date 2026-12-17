@@ -314,26 +314,85 @@ pub fn settings_view(
         })
         .collect();
 
-    // Right pane: options for the focused category (only when in_category).
+    // Right pane: options for the focused category (always previewed, highlighted when in_category).
     let option_rows: Vec<_> = options
         .iter()
         .enumerate()
         .map(|(i, opt)| {
             let focused = state.option_focused == i && state.in_category;
-            row_button(
-                "settings-opts",
-                i,
-                ("set-opt", i),
-                opt.label.clone(),
-                opt.value.clone(),
-                focused,
-                c,
-                cx,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.settings_option_click(i, cx);
-            }))
-            .into_any_element()
+            let is_pill = matches!(opt.value.as_str(), "On" | "Off") || opt.label == "Theme";
+            let is_on = opt.value == "On";
+            if is_pill {
+                let value_text = if opt.label == "Theme" {
+                    format!("‹  {}  ›", opt.value)
+                } else {
+                    opt.value.clone()
+                };
+                div()
+                    .id(("set-opt", i))
+                    .w_full()
+                    .px_4()
+                    .py_3()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .bg(hex(&if focused { c.bg_elevated.clone() } else { c.bg_surface.clone() }))
+                    .border_3()
+                    .border_color(hex(&if focused { c.focus_ring.clone() } else { c.line() }))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_4()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.settings_option_click(i, cx);
+                    }))
+                    .child(
+                        div()
+                            .text_color(hex(&c.text_primary))
+                            .font_weight(if focused { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                            .child(opt.label.clone()),
+                    )
+                    .child(
+                        div()
+                            .px_3()
+                            .py_1()
+                            .rounded(px(999.))
+                            .bg(hex(&if is_on || opt.label == "Theme" {
+                                c.accent_primary.clone()
+                            } else {
+                                c.bg_base.clone()
+                            }))
+                            .border_1()
+                            .border_color(hex(&if is_on || opt.label == "Theme" {
+                                c.accent_primary.clone()
+                            } else {
+                                c.line()
+                            }))
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(hex(&if is_on || opt.label == "Theme" {
+                                c.bg_base.clone()
+                            } else {
+                                c.text_secondary.clone()
+                            }))
+                            .child(value_text),
+                    )
+                    .into_any_element()
+            } else {
+                row_button(
+                    "settings-opts",
+                    i,
+                    ("set-opt", i),
+                    opt.label.clone(),
+                    opt.value.clone(),
+                    focused,
+                    c,
+                    cx,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings_option_click(i, cx);
+                }))
+                .into_any_element()
+            }
         })
         .collect();
 
@@ -359,52 +418,51 @@ pub fn settings_view(
                 .children(categories),
         );
 
-    let right = if state.in_category {
-        if let Some(cat) = current_cat {
-            div()
-                .id("settings-options")
-                .flex_1()
-                .flex()
-                .flex_col()
-                .bg(hex(&c.bg_base))
-                .child(
-                    div()
-                        .text_size(gpui_kit::rems(18. / 16.))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(hex(&c.text_primary))
-                        .px_4()
-                        .py_2()
-                        .child(cat.label()),
-                )
-                .child(
-                    div()
-                        .id("settings-opt-list")
-                        .track_scroll(&crate::ui::components::motion::follow_scroll("settings-opts", state.option_focused))
-                        .flex_1()
-                        .overflow_y_scroll()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .children(option_rows),
-                )
-                .into_any_element()
-        } else {
-            div().into_any_element()
-        }
-    } else {
+    let right = if let Some(cat) = current_cat {
         div()
+            .id("settings-options")
             .flex_1()
             .flex()
             .flex_col()
             .bg(hex(&c.bg_base))
             .child(
                 div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
                     .px_4()
                     .py_2()
-                    .text_color(hex(&c.text_secondary))
-                    .child("Select a category on the left, then press → to open it."),
+                    .child(
+                        div()
+                            .text_size(gpui_kit::rems(20. / 16.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(hex(&c.text_primary))
+                            .child(cat.label()),
+                    )
+                    .when(!state.in_category, |d| {
+                        d.child(
+                            div()
+                                .text_xs()
+                                .text_color(hex(&c.text_muted))
+                                .child("Press → to edit"),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .id("settings-opt-list")
+                    .track_scroll(&crate::ui::components::motion::follow_scroll("settings-opts", state.option_focused))
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .px_2()
+                    .children(option_rows),
             )
             .into_any_element()
+    } else {
+        div().into_any_element()
     };
 
     page(

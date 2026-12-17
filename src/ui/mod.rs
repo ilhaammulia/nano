@@ -844,13 +844,13 @@ impl NanoShell {
         };
         if !registry::is_available(&engine) {
             // Games can be added before any emulator exists: send the user to the installer.
-            let rows = crate::ui::views::emulators::rows();
-            self.emulators_state.focused = rows
+            let cards = crate::ui::views::emulators::cards();
+            self.emulators_state.focused = cards
                 .iter()
-                .position(|r| r.action == EmuAction::Install(engine.id.clone()))
+                .position(|c| c.id == engine.id)
                 .unwrap_or(0);
             self.emulators_state.status = format!(
-                "{} is not installed yet. Press A on Install to set it up, then play {}.",
+                "{} is not installed yet. Press A on its card to set it up, then play {}.",
                 engine.name, game.title
             );
             self.notice = format!("Install {} to play this game", engine.name);
@@ -1179,15 +1179,17 @@ impl NanoShell {
     }
 
     fn run_rom_action(&mut self, cx: &mut Context<Self>) {
-        let n_games = self.rom_manager_state.games.len();
-        let focused = self.rom_manager_state.focused;
-        if focused < n_games {
-            self.rom_manager_state.selected = focused;
-            let title = self.rom_manager_state.games[focused].title.clone();
-            self.rom_manager_state.status = format!("Selected {title}");
+        use crate::ui::views::rom_manager::RomPane;
+        if self.rom_manager_state.pane == RomPane::Games {
+            if let Some(game) = self.rom_manager_state.focused_game() {
+                let title = game.title.clone();
+                self.rom_manager_state.pane = RomPane::Actions;
+                self.rom_manager_state.action_focused = 3; // highlight Export
+                self.rom_manager_state.status = format!("Selected {title} — choose an action");
+            }
             return;
         }
-        match focused - n_games {
+        match self.rom_manager_state.action_focused {
             0 => self.pick_games(false),
             1 => self.pick_games(true),
             2 => self.import_nanopacks(),
@@ -1387,27 +1389,53 @@ impl NanoShell {
     // ----- emulators -----------------------------------------------------
 
     fn run_emulator_action(&mut self) {
-        let rows = crate::ui::views::emulators::rows();
-        let Some(row) = rows.get(self.emulators_state.focused) else { return };
-        self.emulators_state.status = match &row.action {
-            EmuAction::Install(id) => match installer::install(id) {
-                Ok(()) => "Installing... this can take a minute".into(),
-                Err(e) => e,
-            },
-            EmuAction::Remove(id) => match installer::remove(id) {
-                Ok(()) => "Removed".into(),
-                Err(e) => e,
-            },
-            EmuAction::Busy => "Still working, please wait".into(),
-            EmuAction::Unsupported => "This emulator has no build for your computer".into(),
+        if let Some(menu) = self.emulators_state.menu.clone() {
+            let entries = menu.entries();
+            let Some(entry) = entries.get(menu.focused) else { return };
+            self.emulators_state.menu = None;
+            self.emulators_state.status = match &entry.action {
+                EmuAction::Install(id) => match installer::install(id) {
+                    Ok(()) => "Installing... this can take a minute".into(),
+                    Err(e) => e,
+                },
+                EmuAction::Remove(id) => match installer::remove(id) {
+                    Ok(()) => "Removed".into(),
+                    Err(e) => e,
+                },
+                _ => String::new(),
+            };
+            return;
+        }
+        let cards = crate::ui::views::emulators::cards();
+        let Some(card) = cards.get(self.emulators_state.focused) else { return };
+        match &card.action {
+            EmuAction::Install(id) => {
+                self.emulators_state.status = match installer::install(id) {
+                    Ok(()) => "Installing... this can take a minute".into(),
+                    Err(e) => e,
+                };
+            }
+            EmuAction::OpenMenu(id) => {
+                self.emulators_state.menu = Some(crate::ui::views::emulators::EmuMenu {
+                    id: id.clone(),
+                    name: card.name.clone(),
+                    focused: 0,
+                });
+            }
+            EmuAction::Busy => self.emulators_state.status = "Still working, please wait".into(),
+            EmuAction::Unsupported => {
+                self.emulators_state.status = "This emulator has no build for your computer".into();
+            }
+            EmuAction::Remove(id) => {
+                self.emulators_state.status = match installer::remove(id) {
+                    Ok(()) => "Removed".into(),
+                    Err(e) => e,
+                };
+            }
             EmuAction::Back => {
                 self.nav.clear_to_home();
-                String::new()
+                self.emulators_state.status.clear();
             }
-        };
-        let n = crate::ui::views::emulators::rows().len();
-        if self.emulators_state.focused >= n {
-            self.emulators_state.focused = n.saturating_sub(1);
         }
     }
 
@@ -1758,9 +1786,20 @@ impl NanoShell {
         cx.notify();
     }
 
+    /// Click an emulator card: focus it and run its action (or open its menu).
     pub(crate) fn emulator_click(&mut self, index: usize, cx: &mut Context<Self>) {
         self.emulators_state.focused = index;
-        self.handle_key("enter", cx);
+        self.run_emulator_action();
+        cx.notify();
+    }
+
+    /// Click an entry in the installed-emulator action popup.
+    pub(crate) fn emulator_menu_click(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(menu) = self.emulators_state.menu.as_mut() {
+            menu.focused = index;
+        }
+        self.run_emulator_action();
+        cx.notify();
     }
 
     /// Import every `.nanopack` found in `data/import`.
@@ -2253,6 +2292,7 @@ impl NanoShell {
                         self.launch_game_hub(game, cx);
                     }
                 }
+                "x" => self.open_library(cx),
                 "y" | "f" => self.toggle_favorite(),
                 "menu" | "tab" => self.open_quick_menu(cx),
                 _ => return,
@@ -2353,7 +2393,13 @@ impl NanoShell {
                 "up" | "left" => self.emulators_state.move_focus(-1),
                 "down" | "right" => self.emulators_state.move_focus(1),
                 "enter" => self.run_emulator_action(),
-                "escape" | "menu" => self.nav.clear_to_home(),
+                "escape" | "menu" => {
+                    if self.emulators_state.menu.is_some() {
+                        self.emulators_state.menu = None;
+                    } else {
+                        self.nav.clear_to_home();
+                    }
+                }
                 _ => return,
             },
             Some(View::CloudLogin) => return,
@@ -2395,8 +2441,12 @@ impl NanoShell {
                 }
             }
             Some(View::RomManager) => match key {
-                "up" | "left" => self.rom_manager_state.move_focus(-1),
-                "down" | "right" => self.rom_manager_state.move_focus(1),
+                "up" => self.rom_manager_state.move_vertical(-1),
+                "down" => self.rom_manager_state.move_vertical(1),
+                "left" => self.rom_manager_state.focus_games(),
+                "right" => self.rom_manager_state.focus_actions(),
+                "lb" => self.rom_manager_state.cycle_filter(-1),
+                "rb" => self.rom_manager_state.cycle_filter(1),
                 "enter" => self.run_rom_action(cx),
                 "escape" | "menu" => self.nav.clear_to_home(),
                 _ => return,
@@ -2607,9 +2657,17 @@ impl NanoShell {
         self.handle_key("enter", cx);
     }
 
-    /// Click a ROM manager row or action: focus it and run it.
-    pub(crate) fn rom_click(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.rom_manager_state.focused = index;
+    /// Click a ROM manager game row: highlight it and switch focus to Actions.
+    pub(crate) fn rom_click_game(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.rom_manager_state.pane = crate::ui::views::rom_manager::RomPane::Games;
+        self.rom_manager_state.game_focused = index;
+        self.handle_key("enter", cx);
+    }
+
+    /// Click a ROM manager action button: focus it and run it.
+    pub(crate) fn rom_click_action(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.rom_manager_state.pane = crate::ui::views::rom_manager::RomPane::Actions;
+        self.rom_manager_state.action_focused = index;
         self.handle_key("enter", cx);
     }
 
@@ -2795,14 +2853,14 @@ impl Render for NanoShell {
 
         // Per-screen controller hints shown in the bottom action bar.
         let hints: &[(&str, &str)] = match self.nav.current() {
-            Some(View::Home) => &[("≡", "Menu"), ("↑ ↓", "Scroll"), ("Y", "Favorite"), ("LB RB", "Tabs"), ("A", "Select")],
+            Some(View::Home) => &[("≡", "Menu"), ("X", "Library"), ("Y", "Favorite"), ("LB RB", "Tabs"), ("A", "Select")],
             Some(View::GameHub) => &[("A", "Select"), ("B", "Back")],
             Some(View::Library) => &[("LB RB", "Filter"), ("X", "Search"), ("Y", "Sort"), ("A", "Open"), ("B", "Back")],
             Some(View::QuickMenu) => &[("↑ ↓", "Move"), ("A", "Select"), ("B", "Back")],
             Some(View::Settings) => &[("↑ ↓", "Move"), ("← →", "In / Out"), ("A", "Select"), ("B", "Back")],
             Some(View::Emulators) => &[("↑ ↓", "Move"), ("A", "Select"), ("B", "Back")],
             Some(View::Saves) => &[("↑ ↓ ← →", "Move"), ("A / ≡", "Save options"), ("B", "Back")],
-            Some(View::RomManager) => &[("↑ ↓", "Move"), ("A", "Select"), ("B", "Back")],
+            Some(View::RomManager) => &[("↑ ↓", "Move"), ("← →", "Pane"), ("LB RB", "Filter"), ("A", "Select"), ("B", "Back")],
             Some(View::FileBrowser) => &[("↑ ↓", "Move"), ("A", "Pick"), ("Start", "Add"), ("X", "All"), ("Y", "Select"), ("B", "Back")],
             Some(View::CloudLogin) | Some(View::Discord) => &[("B", "Back")],
             None => &[],

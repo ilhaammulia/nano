@@ -1,5 +1,7 @@
 //! ROM Manager view: game library, import/export .nanopack, and Fix Match.
-//! Controller-navigable list of registered games with import/export actions.
+//! Console-friendly two-pane layout: D-pad Up/Down stays inside the current pane,
+//! Left/Right jumps between Games and Actions, and actions always target the
+//! currently highlighted game.
 
 use crate::core::database;
 use crate::core::models::Game;
@@ -10,8 +12,15 @@ use crate::ui::components::steam::page;
 use crate::ui::NanoShell;
 use gpui_kit::prelude::*;
 use gpui_kit::Context;
-use gpui_kit::{div, px, AnyElement};
+use gpui_kit::{div, px, AnyElement, FontWeight};
 
+/// Which column currently holds D-pad focus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RomPane {
+    #[default]
+    Games,
+    Actions,
+}
 
 /// What happens when a row or action is activated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,20 +36,17 @@ pub enum RomManagerAction {
 /// Number of action buttons beside the game list.
 pub const ACTION_COUNT: usize = 6;
 
-/// A single game row for the ROM manager.
-#[derive(Debug, Clone)]
-pub struct RomManagerRow {
-    pub game: Game,
-    pub action: RomManagerAction,
-}
-
 /// State for the ROM manager view.
 #[derive(Debug, Clone)]
 pub struct RomManagerState {
     pub games: Vec<Game>,
-    pub focused: usize,
-    /// Game the Export / Fix Match actions apply to.
-    pub selected: usize,
+    pub pane: RomPane,
+    /// Highlighted game index inside the filtered list.
+    pub game_focused: usize,
+    /// Highlighted action index (0..ACTION_COUNT) in the right pane.
+    pub action_focused: usize,
+    /// Optional platform filter (`None` = All).
+    pub platform_filter: Option<String>,
     pub show_add_dialog: bool,
     pub status: String,
 }
@@ -50,33 +56,106 @@ impl RomManagerState {
         let games = database::load_games(db, None).unwrap_or_default();
         Self {
             games,
-            focused: 0,
-            selected: 0,
+            pane: RomPane::Games,
+            game_focused: 0,
+            action_focused: 0,
+            platform_filter: None,
             show_add_dialog: false,
             status: String::new(),
         }
     }
 
-    pub fn focused_game(&self) -> Option<&Game> {
-        self.games.get(self.selected)
+    /// Unique sorted platforms present in the library.
+    pub fn platforms(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for g in &self.games {
+            let p = g.platform.trim();
+            if !p.is_empty() && !out.iter().any(|x| x.eq_ignore_ascii_case(p)) {
+                out.push(p.to_string());
+            }
+        }
+        out.sort();
+        out
     }
 
-    pub fn move_focus(&mut self, delta: isize) {
-        let n = self.games.len() + ACTION_COUNT;
-        if n == 0 {
+    /// Games matching the active platform filter.
+    pub fn filtered_games(&self) -> Vec<&Game> {
+        match &self.platform_filter {
+            None => self.games.iter().collect(),
+            Some(plat) => self
+                .games
+                .iter()
+                .filter(|g| g.platform.eq_ignore_ascii_case(plat))
+                .collect(),
+        }
+    }
+
+    /// The game targeted by Export / Fix Match.
+    pub fn focused_game(&self) -> Option<&Game> {
+        self.filtered_games().get(self.game_focused).copied()
+    }
+
+    /// Move focus vertically inside the active pane without wrapping into the other pane.
+    pub fn move_vertical(&mut self, delta: isize) {
+        match self.pane {
+            RomPane::Games => {
+                let n = self.filtered_games().len() as isize;
+                if n > 0 {
+                    self.game_focused = (self.game_focused as isize + delta).rem_euclid(n) as usize;
+                }
+            }
+            RomPane::Actions => {
+                let n = ACTION_COUNT as isize;
+                self.action_focused = (self.action_focused as isize + delta).rem_euclid(n) as usize;
+            }
+        }
+    }
+
+    pub fn focus_games(&mut self) {
+        if !self.filtered_games().is_empty() {
+            self.pane = RomPane::Games;
+        }
+    }
+
+    pub fn focus_actions(&mut self) {
+        self.pane = RomPane::Actions;
+    }
+
+    /// Cycle through `All` and each detected platform.
+    pub fn cycle_filter(&mut self, delta: isize) {
+        let mut options: Vec<Option<String>> = vec![None];
+        for p in self.platforms() {
+            options.push(Some(p));
+        }
+        if options.len() <= 1 {
             return;
         }
-        let new = (self.focused as isize + delta).rem_euclid(n as isize) as usize;
-        self.focused = new;
+        let current = options
+            .iter()
+            .position(|o| match (o, &self.platform_filter) {
+                (None, None) => true,
+                (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+                _ => false,
+            })
+            .unwrap_or(0) as isize;
+        let next = (current + delta).rem_euclid(options.len() as isize) as usize;
+        self.platform_filter = options[next].clone();
+        self.game_focused = 0;
+    }
+
+    pub fn set_filter(&mut self, filter: Option<String>) {
+        self.platform_filter = filter;
+        self.game_focused = 0;
     }
 
     pub fn refresh_games(&mut self, db: &rusqlite::Connection) {
         self.games = database::load_games(db, None).unwrap_or_default();
-        if self.focused >= self.games.len() + ACTION_COUNT {
-            self.focused = 0;
-        }
-        if self.selected >= self.games.len() {
-            self.selected = self.games.len().saturating_sub(1);
+        let n = self.filtered_games().len();
+        if n == 0 {
+            self.game_focused = 0;
+            self.pane = RomPane::Actions;
+        } else if self.game_focused >= n {
+            self.game_focused = n - 1;
         }
     }
 }
@@ -85,51 +164,107 @@ impl Default for RomManagerState {
     fn default() -> Self {
         Self {
             games: Vec::new(),
-            focused: 0,
-            selected: 0,
+            pane: RomPane::Actions,
+            game_focused: 0,
+            action_focused: 0,
+            platform_filter: None,
             show_add_dialog: false,
             status: String::new(),
         }
     }
 }
 
-/// Render the ROM manager view as a fullscreen panel.
-/// Render the ROM manager: registered games on the left, actions on the right.
+/// Render the ROM manager: platform pills at top, games on the left, actions on the right.
 pub fn rom_manager_view(
     state: &RomManagerState,
     c: &crate::ui::theme::SemanticColorTokens,
     cx: &mut Context<NanoShell>,
 ) -> impl IntoElement {
-    let n_games = state.games.len();
-    let rows: Vec<_> = state
-        .games
+    let filtered = state.filtered_games();
+    let n_games = filtered.len();
+    let target_title = state
+        .focused_game()
+        .map(|g| g.title.clone())
+        .unwrap_or_else(|| "No game selected".into());
+
+    // Platform filter pills
+    let mut pills: Vec<AnyElement> = Vec::new();
+    let all_active = state.platform_filter.is_none();
+    pills.push(
+        filter_pill(
+            "rom-filter-all",
+            format!("All ({})", state.games.len()),
+            all_active,
+            c,
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.rom_manager_state.set_filter(None);
+            cx.notify();
+        }))
+        .into_any_element(),
+    );
+    for (idx, plat) in state.platforms().into_iter().enumerate() {
+        let count = state
+            .games
+            .iter()
+            .filter(|g| g.platform.eq_ignore_ascii_case(&plat))
+            .count();
+        let active = state
+            .platform_filter
+            .as_deref()
+            .map_or(false, |f| f.eq_ignore_ascii_case(&plat));
+        let p_clone = plat.clone();
+        pills.push(
+            filter_pill(
+                ("rom-filter", idx),
+                format!("{plat} ({count})"),
+                active,
+                c,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.rom_manager_state.set_filter(Some(p_clone.clone()));
+                cx.notify();
+            }))
+            .into_any_element(),
+        );
+    }
+
+    let rows: Vec<_> = filtered
         .iter()
         .enumerate()
         .map(|(i, game)| {
+            let is_focused = state.pane == RomPane::Games && i == state.game_focused;
+            let is_target = i == state.game_focused;
+            let detail = if is_target && state.pane == RomPane::Actions {
+                format!("{}  ·  target", game.platform)
+            } else {
+                game.platform.clone()
+            };
             row_button(
                 "rom-manager",
                 i,
                 ("rom-game", i),
                 game.title.clone(),
-                if i == state.selected {
-                    format!("{}  ·  selected", game.platform)
-                } else {
-                    game.platform.clone()
-                },
-                i == state.focused,
+                detail,
+                is_focused,
                 c,
                 cx,
             )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.rom_click(i, cx);
-                }))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.rom_click_game(i, cx);
+            }))
         })
         .collect();
 
     let list: AnyElement = if rows.is_empty() {
         div()
+            .p_6()
+            .rounded(px(8.))
+            .bg(hex(&c.bg_surface))
+            .border_1()
+            .border_color(hex(&c.line()))
             .text_color(hex(&c.text_secondary))
-            .child("No games yet. Use Add Games (or drag ISO files onto this window).")
+            .child("No games match this filter. Use Add Games or drop ISO files onto this window.")
             .into_any_element()
     } else {
         div().flex().flex_col().gap_2().children(rows).into_any_element()
@@ -139,18 +274,18 @@ pub fn rom_manager_view(
         ("Add Games", "pick one or many ISO files"),
         ("Add Folder", "scan a whole folder"),
         ("Import", "from data/import"),
-        ("Export", "selected game"),
-        ("Fix Match", "update all games"),
-        ("Back", ""),
+        ("Export", target_title.as_str()),
+        ("Fix Match", "re-match all games"),
+        ("Back", "return to library"),
     ];
     let actions: Vec<_> = action_labels
         .iter()
         .enumerate()
         .map(|(i, (label, hint))| {
-            let index = n_games + i;
-            row_button("rom-actions", i, ("rom-action", i), *label, *hint, state.focused == index, c, cx)
+            let is_focused = state.pane == RomPane::Actions && state.action_focused == i;
+            row_button("rom-actions", i, ("rom-action", i), *label, *hint, is_focused, c, cx)
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.rom_click(index, cx);
+                    this.rom_click_action(i, cx);
                 }))
         })
         .collect();
@@ -162,22 +297,60 @@ pub fn rom_manager_view(
             .flex_1()
             .min_h_0()
             .flex()
-            .gap_8()
+            .flex_col()
+            .gap_4()
+            .child(div().flex().items_center().gap_2().children(pills))
             .child(
                 div()
-                    .id("rom-list")
-                    .track_scroll(&crate::ui::components::motion::follow_scroll(
-                        "rom-manager",
-                        state.focused.min(n_games.saturating_sub(1)),
-                    ))
                     .flex_1()
-                    .overflow_y_scroll()
-                    .child(list),
-            )
-            .child(div().w(px(380.)).flex_none().flex().flex_col().gap_2().children(actions)),
+                    .min_h_0()
+                    .flex()
+                    .gap_8()
+                    .child(
+                        div()
+                            .id("rom-list")
+                            .track_scroll(&crate::ui::components::motion::follow_scroll(
+                                "rom-manager",
+                                state.game_focused.min(n_games.saturating_sub(1)),
+                            ))
+                            .flex_1()
+                            .overflow_y_scroll()
+                            .child(list),
+                    )
+                    .child(
+                        div()
+                            .w(px(380.))
+                            .flex_none()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .children(actions),
+                    ),
+            ),
         c,
         cx,
     )
+}
+
+fn filter_pill(
+    id: impl Into<gpui_kit::ElementId>,
+    label: String,
+    active: bool,
+    c: &crate::ui::theme::SemanticColorTokens,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div()
+        .id(id)
+        .px_4()
+        .py_1()
+        .rounded(px(999.))
+        .cursor_pointer()
+        .bg(hex(&if active { c.accent_primary.clone() } else { c.bg_surface.clone() }))
+        .border_1()
+        .border_color(hex(&if active { c.accent_primary.clone() } else { c.line() }))
+        .text_sm()
+        .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+        .text_color(hex(&if active { c.bg_base.clone() } else { c.text_secondary.clone() }))
+        .child(label)
 }
 
 /// Fix the match for a game by re-extracting its serial from the ROM file.

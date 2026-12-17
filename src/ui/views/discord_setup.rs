@@ -67,19 +67,67 @@ pub fn discord_view(
             cx.notify();
         }));
 
+    let step = |n: &str, text: &str| {
+        div()
+            .flex()
+            .items_start()
+            .gap_3()
+            .child(
+                div()
+                    .w(px(24.))
+                    .h(px(24.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(999.))
+                    .bg(hex(&c.bg_elevated))
+                    .text_xs()
+                    .font_weight(gpui_kit::FontWeight::BOLD)
+                    .text_color(hex(&c.accent_primary))
+                    .child(n.to_string()),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .text_sm()
+                    .text_color(hex(&c.text_secondary))
+                    .child(text.to_string()),
+            )
+    };
+
     page(
         "Discord status",
         &state.status,
         div()
+            .flex_1()
+            .min_h_0()
             .flex()
-            .flex_col()
-            .child(div().pb_3().text_size(gpui_kit::rems(18. / 16.)).text_color(hex(&c.text_secondary)).child(
-                "1. Open discord.com/developers/applications and create an application. Its name is what shows after \"Playing\" (for example Nano).",
-            ))
-            .child(div().pb_3().text_size(gpui_kit::rems(18. / 16.)).text_color(hex(&c.text_secondary)).child(
-                "2. Copy its Application ID and paste it here (Ctrl+V). Optional: under Rich Presence > Art Assets upload an image named \"nano\" for the big picture.",
-            ))
-            .child(div().w_full().max_w(px(760.)).flex().flex_col().gap_2().child(field).child(save).child(back)),
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(560.))
+                    .p_6()
+                    .rounded(px(12.))
+                    .bg(hex(&c.bg_surface))
+                    .border_2()
+                    .border_color(hex(&c.line()))
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_size(gpui_kit::rems(20. / 16.))
+                            .font_weight(gpui_kit::FontWeight::BOLD)
+                            .text_color(hex(&c.text_primary))
+                            .child("Discord Rich Presence"),
+                    )
+                    .child(step("1", "Create an app at discord.com/developers/applications — its name appears after \"Playing\"."))
+                    .child(step("2", "Copy its Application ID and paste below (Ctrl+V). Optional: upload a Rich Presence asset named \"nano\"."))
+                    .child(div().flex().flex_col().gap_2().child(field).child(save).child(back)),
+            ),
         c,
         cx,
     )

@@ -43,13 +43,19 @@ pub fn action_bar(
             this.open_quick_menu(cx);
             cx.notify();
         }));
+    let pad_type = crate::ui::components::glyphs::detect_controller_type(
+        &cx.global::<crate::input::gamepad::Gamepad>().state().controller_name,
+    );
+    let lib_glyph = crate::ui::components::glyphs::hint_key_glyph("X", pad_type);
     let library = div()
         .id("act-library")
         .h(px(40.))
-        .px_4()
+        .pl_2()
+        .pr_4()
         .rounded(px(20.))
         .flex()
         .items_center()
+        .gap_2()
         .cursor_pointer()
         .bg(hex(&crate::ui::components::buttons::alpha(&c.text_primary, "1a")))
         .border_1()
@@ -62,6 +68,21 @@ pub fn action_bar(
             let fg = c.on_fill(&c.accent_primary);
             move |s| s.bg(hex(&bg)).border_color(hex(&bg)).text_color(hex(&fg))
         })
+        .child(
+            div()
+                .min_w(px(26.))
+                .h(px(26.))
+                .px_1p5()
+                .rounded(px(13.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(hex(&c.text_primary))
+                .text_color(hex(&c.on_fill(&c.text_primary)))
+                .text_size(gpui_kit::rems(13. / 16.))
+                .font_weight(FontWeight::BOLD)
+                .child(lib_glyph),
+        )
         .child("LIBRARY")
         .on_click(cx.listener(|this, _, _, cx| {
             this.open_library(cx);

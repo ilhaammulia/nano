@@ -127,16 +127,57 @@ pub fn cloud_login_view(
         "Cloud saves",
         &state.status,
         div()
+            .flex_1()
+            .min_h_0()
             .flex()
-            .flex_col()
+            .items_center()
+            .justify_center()
             .child(
                 div()
-                    .pb_3()
-                    .text_size(gpui_kit::rems(18. / 16.))
-                    .text_color(hex(&c.text_secondary))
-                    .child("Type to fill a field. Ctrl+V pastes. Your password is sent once and never stored on this device."),
-            )
-            .child(div().w_full().max_w(px(760.)).flex().flex_col().gap_2().children(rows).child(connect).child(back)),
+                    .w_full()
+                    .max_w(px(560.))
+                    .p_6()
+                    .rounded(px(12.))
+                    .bg(hex(&c.bg_surface))
+                    .border_2()
+                    .border_color(hex(&c.line()))
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .text_size(gpui_kit::rems(20. / 16.))
+                                    .font_weight(gpui_kit::FontWeight::BOLD)
+                                    .text_color(hex(&c.text_primary))
+                                    .child("Sign in to Nano Server"),
+                            )
+                            .when(state.busy, |d| {
+                                d.child(
+                                    div()
+                                        .px_3()
+                                        .py_1()
+                                        .rounded(px(999.))
+                                        .bg(hex(&c.bg_elevated))
+                                        .text_xs()
+                                        .text_color(hex(&c.text_secondary))
+                                        .child("Connecting…"),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(hex(&c.text_secondary))
+                            .child("Type to fill a field. Ctrl+V pastes. Your password is sent once and never stored on this device."),
+                    )
+                    .child(div().flex().flex_col().gap_2().children(rows).child(connect).child(back)),
+            ),
         c,
         cx,
     )

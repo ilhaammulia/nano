@@ -1,4 +1,5 @@
-//! Emulator manager: one-click install, reinstall and remove for PCSX2 and PPSSPP.
+//! Emulator manager: one console card per emulator (PCSX2, PPSSPP) with status
+//! badges and a focused action popup for installed emulators (protects Remove).
 
 use crate::emulator::installer::{self, InstallState};
 use crate::emulator::registry;
@@ -7,71 +8,134 @@ use crate::ui::components::steam::page;
 use crate::ui::NanoShell;
 use gpui_kit::prelude::*;
 use gpui_kit::Context;
-use gpui_kit::{div, px};
+use gpui_kit::{div, px, AnyElement, FontWeight};
 
-/// What a row does when activated.
+/// What an action does when activated.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EmuAction {
     Install(String),
     Remove(String),
-    /// A running install: nothing to do but wait.
+    /// Open the Reinstall / Remove popup for an installed emulator.
+    OpenMenu(String),
     Busy,
-    /// No build exists for this computer.
     Unsupported,
     Back,
 }
 
-/// One visible row: what it does, its title and its detail line.
-pub struct EmuRow {
-    pub action: EmuAction,
-    pub label: String,
+/// One emulator card on the main screen.
+pub struct EmuCard {
+    pub id: String,
+    pub name: String,
+    pub platform: String,
+    pub badge: String,
+    pub badge_kind: BadgeKind,
     pub detail: String,
+    pub action: EmuAction,
 }
 
-/// Rows for the current install state. Shared by the renderer and the key handler so
-/// the row you see is always the row that runs.
-pub fn rows() -> Vec<EmuRow> {
-    let mut rows = Vec::new();
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BadgeKind {
+    Installed,
+    NotInstalled,
+    Busy,
+    Failed,
+    Unavailable,
+}
+
+/// Action popup opened for an installed emulator.
+#[derive(Debug, Clone)]
+pub struct EmuMenu {
+    pub id: String,
+    pub name: String,
+    pub focused: usize,
+}
+
+/// One row inside the installed-emulator action popup.
+pub struct EmuMenuEntry {
+    pub label: String,
+    pub detail: String,
+    pub action: EmuAction,
+}
+
+impl EmuMenu {
+    pub fn entries(&self) -> Vec<EmuMenuEntry> {
+        vec![
+            EmuMenuEntry {
+                label: format!("Reinstall {}", self.name),
+                detail: "Download and set up the latest version again".into(),
+                action: EmuAction::Install(self.id.clone()),
+            },
+            EmuMenuEntry {
+                label: format!("Remove {}", self.name),
+                detail: "Delete the installed emulator files (keeps your saves)".into(),
+                action: EmuAction::Remove(self.id.clone()),
+            },
+            EmuMenuEntry {
+                label: "Cancel".into(),
+                detail: String::new(),
+                action: EmuAction::Back,
+            },
+        ]
+    }
+}
+
+/// Build one card per registered emulator.
+pub fn cards() -> Vec<EmuCard> {
+    let mut out = Vec::new();
     for e in registry::default_profiles() {
         if !installer::is_supported(&e.id) {
-            rows.push(EmuRow {
+            out.push(EmuCard {
+                id: e.id.clone(),
+                name: e.name.clone(),
+                platform: e.platform.clone(),
+                badge: "Unavailable".into(),
+                badge_kind: BadgeKind::Unavailable,
+                detail: format!("No prebuilt download for {} {}", std::env::consts::OS, std::env::consts::ARCH),
                 action: EmuAction::Unsupported,
-                label: format!("{}  ({})", e.name, e.platform),
-                detail: format!("No download for this computer ({} {})", std::env::consts::OS, std::env::consts::ARCH),
             });
             continue;
         }
         let state = installer::state(&e.id);
         match &state {
-            s if s.is_busy() => rows.push(EmuRow {
-                action: EmuAction::Busy,
-                label: format!("{}  ({})", e.name, e.platform),
+            s if s.is_busy() => out.push(EmuCard {
+                id: e.id.clone(),
+                name: e.name.clone(),
+                platform: e.platform.clone(),
+                badge: "Installing…".into(),
+                badge_kind: BadgeKind::Busy,
                 detail: s.label(),
+                action: EmuAction::Busy,
             }),
-            InstallState::Installed => {
-                rows.push(EmuRow {
-                    action: EmuAction::Install(e.id.clone()),
-                    label: format!("Reinstall {}  ({})", e.name, e.platform),
-                    detail: "Installed. Download the latest version again".into(),
-                });
-                rows.push(EmuRow {
-                    action: EmuAction::Remove(e.id.clone()),
-                    label: format!("Remove {}", e.name),
-                    detail: "Delete the installed copy".into(),
-                });
-            }
-            other => rows.push(EmuRow {
+            InstallState::Installed => out.push(EmuCard {
+                id: e.id.clone(),
+                name: e.name.clone(),
+                platform: e.platform.clone(),
+                badge: "Installed".into(),
+                badge_kind: BadgeKind::Installed,
+                detail: "Ready to play. Press A for Reinstall or Remove.".into(),
+                action: EmuAction::OpenMenu(e.id.clone()),
+            }),
+            InstallState::Failed(_) => out.push(EmuCard {
+                id: e.id.clone(),
+                name: e.name.clone(),
+                platform: e.platform.clone(),
+                badge: "Failed".into(),
+                badge_kind: BadgeKind::Failed,
+                detail: format!("{} — press A to retry", state.label()),
                 action: EmuAction::Install(e.id.clone()),
-                label: format!("Install {}  ({})", e.name, e.platform),
-                detail: match other {
-                    InstallState::Failed(_) => format!("{}  -  press to retry", other.label()),
-                    _ => "One click: downloads and sets it up for you".into(),
-                },
+            }),
+            _ => out.push(EmuCard {
+                id: e.id.clone(),
+                name: e.name.clone(),
+                platform: e.platform.clone(),
+                badge: "Not Installed".into(),
+                badge_kind: BadgeKind::NotInstalled,
+                detail: "One-click install: downloads and configures automatically.".into(),
+                action: EmuAction::Install(e.id.clone()),
             }),
         }
     }
-    rows.push(EmuRow { action: EmuAction::Back, label: "Back".into(), detail: String::new() });
-    rows
+    out
 }
 
 /// View state.
@@ -79,11 +143,19 @@ pub fn rows() -> Vec<EmuRow> {
 pub struct EmulatorsState {
     pub focused: usize,
     pub status: String,
+    pub menu: Option<EmuMenu>,
 }
 
 impl EmulatorsState {
     pub fn move_focus(&mut self, delta: isize) {
-        let n = rows().len() as isize;
+        if let Some(menu) = &mut self.menu {
+            let n = menu.entries().len() as isize;
+            if n > 0 {
+                menu.focused = (menu.focused as isize + delta).rem_euclid(n) as usize;
+            }
+            return;
+        }
+        let n = cards().len() as isize;
         if n > 0 {
             self.focused = (self.focused as isize + delta).rem_euclid(n) as usize;
         }
@@ -95,37 +167,160 @@ pub fn emulators_view(
     c: &crate::ui::theme::SemanticColorTokens,
     cx: &mut Context<NanoShell>,
 ) -> impl IntoElement {
-    let rows: Vec<_> = rows()
+    let card_list: Vec<AnyElement> = cards()
         .into_iter()
         .enumerate()
-        .map(|(i, row)| {
-            row_button("emulators", i, ("emu-row", i), row.label, row.detail, i == state.focused, c, cx)
+        .map(|(i, card)| {
+            let focused = state.menu.is_none() && i == state.focused;
+            let (badge_bg, badge_fg) = match card.badge_kind {
+                BadgeKind::Installed => (c.accent_primary.clone(), c.bg_base.clone()),
+                BadgeKind::Busy => (c.bg_elevated.clone(), c.text_primary.clone()),
+                BadgeKind::Failed => (c.status_danger.clone(), c.text_primary.clone()),
+                BadgeKind::NotInstalled | BadgeKind::Unavailable => {
+                    (c.bg_elevated.clone(), c.text_secondary.clone())
+                }
+            };
+            div()
+                .id(("emu-card", i))
+                .w_full()
+                .px_5()
+                .py_4()
+                .rounded(px(8.))
+                .cursor_pointer()
+                .bg(hex(&if focused { c.bg_elevated.clone() } else { c.bg_surface.clone() }))
+                .border_color(hex(&if focused { c.focus_ring.clone() } else { c.line() }))
+                .border_3()
+                .flex()
+                .flex_col()
+                .gap_2()
                 .on_click(cx.listener(move |this, _, _, cx| this.emulator_click(i, cx)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_4()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_3()
+                                .child(
+                                    div()
+                                        .text_size(gpui_kit::rems(22. / 16.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(hex(&c.text_primary))
+                                        .child(card.name),
+                                )
+                                .child(
+                                    div()
+                                        .px_2()
+                                        .py_0p5()
+                                        .rounded(px(4.))
+                                        .bg(hex(&c.bg_base))
+                                        .text_xs()
+                                        .text_color(hex(&c.text_muted))
+                                        .child(card.platform),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .px_3()
+                                .py_1()
+                                .rounded(px(999.))
+                                .bg(hex(&badge_bg))
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(hex(&badge_fg))
+                                .child(card.badge),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(hex(&c.text_secondary))
+                        .child(card.detail),
+                )
+                .into_any_element()
         })
         .collect();
 
-    page(
-        "Emulators",
-        &state.status,
-        div()
-            .id("emu-list")
-            .track_scroll(&crate::ui::components::motion::follow_scroll("emulators", state.focused))
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .w_full().max_w(px(760.))
-            .children(rows)
-            .child(
-                div()
-                    .pt_4()
-                    .text_size(gpui_kit::rems(18. / 16.))
-                    .text_color(hex(&c.text_secondary))
-                    .child("Emulators are saved in data/emulators. Nano uses them automatically."),
-            ),
-        c,
-        cx,
-    )
+    let mut content = div()
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .w_full()
+        .max_w(px(780.))
+        .children(card_list)
+        .child(
+            div()
+                .pt_3()
+                .text_sm()
+                .text_color(hex(&c.text_muted))
+                .child("Emulators are saved in data/emulators and launched automatically."),
+        );
+
+    if let Some(menu) = &state.menu {
+        let entries: Vec<AnyElement> = menu
+            .entries()
+            .into_iter()
+            .enumerate()
+            .map(|(i, e)| {
+                row_button(
+                    "emu-menu",
+                    i,
+                    ("emu-menu-row", i),
+                    e.label,
+                    e.detail,
+                    i == menu.focused,
+                    c,
+                    cx,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| this.emulator_menu_click(i, cx)))
+                .into_any_element()
+            })
+            .collect();
+
+        content = content.child(
+            div()
+                .id("emu-menu-backdrop")
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(gpui_kit::rgba(0x00000088))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.emulators_state.menu = None;
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .id("emu-menu-card")
+                        .w(px(460.))
+                        .p_5()
+                        .rounded(px(10.))
+                        .bg(hex(&c.bg_surface))
+                        .border_2()
+                        .border_color(hex(&c.line()))
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .on_click(|_, _, _| {})
+                        .child(
+                            div()
+                                .text_size(gpui_kit::rems(20. / 16.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(hex(&c.text_primary))
+                                .child(format!("{} Options", menu.name)),
+                        )
+                        .child(div().flex().flex_col().gap_2().children(entries)),
+                ),
+        );
+    }
+
+    page("Emulators", &state.status, content, c, cx)
 }

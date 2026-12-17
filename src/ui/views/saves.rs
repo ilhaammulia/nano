@@ -166,7 +166,7 @@ impl SavesState {
                     SaveAction::BackupAll(all),
                 ));
             }
-            out.push(entry("Open backups folder", &self.backups.display().to_string(), SaveAction::Open(self.backups.clone())));
+            out.push(entry("Open backups folder", "Open in file manager", SaveAction::Open(self.backups.clone())));
             return out;
         }
         let Some(group) = self.groups.get(card - 1) else { return out };
@@ -191,7 +191,7 @@ impl SavesState {
             SaveAction::BackupAll(paths),
         ));
         if let Some(folder) = group.folder() {
-            out.push(entry("Open saves folder", &folder.display().to_string(), SaveAction::Open(folder)));
+            out.push(entry("Open saves folder", "Open in file manager", SaveAction::Open(folder)));
         }
         for save in group.saves.iter().take(MAX_SINGLE_ENTRIES) {
             out.push(entry(
@@ -200,7 +200,7 @@ impl SavesState {
                 SaveAction::Backup(save.path.clone()),
             ));
         }
-        out.push(entry("Open backups folder", &self.backups.display().to_string(), SaveAction::Open(self.backups.clone())));
+        out.push(entry("Open backups folder", "Open in file manager", SaveAction::Open(self.backups.clone())));
         out
     }
 }
@@ -833,7 +833,105 @@ pub fn saves_view(
         )
     };
 
-    let row_indices: Vec<Vec<usize>> = (0..count).collect::<Vec<_>>().chunks(cols).map(|c| c.to_vec()).collect();
+    let grid_w = (avail).min(if cols == 2 { card_w * 2.0 + gap } else { card_w });
+    let cloud_banner = {
+        let focused = state.focused == 0;
+        let pop = if focused { crate::ui::components::motion::focus_pop("saves", 0, 150) } else { 1.0 };
+        let bg = if focused {
+            crate::ui::mix(&c.bg_elevated, &c.accent_primary, 0.18 + 0.22 * (1.0 - pop))
+        } else {
+            c.bg_surface.clone()
+        };
+        let signed_in = state.account.is_some();
+        let glyph = if signed_in { c.accent_secondary.clone() } else { c.text_muted.clone() };
+        let (title, subtitle, pill) = match &state.account {
+            Some(name) => {
+                let who = if name.trim().is_empty() {
+                    "Signed in".to_string()
+                } else {
+                    format!("Signed in as {name}")
+                };
+                ("Cloud Saves".to_string(), who, "Synced")
+            }
+            None => (
+                "Cloud Saves".to_string(),
+                "Sign in to keep saves in sync between devices".to_string(),
+                "Sign In",
+            ),
+        };
+        div()
+            .id(("save-card", 0usize))
+            .w(px(grid_w))
+            .px_5()
+            .py_3()
+            .rounded(px(8.))
+            .cursor_pointer()
+            .bg(hex(&bg))
+            .border_3()
+            .border_color(hex(&if focused { c.focus_ring.clone() } else { c.line() }))
+            .flex()
+            .items_center()
+            .gap_4()
+            .child(
+                div()
+                    .w(px(48.))
+                    .h(px(48.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(8.))
+                    .bg(hex(&c.bg_elevated))
+                    .child(icon(Icon::Cloud, 28.0, &glyph)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .text_size(gpui_kit::rems(20. / 16.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(hex(&c.text_primary))
+                            .child(SharedString::from(title)),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(hex(&c.text_secondary))
+                            .text_ellipsis()
+                            .child(SharedString::from(subtitle)),
+                    ),
+            )
+            .child(
+                div()
+                    .px_3()
+                    .py_1()
+                    .rounded(px(999.))
+                    .bg(hex(&if signed_in { c.accent_primary.clone() } else { c.bg_elevated.clone() }))
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(hex(&if signed_in { c.bg_base.clone() } else { c.text_primary.clone() }))
+                    .child(pill),
+            )
+            .on_mouse_down(
+                gpui_kit::MouseButton::Left,
+                cx.listener(|this, ev: &gpui_kit::MouseDownEvent, _, cx| {
+                    this.open_save_menu(0, Some(ev.position), cx);
+                }),
+            )
+            .on_mouse_down(
+                gpui_kit::MouseButton::Right,
+                cx.listener(|this, ev: &gpui_kit::MouseDownEvent, _, cx| {
+                    this.open_save_menu(0, Some(ev.position), cx);
+                }),
+            )
+    };
+
+    let row_indices: Vec<Vec<usize>> = (1..count).collect::<Vec<_>>().chunks(cols).map(|c| c.to_vec()).collect();
     let mut rows = div().w_full().flex().flex_col().gap(px(gap));
     for chunk in row_indices {
         let mut row = div().w_full().flex().gap(px(gap));
@@ -849,10 +947,11 @@ pub fn saves_view(
         .w_full()
         .flex()
         .flex_col()
+        .gap_3()
+        .child(cloud_banner)
         .child(
             div()
-                .pb_3()
-                .text_size(gpui_kit::rems(18. / 16.))
+                .text_size(gpui_kit::rems(16. / 16.))
                 .text_color(hex(&c.text_secondary))
                 .child(SharedString::from(intro)),
         )
@@ -863,7 +962,7 @@ pub fn saves_view(
                 .min_h_0()
                 .overflow_y_scroll()
                 .w_full()
-                .track_scroll(&crate::ui::components::motion::follow_scroll("saves", state.focused / cols))
+                .track_scroll(&crate::ui::components::motion::follow_scroll("saves", state.focused.saturating_sub(1) / cols))
                 .child(rows),
         );
 
