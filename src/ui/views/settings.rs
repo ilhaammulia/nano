@@ -64,7 +64,10 @@ pub enum SettingsAction {
     ToggleSounds,
     ToggleReduceMotion,
     ToggleLargeText,
-    CycleCloudProvider,
+    /// Open the Nano server sign-in screen, optionally focusing a field (0 host, 1 user, 2 password).
+    OpenCloudLogin(Option<usize>),
+    SignOutCloud,
+    SyncCloudNow,
     OpenEmulators,
     OpenDiscord,
 }
@@ -82,7 +85,10 @@ pub struct SettingsState {
     pub ui_sounds: bool,
     pub reduce_motion: bool,
     pub large_text: bool,
-    pub cloud_provider: String,
+    /// Nano server address, username and whether a sign-in token is stored.
+    pub cloud_server: String,
+    pub cloud_username: String,
+    pub cloud_signed_in: bool,
     pub discord_enabled: bool,
     pub status: String,
 }
@@ -109,7 +115,10 @@ impl SettingsState {
             ui_sounds: config.ui_sounds,
             reduce_motion: config.reduce_motion,
             large_text: config.large_text,
-            cloud_provider: config.cloud.provider.clone(),
+            cloud_server: config.cloud.server_url.clone(),
+            cloud_username: config.cloud.username.clone(),
+            cloud_signed_in: !config.cloud.server_url.trim().is_empty()
+                && !config.cloud.token.trim().is_empty(),
             discord_enabled: !config.discord.client_id.trim().is_empty(),
             status: String::new(),
         }
@@ -137,10 +146,37 @@ impl SettingsState {
                 SettingsOption { label: "PCSX2 path".into(), value: "Not set".into() },
                 SettingsOption { label: "PPSSPP path".into(), value: "Not set".into() },
             ],
-            SettingsCategory::Cloud => vec![
-                SettingsOption { label: "Provider".into(), value: self.cloud_provider.clone() },
-                SettingsOption { label: "Status".into(), value: "Offline".into() },
-            ],
+            SettingsCategory::Cloud => {
+                let signed_in = self.cloud_signed_in;
+                let server = if self.cloud_server.trim().is_empty() {
+                    "Not set".to_string()
+                } else {
+                    self.cloud_server.clone()
+                };
+                let username = if signed_in {
+                    if self.cloud_username.trim().is_empty() {
+                        "Signed in".to_string()
+                    } else {
+                        self.cloud_username.clone()
+                    }
+                } else {
+                    "Not signed in".to_string()
+                };
+                let mut opts = vec![
+                    SettingsOption { label: "Server address".into(), value: server },
+                    SettingsOption { label: "Username".into(), value: username },
+                    SettingsOption { label: "Password".into(), value: "Asked at sign-in".into() },
+                    SettingsOption {
+                        label: if signed_in { "Change account".into() } else { "Sign in".into() },
+                        value: "Nano server".into(),
+                    },
+                ];
+                if signed_in {
+                    opts.push(SettingsOption { label: "Sync now".into(), value: "Upload and download saves".into() });
+                    opts.push(SettingsOption { label: "Sign out".into(), value: "Saves stay on this device".into() });
+                }
+                opts
+            }
             SettingsCategory::Discord => vec![
                 SettingsOption { label: "Rich presence".into(), value: if self.discord_enabled { "On" } else { "Off" }.into() },
             ],
@@ -176,7 +212,12 @@ impl SettingsState {
             "UI sounds" => Some(SettingsAction::ToggleSounds),
             "Reduce motion" => Some(SettingsAction::ToggleReduceMotion),
             "Large text" => Some(SettingsAction::ToggleLargeText),
-            "Provider" => Some(SettingsAction::CycleCloudProvider),
+            "Server address" => Some(SettingsAction::OpenCloudLogin(Some(0))),
+            "Username" => Some(SettingsAction::OpenCloudLogin(Some(1))),
+            "Password" => Some(SettingsAction::OpenCloudLogin(Some(2))),
+            "Sign in" | "Change account" => Some(SettingsAction::OpenCloudLogin(None)),
+            "Sync now" => Some(SettingsAction::SyncCloudNow),
+            "Sign out" => Some(SettingsAction::SignOutCloud),
             "PCSX2 path" | "PPSSPP path" => Some(SettingsAction::OpenEmulators),
             "Rich presence" => Some(SettingsAction::OpenDiscord),
             _ => None,
@@ -237,6 +278,8 @@ pub fn settings_view(
         .map(|(i, cat)| {
             let focused = state.category_focused == i && !state.in_category;
             row_button(
+                "settings-cats",
+                i,
                 ("set-cat", i),
                 cat.label().to_string(),
                 "",
@@ -258,6 +301,8 @@ pub fn settings_view(
         .map(|(i, opt)| {
             let focused = state.option_focused == i && state.in_category;
             row_button(
+                "settings-opts",
+                i,
                 ("set-opt", i),
                 opt.label.clone(),
                 opt.value.clone(),

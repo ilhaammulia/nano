@@ -422,8 +422,76 @@ pub fn add_games_with(
     report
 }
 
+/// Total size on disk of a game's files, in bytes. A disc image counts itself; a
+/// `.cue` sheet counts its referenced tracks, or every disc-like file beside it when the
+/// track list cannot be read. Returns `None` when the path no longer exists.
+pub fn rom_size_bytes(rom_path: &str) -> Option<u64> {
+    let path = Path::new(rom_path);
+    let meta = std::fs::metadata(path).ok()?;
+    if meta.is_file() {
+        let mut total = meta.len();
+        if has_ext(path, &["cue"]) {
+            let tracks = cue_tracks(path);
+            if tracks.is_empty() {
+                let dir = path.parent().unwrap_or_else(|| Path::new("."));
+                if let Ok(entries) = std::fs::read_dir(dir) {
+                    for e in entries.flatten() {
+                        let p = e.path();
+                        if p != path && has_ext(&p, &["bin", "img", "wav", "raw"]) {
+                            if let Ok(m) = e.metadata() {
+                                total += m.len();
+                            }
+                        }
+                    }
+                }
+            } else {
+                for t in tracks {
+                    if t != path {
+                        if let Ok(m) = std::fs::metadata(&t) {
+                            total += m.len();
+                        }
+                    }
+                }
+            }
+        }
+        Some(total)
+    } else if meta.is_dir() {
+        let mut total = 0u64;
+        let mut stack = vec![path.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            if let Ok(entries) = std::fs::read_dir(&dir) {
+                for e in entries.flatten() {
+                    let p = e.path();
+                    if p.is_dir() {
+                        stack.push(p);
+                    } else if let Ok(m) = e.metadata() {
+                        total += m.len();
+                    }
+                }
+            }
+        }
+        Some(total)
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rom_size_sums_cue_tracks() {
+        let dir = std::env::temp_dir().join(format!("nano-size-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cue = dir.join("Size.cue");
+        let bin = dir.join("Size.bin");
+        std::fs::write(&cue, "FILE \"Size.bin\" BINARY\r\n  TRACK 01 MODE2/2352\r\n").unwrap();
+        std::fs::write(&bin, vec![0u8; 4096]).unwrap();
+        let total = rom_size_bytes(cue.to_str().unwrap()).unwrap();
+        assert_eq!(total, 4096 + std::fs::metadata(&cue).unwrap().len());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(rom_size_bytes("/definitely/not/here.iso").is_none());
+    }
+
     use super::*;
 
     #[test]

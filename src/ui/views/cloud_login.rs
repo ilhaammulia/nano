@@ -112,12 +112,12 @@ pub fn cloud_login_view(
         );
     }
     let connect_detail = if state.busy { "Connecting...".to_string() } else { "Sign in, or create the account if the name is new".to_string() };
-    let connect = row_button("login-connect", "Connect", connect_detail, state.focused == 3, c, cx)
+    let connect = row_button("cloud-login", 3, "login-connect", "Connect", connect_detail, state.focused == 3, c, cx)
         .on_click(cx.listener(|this, _, _, cx| {
             this.cloud_login_state.focused = 3;
             this.submit_cloud_login(cx);
         }));
-    let back = row_button("login-back", "Back", "", state.focused == 4, c, cx)
+    let back = row_button("cloud-login", 4, "login-back", "Back", "", state.focused == 4, c, cx)
         .on_click(cx.listener(|this, _, _, cx| {
             this.open_saves();
             cx.notify();

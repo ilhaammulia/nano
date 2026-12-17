@@ -40,7 +40,7 @@ pub fn action_bar(
                 .child("MENU"),
         )
         .on_click(cx.listener(|this, _, _, cx| {
-            this.open_quick_menu();
+            this.open_quick_menu(cx);
             cx.notify();
         }));
     div()

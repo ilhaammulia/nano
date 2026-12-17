@@ -5,12 +5,13 @@
 use crate::core::database;
 use crate::core::models::Game;
 use crate::emulator::installer;
-use crate::ui::components::buttons::{hex, row_button};
+use crate::ui::components::buttons::hex;
+use crate::ui::components::icons::{icon, Icon};
 use crate::ui::components::steam::page;
 use crate::ui::NanoShell;
 use gpui_kit::prelude::*;
 use gpui_kit::Context;
-use gpui_kit::{div, px};
+use gpui_kit::{div, px, AnyElement, Div, FontWeight, SharedString, Stateful};
 use rusqlite::Connection;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -20,8 +21,10 @@ use std::time::SystemTime;
 pub enum SaveAction {
     /// Show a folder in the file manager.
     Open(PathBuf),
-    /// Copy a save into data/backups.
+    /// Copy one save into data/backups.
     Backup(PathBuf),
+    /// Copy every listed save into data/backups.
+    BackupAll(Vec<PathBuf>),
     /// Sync every save with the Nano server.
     Sync,
     /// Open the sign-in screen.
@@ -33,46 +36,172 @@ pub enum SaveAction {
     Back,
 }
 
-pub struct SaveRow {
-    pub action: SaveAction,
+/// One entry in the save options popup opened for a game card.
+#[derive(Debug, Clone)]
+pub struct SaveMenuEntry {
     pub label: String,
     pub detail: String,
+    pub action: SaveAction,
 }
+
+/// The open save options popup: the card it belongs to, the highlighted entry and
+/// where it opened (`None` = centred, used for keyboard and controller).
+#[derive(Debug, Clone)]
+pub struct SaveMenu {
+    pub card: usize,
+    pub focused: usize,
+    pub pos: Option<gpui_kit::Point<gpui_kit::Pixels>>,
+}
+
+/// Geometry shared by the popup renderer and the keyboard scroll maths.
+pub const SAVE_MENU_W: f32 = 340.;
+pub const SAVE_MENU_HEADER: f32 = 54.;
+pub const SAVE_MENU_ROW: f32 = 50.;
+/// Per-save backup entries shown on a game card before relying on "Back up all saves".
+const MAX_SINGLE_ENTRIES: usize = 6;
+/// Width at which the card list switches from one column to two.
+pub const SAVES_TWO_COLUMN_W: f32 = 1180.;
 
 #[derive(Debug, Clone, Default)]
 pub struct SavesState {
+    /// Focused card: 0 is the cloud card, then one card per save group.
     pub focused: usize,
     pub status: String,
-    pub rows: Vec<SaveRow>,
-    pub games: Vec<Game>,
-}
-
-impl std::fmt::Debug for SaveRow {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.label)
-    }
-}
-impl Clone for SaveRow {
-    fn clone(&self) -> Self {
-        Self { action: self.action.clone(), label: self.label.clone(), detail: self.detail.clone() }
-    }
+    /// One card per game that has saves; an unmatched "Other saves" group may follow.
+    pub groups: Vec<SaveGroup>,
+    /// `Some(username)` when signed in to a Nano server (the name may be empty).
+    pub account: Option<String>,
+    pub backups: PathBuf,
+    pub menu: Option<SaveMenu>,
 }
 
 impl SavesState {
-    pub fn move_focus(&mut self, delta: isize) {
-        let n = self.rows.len() as isize;
-        if n > 0 {
-            self.focused = (self.focused as isize + delta).rem_euclid(n) as usize;
+    /// Card 0 is always the cloud card; the rest are the save groups.
+    pub fn card_count(&self) -> usize {
+        1 + self.groups.len()
+    }
+
+    /// Move focus across the card grid (dx steps sideways, dy rows up or down).
+    pub fn move_focus(&mut self, dx: isize, dy: isize, cols: usize) {
+        let n = self.card_count() as isize;
+        if n <= 0 || (dx == 0 && dy == 0) {
+            return;
+        }
+        let next = self.focused as isize + dx + dy * cols.max(1) as isize;
+        self.focused = next.rem_euclid(n) as usize;
+    }
+
+    /// Title shown at the top of the options popup for a card.
+    pub fn card_title(&self, card: usize) -> String {
+        if card == 0 {
+            return "Cloud saves".into();
+        }
+        match self.groups.get(card - 1) {
+            Some(g) => match &g.game {
+                Some(game) => game.title.clone(),
+                None => "Other saves".into(),
+            },
+            None => String::new(),
         }
     }
 
-    /// Load games from the db and rebuild the save rows grouped per game.
+    /// Load games from the db and rebuild the save cards grouped per game.
     pub fn refresh(&mut self, db: &Connection, backups: &Path, account: Option<&str>) {
-        self.games = database::load_games(db, None).unwrap_or_default();
-        self.rows = scan_grouped(db, backups, account);
-        if self.focused >= self.rows.len() {
+        let games = database::load_games(db, None).unwrap_or_default();
+        self.groups = scan_groups(&games);
+        self.account = account.map(|s| s.to_string());
+        self.backups = backups.to_path_buf();
+        let n = self.card_count();
+        if self.focused >= n {
             self.focused = 0;
         }
+        if self.menu.as_ref().map_or(false, |m| m.card >= n) {
+            self.menu = None;
+        }
+        // The popup may be open while a sync finishes and regroups the cards: keep the
+        // highlighted entry inside the current list.
+        if let Some(card) = self.menu.as_ref().map(|m| m.card) {
+            let len = self.menu_entries(card).len();
+            if let Some(m) = self.menu.as_mut() {
+                if len > 0 {
+                    m.focused = m.focused.min(len - 1);
+                }
+            }
+        }
+    }
+
+    /// What the options popup offers for `card`: cloud and account actions on card 0;
+    /// sync, backup and folder actions plus one backup entry per save on a game card.
+    pub fn menu_entries(&self, card: usize) -> Vec<SaveMenuEntry> {
+        let mut out = Vec::new();
+        let entry = |label: &str, detail: &str, action: SaveAction| SaveMenuEntry {
+            label: label.to_string(),
+            detail: detail.to_string(),
+            action,
+        };
+        let plural = |n: usize| if n == 1 { "" } else { "s" };
+        if card == 0 {
+            match &self.account {
+                Some(name) => {
+                    let who = if name.trim().is_empty() { String::new() } else { format!(" as {name}") };
+                    out.push(entry(
+                        "Sync saves now",
+                        &format!("Signed in{who}; upload new saves and download newer ones"),
+                        SaveAction::Sync,
+                    ));
+                    out.push(entry("Change cloud account", "Switch server or user", SaveAction::Account));
+                    out.push(entry("Sign out", "Stop syncing on this device; your saves stay", SaveAction::SignOut));
+                }
+                None => out.push(entry(
+                    "Sign in to cloud saves",
+                    "Use your Nano server to sync saves between devices",
+                    SaveAction::Account,
+                )),
+            }
+            let all: Vec<PathBuf> = self.groups.iter().flat_map(|g| g.saves.iter().map(|s| s.path.clone())).collect();
+            if !all.is_empty() {
+                out.push(entry(
+                    "Back up all saves",
+                    &format!("Copy {} save file{} to the backups folder", all.len(), plural(all.len())),
+                    SaveAction::BackupAll(all),
+                ));
+            }
+            out.push(entry("Open backups folder", &self.backups.display().to_string(), SaveAction::Open(self.backups.clone())));
+            return out;
+        }
+        let Some(group) = self.groups.get(card - 1) else { return out };
+        let n = group.saves.len();
+        if self.account.is_some() {
+            out.push(entry(
+                "Sync saves now",
+                &format!("{}: upload new saves, download newer ones", group.label()),
+                SaveAction::Sync,
+            ));
+        } else {
+            out.push(entry(
+                "Sign in to sync saves",
+                "Use your Nano server to keep these saves in sync",
+                SaveAction::Account,
+            ));
+        }
+        let paths: Vec<PathBuf> = group.saves.iter().map(|s| s.path.clone()).collect();
+        out.push(entry(
+            "Back up all saves",
+            &format!("{n} save file{} · {}", plural(n), human_size(group.total_size())),
+            SaveAction::BackupAll(paths),
+        ));
+        if let Some(folder) = group.folder() {
+            out.push(entry("Open saves folder", &folder.display().to_string(), SaveAction::Open(folder)));
+        }
+        for save in group.saves.iter().take(MAX_SINGLE_ENTRIES) {
+            out.push(entry(
+                &format!("Back up {}", save.name),
+                &format!("{} · changed {}", human_size(size_of(&save.path)), ago(newest(&save.path))),
+                SaveAction::Backup(save.path.clone()),
+            ));
+        }
+        out.push(entry("Open backups folder", &self.backups.display().to_string(), SaveAction::Open(self.backups.clone())));
+        out
     }
 }
 
@@ -280,138 +409,82 @@ pub struct SaveGroup {
     pub saves: Vec<SaveItem>,
 }
 
-/// Every save Nano can find, grouped per game. `account` is the signed-in
-/// username (empty string when signed in without a name), or None when not connected.
-pub fn scan_grouped(db: &Connection, backups: &Path, account: Option<&str>) -> Vec<SaveRow> {
-    let mut rows = Vec::new();
-
-    // Cloud account rows.
-    match account {
-        Some(name) => {
-            rows.push(SaveRow {
-                action: SaveAction::Sync,
-                label: "Sync saves now".into(),
-                detail: format!("Signed in{}. Upload new saves, download newer ones", if name.is_empty() { String::new() } else { format!(" as {name}") }),
-            });
-            rows.push(SaveRow {
-                action: SaveAction::Account,
-                label: "Change cloud account".into(),
-                detail: "Switch server or user".into(),
-            });
-            rows.push(SaveRow {
-                action: SaveAction::SignOut,
-                label: "Sign out".into(),
-                detail: "Stop syncing on this device (saves stay)".into(),
-            });
-        }
-        None => rows.push(SaveRow {
-            action: SaveAction::Account,
-            label: "Sign in to cloud saves".into(),
-            detail: "Use your Nano server to keep saves in sync between devices".into(),
-        }),
+impl SaveGroup {
+    /// Total size on disk of every save in this group.
+    pub fn total_size(&self) -> u64 {
+        self.saves.iter().map(|s| size_of(&s.path)).sum()
     }
 
-    let gs = groups();
-    // Collect all save items and match them to games.
+    /// Most recent change time among the saves, if any can be read.
+    pub fn newest(&self) -> Option<SystemTime> {
+        self.saves.iter().filter_map(|s| newest(&s.path)).max()
+    }
+
+    /// Folder holding the group's saves, used by "Open saves folder".
+    pub fn folder(&self) -> Option<PathBuf> {
+        self.saves.first().and_then(|s| s.path.parent().map(Path::to_path_buf))
+    }
+
+    /// Card title: the game's name, or "Other saves" when unmatched.
+    pub fn title(&self) -> String {
+        match &self.game {
+            Some(game) => game.title.clone(),
+            None => "Other saves".to_string(),
+        }
+    }
+
+    /// "God of War II (PS2)" or a plain label for unmatched saves.
+    pub fn label(&self) -> String {
+        match &self.game {
+            Some(game) => format!("{} ({})", game.title, game.platform),
+            None => "Other saves".to_string(),
+        }
+    }
+}
+
+/// Every save Nano can find, grouped per game. Games without saves are left out;
+/// every save that matches no registered game forms one trailing group with `game: None`.
+pub fn scan_groups(games: &[Game]) -> Vec<SaveGroup> {
     let mut all_items: Vec<SaveItem> = Vec::new();
-    for g in &gs {
-        if let Some(d) = &g.dir {
-            for (p, _) in entries(d, g.keep) {
-                let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                let mut item = SaveItem { kind: g.kind, name, is_dir: p.is_dir(), path: p, game_id: None };
-                // Match against games loaded from db.
-                if let Ok(games) = database::load_games(db, None) {
-                    for game in &games {
-                        if matches_game(&item.name, game) {
-                            item.game_id = Some(game.id.clone());
-                            break;
-                        }
-                    }
+    for g in &groups() {
+        let Some(d) = &g.dir else { continue };
+        for (p, _) in entries(d, g.keep) {
+            let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let mut item = SaveItem { kind: g.kind, name, is_dir: p.is_dir(), path: p, game_id: None };
+            for game in games {
+                if matches_game(&item.name, game) {
+                    item.game_id = Some(game.id.clone());
+                    break;
                 }
-                all_items.push(item);
+            }
+            all_items.push(item);
+        }
+    }
+
+    let mut out: Vec<SaveGroup> = Vec::new();
+    let mut matched = vec![false; all_items.len()];
+    for game in games {
+        let mut saves = Vec::new();
+        for (i, item) in all_items.iter().enumerate() {
+            if item.game_id.as_deref() == Some(game.id.as_str()) {
+                matched[i] = true;
+                saves.push(item.clone());
             }
         }
-    }
-
-    // Group items by game.
-    let mut game_groups: Vec<(Game, Vec<SaveItem>)> = Vec::new();
-    let mut other: Vec<SaveItem> = Vec::new();
-    if let Ok(games) = database::load_games(db, None) {
-        for game in &games {
-            let game_saves: Vec<SaveItem> = all_items.iter()
-                .filter(|i| i.game_id.as_deref() == Some(&game.id))
-                .cloned()
-                .collect();
-            if !game_saves.is_empty() {
-                game_groups.push((game.clone(), game_saves));
-            }
+        if !saves.is_empty() {
+            out.push(SaveGroup { game: Some(game.clone()), saves });
         }
     }
-    // Items not matched to any game go to "other".
-    if let Ok(games) = database::load_games(db, None) {
-        let game_ids: Vec<String> = games.iter().map(|g| g.id.clone()).collect();
-        for item in &all_items {
-            if item.game_id.is_none() || !game_ids.iter().any(|id| id == item.game_id.as_ref().unwrap()) {
-                other.push(item.clone());
-            }
-        }
-    } else {
-        other = all_items;
-    }
-
-    // Folder shortcuts (one per group dir).
-    for g in &gs {
-        if let Some(d) = &g.dir {
-            rows.push(SaveRow {
-                action: SaveAction::Open(d.clone()),
-                label: format!("Open {} folder", g.label),
-                detail: d.display().to_string(),
-            });
-        }
-    }
-
-    // Per-game groups.
-    for (game, saves) in &game_groups {
-        rows.push(SaveRow {
-            action: saves
-                .first()
-                .and_then(|s| s.path.parent().map(|p| SaveAction::Open(p.to_path_buf())))
-                .unwrap_or(SaveAction::None),
-            label: format!("{} ({})", game.title, game.platform),
-            detail: format!("{} save file{}", saves.len(), if saves.len() == 1 { "" } else { "s" }),
-        });
-        for save in saves {
-            rows.push(SaveRow {
-                action: SaveAction::Backup(save.path.clone()),
-                label: format!("  {}", save.name),
-                detail: format!("{}  -  changed {}  -  press to back up", human_size(size_of(&save.path)), ago(newest(&save.path))),
-            });
-        }
-    }
-
-    // Other saves (unmatched).
+    let other: Vec<SaveItem> = all_items
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| !matched[*i])
+        .map(|(_, item)| item)
+        .collect();
     if !other.is_empty() {
-        rows.push(SaveRow {
-            action: SaveAction::None,
-            label: "Other saves".into(),
-            detail: format!("{} save file{} not matched to a registered game", other.len(), if other.len() == 1 { "" } else { "s" }),
-        });
-        for save in &other {
-            rows.push(SaveRow {
-                action: SaveAction::Backup(save.path.clone()),
-                label: format!("  {}", save.name),
-                detail: format!("{}  -  changed {}  -  press to back up", human_size(size_of(&save.path)), ago(newest(&save.path))),
-            });
-        }
+        out.push(SaveGroup { game: None, saves: other });
     }
-
-    rows.push(SaveRow {
-        action: SaveAction::Open(backups.to_path_buf()),
-        label: "Open backups folder".into(),
-        detail: backups.display().to_string(),
-    });
-    rows.push(SaveRow { action: SaveAction::Back, label: "Back".into(), detail: String::new() });
-    rows
+    out
 }
 
 fn copy_all(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -452,64 +525,359 @@ pub fn open_folder(path: &Path) -> std::io::Result<()> {
     std::process::Command::new(opener).arg(path).spawn().map(|_| ())
 }
 
+/// One card: the cloud card at index 0, then one game card per save group.
+fn save_card(
+    state: &SavesState,
+    index: usize,
+    w: f32,
+    c: &crate::ui::theme::SemanticColorTokens,
+    cx: &mut Context<NanoShell>,
+) -> Stateful<Div> {
+    let focused = state.focused == index;
+    let pop = if focused { crate::ui::components::motion::focus_pop("saves", index, 150) } else { 1.0 };
+    let bg = if focused {
+        crate::ui::mix(&c.bg_elevated, &c.accent_primary, 0.18 + 0.22 * (1.0 - pop))
+    } else {
+        c.bg_surface.clone()
+    };
+    let hover_bg = crate::ui::mix(&c.bg_elevated, &c.accent_primary, 0.14);
+    let ring = format!("{}66", c.focus_ring.trim_start_matches('#'));
+    let transparent = crate::ui::components::buttons::alpha(&c.bg_base, "00");
+
+    // Cover art or cloud glyph on the left.
+    let thumb: AnyElement = if index == 0 {
+        let signed_in = state.account.is_some();
+        let glyph = if signed_in { c.accent_secondary.clone() } else { c.text_muted.clone() };
+        let edge = if signed_in { c.accent_secondary.clone() } else { c.line() };
+        div()
+            .w(px(84.))
+            .h(px(112.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(4.))
+            .bg(hex(&c.bg_elevated))
+            .border_1()
+            .border_color(hex(&edge))
+            .child(icon(Icon::Cloud, 44.0, &glyph))
+            .into_any_element()
+    } else if let Some(game) = state.groups.get(index - 1).and_then(|g| g.game.as_ref()) {
+        crate::ui::components::cover_tile("saves-thumb", index, format!("save-thumb-{index}"), game, 84.0, 112.0, false, false, c)
+            .into_any_element()
+    } else {
+        div()
+            .w(px(84.))
+            .h(px(112.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(4.))
+            .bg(hex(&c.bg_elevated))
+            .border_1()
+            .border_color(hex(&c.line()))
+            .text_size(gpui_kit::rems(36. / 16.))
+            .font_weight(FontWeight::BOLD)
+            .text_color(hex(&c.accent_secondary))
+            .child("?")
+            .into_any_element()
+    };
+
+    let (title, line1, line2): (String, String, String) = if index == 0 {
+        match &state.account {
+            Some(name) => {
+                let who = if name.trim().is_empty() { "Signed in".to_string() } else { format!("Signed in as {name}") };
+                (
+                    "Cloud saves".to_string(),
+                    who,
+                    "Sync, account and sign out are in the options menu".to_string(),
+                )
+            }
+            None => (
+                "Cloud saves".to_string(),
+                "Not signed in".to_string(),
+                "Sign in to keep saves in sync between devices".to_string(),
+            ),
+        }
+    } else {
+        match state.groups.get(index - 1) {
+            Some(g) => {
+                let n = g.saves.len();
+                let sub = match &g.game {
+                    Some(game) => game.platform.clone(),
+                    None => "Not matched to a library game".to_string(),
+                };
+                let line1 = format!("{sub} · {n} save file{}", if n == 1 { "" } else { "s" });
+                let line2 = format!("{} · changed {}", human_size(g.total_size()), ago(g.newest()));
+                (g.title(), line1, line2)
+            }
+            None => (String::new(), String::new(), String::new()),
+        }
+    };
+
+    let dot_color = if focused { c.text_primary.clone() } else { c.text_muted.clone() };
+    let mut dots = div().flex_none().flex().flex_col().items_center().gap_1().px_1();
+    for _ in 0..3 {
+        dots = dots.child(div().w(px(5.)).h(px(5.)).rounded(px(3.)).bg(hex(&dot_color)));
+    }
+
+    let hover_ring = ring;
+    div()
+        .id(("save-card", index))
+        .relative()
+        .left(px(if focused { (1.0 - pop) * 8.0 } else { 0.0 }))
+        .w(px(w))
+        .h(px(140.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_4()
+        .p_3()
+        .rounded(px(4.))
+        .cursor_pointer()
+        .bg(hex(&bg))
+        .border_3()
+        .border_color(hex(&if focused { c.focus_ring.clone() } else { transparent }))
+        .when(!focused, |d| d.hover(move |st| st.bg(hex(&hover_bg)).border_color(hex(&hover_ring))))
+        .child(thumb)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_size(gpui_kit::rems(22. / 16.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(hex(&c.text_primary))
+                        .text_ellipsis()
+                        .child(SharedString::from(title)),
+                )
+                .child(
+                    div()
+                        .text_size(gpui_kit::rems(17. / 16.))
+                        .text_color(hex(&c.text_secondary))
+                        .text_ellipsis()
+                        .child(SharedString::from(line1)),
+                )
+                .child(
+                    div()
+                        .text_size(gpui_kit::rems(15. / 16.))
+                        .text_color(hex(&c.text_muted))
+                        .text_ellipsis()
+                        .child(SharedString::from(line2)),
+                ),
+        )
+        .child(dots)
+        .on_mouse_down(
+            gpui_kit::MouseButton::Left,
+            cx.listener(move |this, ev: &gpui_kit::MouseDownEvent, _, cx| {
+                this.open_save_menu(index, Some(ev.position), cx);
+            }),
+        )
+        .on_mouse_down(
+            gpui_kit::MouseButton::Right,
+            cx.listener(move |this, ev: &gpui_kit::MouseDownEvent, _, cx| {
+                this.open_save_menu(index, Some(ev.position), cx);
+            }),
+        )
+}
+
+/// Dim backdrop plus the options popup for the focused save card.
+fn save_menu_overlay(
+    state: &SavesState,
+    menu: &SaveMenu,
+    win_w: f32,
+    win_h: f32,
+    c: &crate::ui::theme::SemanticColorTokens,
+    cx: &mut Context<NanoShell>,
+) -> AnyElement {
+    let entries = state.menu_entries(menu.card);
+    let panel_h = SAVE_MENU_HEADER + entries.len() as f32 * SAVE_MENU_ROW + 16.0;
+    let (x, y) = match menu.pos {
+        Some(p) => (
+            f32::from(p.x).min(win_w - SAVE_MENU_W - 12.0).max(12.0),
+            f32::from(p.y).min(win_h - panel_h - 12.0).max(12.0),
+        ),
+        None => ((win_w - SAVE_MENU_W) / 2.0, ((win_h - panel_h) / 2.0).max(12.0)),
+    };
+    let title = state.card_title(menu.card);
+    let selected_bg = crate::ui::mix(&c.bg_elevated, &c.accent_primary, 0.24);
+    let hover_bg = crate::ui::mix(&c.bg_elevated, &c.accent_primary, 0.14);
+    let rows: Vec<_> = entries
+        .iter()
+        .enumerate()
+        .map(|(i, e)| {
+            let active = i == menu.focused;
+            let hb = hover_bg.clone();
+            div()
+                .id(("save-menu-item", i))
+                .w_full()
+                .h(px(SAVE_MENU_ROW))
+                .px_4()
+                .flex()
+                .flex_col()
+                .justify_center()
+                .gap_0p5()
+                .rounded(px(4.))
+                .cursor_pointer()
+                .when(active, |d| d.bg(hex(&selected_bg)))
+                .when(!active, move |d| d.hover(move |st| st.bg(hex(&hb))))
+                .on_mouse_down(
+                    gpui_kit::MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| this.save_menu_click(i, cx)),
+                )
+                .child(
+                    div()
+                        .text_size(gpui_kit::rems(18. / 16.))
+                        .font_weight(if active { FontWeight::BOLD } else { FontWeight::NORMAL })
+                        .text_color(hex(&c.text_primary))
+                        .text_ellipsis()
+                        .child(SharedString::from(e.label.clone())),
+                )
+                .child(
+                    div()
+                        .text_size(gpui_kit::rems(13. / 16.))
+                        .text_color(hex(&c.text_secondary))
+                        .text_ellipsis()
+                        .child(SharedString::from(e.detail.clone())),
+                )
+                .into_any_element()
+        })
+        .collect();
+
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .child(
+            div()
+                .id("save-menu-backdrop")
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .on_mouse_down(
+                    gpui_kit::MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.close_save_menu(cx)),
+                )
+                .on_mouse_down(
+                    gpui_kit::MouseButton::Right,
+                    cx.listener(|this, _, _, cx| this.close_save_menu(cx)),
+                ),
+        )
+        .child(
+            div()
+                .id("save-menu")
+                .occlude()
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .w(px(SAVE_MENU_W))
+                .p_2()
+                .rounded(px(4.))
+                .bg(hex(&c.bg_elevated))
+                .border_1()
+                .border_color(hex(&c.line()))
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .h(px(SAVE_MENU_HEADER - 8.0))
+                        .px_4()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().w(px(4.)).h(px(20.)).rounded(px(2.)).bg(hex(&c.accent_primary)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(gpui_kit::rems(20. / 16.))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(hex(&c.text_primary))
+                                .text_ellipsis()
+                                .child(SharedString::from(title)),
+                        ),
+                )
+                .children(rows),
+        )
+        .into_any_element()
+}
+
 pub fn saves_view(
     state: &SavesState,
+    win_w: f32,
+    win_h: f32,
     c: &crate::ui::theme::SemanticColorTokens,
     cx: &mut Context<NanoShell>,
 ) -> impl IntoElement {
-    let rows: Vec<_> = state
-        .rows
-        .iter()
-        .enumerate()
-        .map(|(i, row)| {
-            row_button(("save-row", i), row.label.clone(), row.detail.clone(), i == state.focused, c, cx)
-                .on_click(cx.listener(move |this, _, _, cx| this.save_click(i, cx)))
-        })
-        .collect();
-    let empty = state.rows.len() <= 1;
+    let cols = if win_w >= SAVES_TWO_COLUMN_W { 2 } else { 1 };
+    let gap = 16.0f32;
+    let avail = (win_w - 64.0).max(360.0);
+    let card_w = ((avail - gap * (cols as f32 - 1.0)) / cols as f32).clamp(360.0, 640.0);
+    let count = state.card_count();
+    let n_groups = state.groups.len();
+    let total_saves: usize = state.groups.iter().map(|g| g.saves.len()).sum();
+    let intro = if total_saves == 0 {
+        "No saves found yet. Play a game in PCSX2 or PPSSPP and its memory card or save states will show up here.".to_string()
+    } else {
+        format!(
+            "{total_saves} save file{} for {n_groups} game{} · right-click a card or press Options (≡) to see what you can do",
+            if total_saves == 1 { "" } else { "s" },
+            if n_groups == 1 { "" } else { "s" },
+        )
+    };
 
-    page(
-        "Saves",
-        &state.status,
-        div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .pb_3()
-                    .text_size(gpui_kit::rems(18. / 16.))
-                    .text_color(hex(&c.text_secondary))
-                    .child("Saves grouped per game. Open a folder to manage files, or press A to back up a save."),
-            )
-            .child(
-                div()
-                    .id("saves-list")
-                    .track_scroll(&crate::ui::components::motion::follow_scroll("saves", state.focused))
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .w_full().max_w(px(760.))
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .children(rows),
-            )
-            .when(empty, |d| {
-                d.child(div().pt_4().text_color(hex(&c.text_secondary)).child(
-                    "No saves yet. Play a game in PCSX2 or PPSSPP and its memory card or save states will show up here.",
-                ))
-            }),
-        c,
-        cx,
-    )
-    .into_any_element()
+    let row_indices: Vec<Vec<usize>> = (0..count).collect::<Vec<_>>().chunks(cols).map(|c| c.to_vec()).collect();
+    let mut rows = div().w_full().flex().flex_col().gap(px(gap));
+    for chunk in row_indices {
+        let mut row = div().w_full().flex().gap(px(gap));
+        for i in chunk {
+            row = row.child(save_card(state, i, card_w, c, cx));
+        }
+        rows = rows.child(row);
+    }
+
+    let body = div()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .pb_3()
+                .text_size(gpui_kit::rems(18. / 16.))
+                .text_color(hex(&c.text_secondary))
+                .child(SharedString::from(intro)),
+        )
+        .child(
+            div()
+                .id("saves-scroll")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .w_full()
+                .track_scroll(&crate::ui::components::motion::follow_scroll("saves", state.focused / cols))
+                .child(rows),
+        );
+
+    let mut root = div().relative().size_full().child(page("Saves", &state.status, body, c, cx));
+    if let Some(menu) = state.menu.as_ref().filter(|m| m.card < state.card_count()) {
+        root = root.child(save_menu_overlay(state, menu, win_w, win_h, c, cx));
+    }
+    root
 }
 
 #[cfg(test)]
 mod tests {
-    use super::human_size;
+    use super::{human_size, SaveAction, SaveGroup, SaveItem, SavesState, MAX_SINGLE_ENTRIES};
+    use std::path::PathBuf;
 
     #[test]
     fn human_size_units() {
@@ -517,5 +885,70 @@ mod tests {
         assert_eq!(human_size(2048), "2 KB");
         assert_eq!(human_size(5 * 1024 * 1024), "5.0 MB");
         assert_eq!(human_size(3 * 1024 * 1024 * 1024), "3.0 GB");
+    }
+
+    fn other_group(n: usize) -> SaveGroup {
+        let saves = (0..n)
+            .map(|i| SaveItem {
+                kind: "ps2-memcards",
+                name: format!("save-{i}.ps2"),
+                path: PathBuf::from(format!("/not/on/disk/save-{i}.ps2")),
+                is_dir: false,
+                game_id: None,
+            })
+            .collect();
+        SaveGroup { game: None, saves }
+    }
+
+    #[test]
+    fn cloud_card_offers_sign_in_or_account_actions() {
+        let mut state = SavesState::default();
+        state.backups = PathBuf::from("/data/backups");
+        let signed_out = state.menu_entries(0);
+        assert_eq!(signed_out[0].label, "Sign in to cloud saves");
+        assert!(matches!(signed_out[0].action, SaveAction::Account));
+        assert!(signed_out.iter().any(|e| matches!(e.action, SaveAction::Open(_))));
+
+        state.account = Some("nano".into());
+        let labels: Vec<String> = state.menu_entries(0).into_iter().map(|e| e.label).collect();
+        assert!(labels.iter().any(|l| l == "Sync saves now"));
+        assert!(labels.iter().any(|l| l == "Change cloud account"));
+        assert!(labels.iter().any(|l| l == "Sign out"));
+    }
+
+    #[test]
+    fn game_card_lists_backup_actions() {
+        let mut state = SavesState::default();
+        state.backups = PathBuf::from("/data/backups");
+        state.groups = vec![other_group(MAX_SINGLE_ENTRIES + 3)];
+        let entries = state.menu_entries(1);
+        assert!(matches!(entries[0].action, SaveAction::Account));
+        assert!(matches!(entries[1].action, SaveAction::BackupAll(_)));
+        let per_save = entries.iter().filter(|e| matches!(e.action, SaveAction::Backup(_))).count();
+        assert_eq!(per_save, MAX_SINGLE_ENTRIES);
+        let all = entries.iter().find_map(|e| match &e.action {
+            SaveAction::BackupAll(paths) => Some(paths.len()),
+            _ => None,
+        });
+        assert_eq!(all, Some(MAX_SINGLE_ENTRIES + 3));
+        // Out of range cards have no menu.
+        assert!(state.menu_entries(9).is_empty());
+    }
+
+    #[test]
+    fn grid_focus_moves_and_wraps() {
+        let mut state = SavesState::default();
+        state.groups = vec![other_group(1), other_group(1), other_group(1)];
+        assert_eq!(state.card_count(), 4);
+        state.move_focus(1, 0, 2);
+        assert_eq!(state.focused, 1);
+        state.move_focus(0, 1, 2);
+        assert_eq!(state.focused, 3);
+        state.move_focus(0, 1, 2);
+        assert_eq!(state.focused, 1); // wraps back around
+        state.move_focus(-1, 0, 2);
+        assert_eq!(state.focused, 0);
+        state.move_focus(-1, 0, 2);
+        assert_eq!(state.focused, 3); // wraps backwards too
     }
 }

@@ -20,7 +20,7 @@ use crate::ui::components::file_browser::{FileBrowserState, file_browser_view};
 use crate::ui::components::keyboard::{KeyboardState, keyboard_view, KeyboardAction};
 use crate::ui::views::cloud_login::{cloud_login_view, CloudLoginState};
 use crate::ui::views::emulators::{emulators_view, EmuAction, EmulatorsState};
-use crate::ui::views::saves::{saves_view, SaveAction, SavesState};
+use crate::ui::views::saves::{saves_view, SaveAction, SaveMenu, SavesState};
 use crate::ui::views::quick_menu::{QuickAction, QuickMenuState, quick_menu_view};
 use crate::ui::views::rom_manager::{
     RomManagerState, export_nanopack, fix_match, import_nanopack, rom_manager_view,
@@ -48,9 +48,6 @@ const THEMES: [&str; 6] = [
     "Nord",
     "Tokyo Night",
     "Gruvbox Dark",
-];
-const CLOUD_PROVIDERS: [&str; 8] = [
-    "none", "webdav", "s3", "sftp", "smb", "gdrive", "onedrive", "dropbox",
 ];
 const STICK_DEADZONE: f32 = 0.25;
 
@@ -301,6 +298,9 @@ pub struct NanoShell {
     home_scroll: ScrollHandle,
     /// Library list scroll position; keeps the focused row on screen.
     library_scroll: gpui_kit::UniformListScrollHandle,
+    /// Library (focused tile, columns, game count) the list was last scrolled to.
+    /// Only a changed focus scrolls, so the mouse wheel and drag can move freely.
+    library_scrolled_to: Option<(usize, usize, usize)>,
     /// Active touch/mouse drag on the shelf or the Library list.
     shelf_drag: Option<components::swipe::DragScroll>,
     library_drag: Option<components::swipe::DragScroll>,
@@ -323,6 +323,8 @@ pub struct NanoShell {
     notice_seen: Option<(String, std::time::Instant)>,
     launching: Option<Game>,
     launch_handle: Option<runner::LaunchHandle>,
+    /// Wall-clock instant the running game was started, for play time accounting.
+    play_started_at: Option<std::time::Instant>,
     /// The game currently shown in the Game Hub view.
     current_game: Option<Game>,
     stick_dir: Option<StickDir>,
@@ -417,14 +419,6 @@ impl NanoShell {
             // While an emulator runs it owns the controller: only the exit chord counts.
             if this.launching.is_none() {
                 for key in keys {
-                    {
-                        let audio = cx.global::<AudioPlayer>();
-                        match key {
-                            "enter" => audio.play_select(),
-                            "escape" | "menu" => audio.play_back(),
-                            _ => audio.play_navigate(),
-                        }
-                    }
                     this.handle_key(key, cx);
                 }
             }
@@ -483,6 +477,7 @@ impl NanoShell {
             shelf_scroll: ScrollHandle::new(),
             home_scroll: ScrollHandle::new(),
             library_scroll: gpui_kit::UniformListScrollHandle::new(),
+            library_scrolled_to: None,
             shelf_drag: None,
             library_drag: None,
             drag_ended: None,
@@ -497,6 +492,7 @@ impl NanoShell {
             notice_seen: None,
             launching: None,
             launch_handle: None,
+            play_started_at: None,
             current_game: None,
             stick_dir: None,
             ui_scale: 1.0,
@@ -605,6 +601,7 @@ impl NanoShell {
 
     /// Re-load the full game list and re-apply the library filter/sort.
     fn refresh_library(&mut self) {
+        self.library_scrolled_to = None;
         if let Ok(conn) = self.db.lock() {
             if let Ok(all) = database::load_games(&conn, None) {
                 self.library_state.refresh(&all);
@@ -708,15 +705,25 @@ impl NanoShell {
     }
 
     /// Open the side panel with its slide-in animation.
-    pub(crate) fn open_quick_menu(&mut self) {
+    pub(crate) fn open_quick_menu(&mut self, cx: &mut Context<Self>) {
         if self.nav.current() != Some(&View::QuickMenu) {
             self.nav.push(View::QuickMenu);
+            cx.global::<AudioPlayer>().play_side_menu(true);
         }
         self.quick_menu_opened = Some(crate::ui::components::busy::anim_ms());
     }
 
-    /// The search box in the top bar: open the Library and type the query on the on-screen keyboard.
+    /// Close the on-screen keyboard without changing the text that was typed.
+    pub(crate) fn close_keyboard(&mut self, cx: &mut Context<Self>) {
+        cx.global::<AudioPlayer>().play_modal(false);
+        self.keyboard_state = None;
+        self.keyboard_edit = None;
+        cx.notify();
+    }
+
+    /// The search button in the Library header: open the search modal with the on-screen keyboard.
     pub(crate) fn open_search(&mut self, cx: &mut Context<Self>) {
+        cx.global::<AudioPlayer>().play_modal(true);
         if self.nav.current() != Some(&View::Library) {
             self.refresh_library();
             self.nav.push(View::Library);
@@ -731,6 +738,7 @@ impl NanoShell {
         match index {
             0 => {
                 if let Some(game) = self.current_game.clone() {
+                    cx.global::<AudioPlayer>().play_launch();
                     self.launch_game(game);
                 }
             }
@@ -850,6 +858,12 @@ impl NanoShell {
                     );
                 }
                 self.notice.clear();
+                self.play_started_at = Some(std::time::Instant::now());
+                if let Some(cur) = self.current_game.as_mut() {
+                    if cur.id == game.id {
+                        cur.last_played_at = Some(now);
+                    }
+                }
                 self.presence.play(&game.title, &game.platform, now);
                 let cloud = self.cloud_cfg();
                 if cloud.is_set() {
@@ -967,37 +981,43 @@ impl NanoShell {
         if let Ok(mut cfg) = self.config.lock() {
             cfg.ui_sounds = on;
         }
-        cx.global::<AudioPlayer>().set_enabled(on);
-        self.settings_state.ui_sounds = on;
-        self.settings_state.status = format!("UI sounds: {}", if on { "On" } else { "Off" });
-        self.refresh_quick_menu(Some(format!("UI sounds: {}", if on { "On" } else { "Off" })));
-    }
-
-    fn cycle_cloud_provider(&mut self) {
-        let current = self.cfg().cloud.provider;
-        let next = CLOUD_PROVIDERS
-            .iter()
-            .position(|p| *p == current)
-            .map(|i| (i + 1) % CLOUD_PROVIDERS.len())
-            .unwrap_or(0);
-        let next = CLOUD_PROVIDERS[next];
-        if let Ok(mut cfg) = self.config.lock() {
-            cfg.cloud.provider = next.to_string();
+        let audio = cx.global::<AudioPlayer>();
+        audio.set_enabled(on);
+        // Turning sounds on gives an immediate confirmation and proves the output device works.
+        if on {
+            audio.play_toggle(true);
         }
-        self.settings_state.cloud_provider = next.to_string();
-        self.settings_state.status = format!("Cloud provider: {next} (press Save config to keep it)");
-        self.update_cloud_status();
+        let status = if on && !audio.is_available() {
+            "UI sounds: On, but no audio output device was found".to_string()
+        } else {
+            format!("UI sounds: {}", if on { "On" } else { "Off" })
+        };
+        self.settings_state.ui_sounds = on;
+        self.settings_state.status = status.clone();
+        self.refresh_quick_menu(Some(status));
     }
 
+    /// Keep the Settings panel and the Quick Access cloud line in step with the stored
+    /// Nano server sign-in (server address + username + saved token).
     fn update_cloud_status(&mut self) {
-        let provider = self.cfg().cloud.provider;
-        let provider = provider.trim();
-        self.quick_menu_state.cloud_status =
-            if provider.is_empty() || provider.eq_ignore_ascii_case("none") {
-                "Not configured".to_string()
+        let cfg = self.cfg();
+        let server = cfg.cloud.server_url.trim().to_string();
+        let user = cfg.cloud.username.trim().to_string();
+        let signed_in = !server.is_empty() && !cfg.cloud.token.trim().is_empty();
+        self.settings_state.cloud_server = server.clone();
+        self.settings_state.cloud_username = user.clone();
+        self.settings_state.cloud_signed_in = signed_in;
+        self.quick_menu_state.cloud_status = if !signed_in {
+            if server.is_empty() {
+                "Not signed in".to_string()
             } else {
-                format!("Provider {provider}")
-            };
+                format!("Not signed in · {server}")
+            }
+        } else if user.is_empty() {
+            server
+        } else {
+            format!("{user} · {server}")
+        };
     }
 
     /// Rebuild the quick menu from the current config, keeping focus and messages.
@@ -1010,6 +1030,7 @@ impl NanoShell {
         self.quick_menu_state.focused = focused;
         self.quick_menu_state.cloud_status = cloud;
         self.quick_menu_state.status = status.unwrap_or(old_status);
+        self.update_cloud_status();
     }
 
     // ----- actions -------------------------------------------------------
@@ -1028,8 +1049,20 @@ impl NanoShell {
             QuickAction::ThemeTokyoNight => self.apply_theme("Tokyo Night", cx),
             QuickAction::ThemeGruvbox => self.apply_theme("Gruvbox Dark", cx),
             QuickAction::CloudStatus => {
-                self.update_cloud_status();
-                self.quick_menu_state.status = "Cloud status refreshed".into();
+                let cfg = self.cfg();
+                let signed_in = !cfg.cloud.server_url.trim().is_empty()
+                    && !cfg.cloud.token.trim().is_empty();
+                if !signed_in {
+                    self.open_cloud_login();
+                } else {
+                    self.update_cloud_status();
+                    if self.syncing.load(std::sync::atomic::Ordering::SeqCst) {
+                        self.quick_menu_state.status = "A sync is already running".into();
+                    } else {
+                        self.start_cloud_sync(0, None);
+                        self.quick_menu_state.status = "Syncing with your Nano server…".into();
+                    }
+                }
             }
             QuickAction::ScanLibrary => self.scan_library(cx),
             QuickAction::RomManager => { self.nav.push(View::RomManager); }
@@ -1081,7 +1114,31 @@ impl NanoShell {
                 self.settings_state.status = format!("Large text: {}", if on { "On" } else { "Off" });
                 cx.notify();
             }
-            SettingsAction::CycleCloudProvider => self.cycle_cloud_provider(),
+            SettingsAction::OpenCloudLogin(field) => self.open_cloud_login_at(field),
+            SettingsAction::SignOutCloud => {
+                if let Ok(mut cfg) = self.config.lock() {
+                    cfg.cloud.token.clear();
+                }
+                let path = self.data_dir.join("nano.toml");
+                if let Ok(cfg) = self.config.lock() {
+                    let _ = cfg.save(&path);
+                }
+                self.settings_state.status = "Signed out. Saves on this device are untouched".into();
+                self.refresh_saves();
+                self.update_cloud_status();
+                self.refresh_quick_menu(None);
+                cx.notify();
+            }
+            SettingsAction::SyncCloudNow => {
+                self.update_cloud_status();
+                if self.syncing.load(std::sync::atomic::Ordering::SeqCst) {
+                    self.settings_state.status = "A sync is already running".into();
+                } else {
+                    self.settings_state.status = "Syncing with your Nano server…".into();
+                    self.start_cloud_sync(0, None);
+                }
+                cx.notify();
+            }
             SettingsAction::OpenEmulators => { self.nav.push(View::Emulators); }
             SettingsAction::OpenDiscord => self.open_discord_setup(),
         }
@@ -1175,12 +1232,13 @@ impl NanoShell {
             || self.launch_zoom_running()
             || self.quick_menu_running()
             || self.view_fade_running()
+            || crate::ui::components::motion::focus_anim_running()
     }
 
     /// True for the first 140 ms after the screen changes, while the new screen fades in.
     fn view_fade_running(&self) -> bool {
         self.view_shown_at
-            .map_or(false, |s| crate::ui::components::busy::anim_ms().saturating_sub(s) < 140)
+            .map_or(false, |s| crate::ui::components::busy::anim_ms().saturating_sub(s) < 170)
     }
 
     /// True during the first 160ms after the quick menu opens, while its panel slides in.
@@ -1189,10 +1247,10 @@ impl NanoShell {
             .map_or(false, |s| crate::ui::components::busy::anim_ms().saturating_sub(s) < 160)
     }
 
-    /// Horizontal offset of the quick menu panel: 460px off to the right, easing to 0.
+    /// Horizontal offset of the quick menu panel: 620px off to the right, easing to 0.
     fn quick_menu_offset(&self) -> f32 {
         self.quick_menu_opened
-            .map_or(0.0, |s| crate::ui::components::motion::ease_out(460.0, 0.0, s, 160))
+            .map_or(0.0, |s| crate::ui::components::motion::ease_out(620.0, 0.0, s, 160))
     }
 
     /// True during the first 600ms after a launch, while the cover zooms in.
@@ -1231,9 +1289,8 @@ impl NanoShell {
             .unwrap_or(false);
         if exited {
             self.launch_handle = None;
-            self.launching = None;
             self.in_game_menu = None;
-            self.reload_games();
+            self.finish_play_session();
             self.end_play();
             self.start_cloud_sync(2, None);
             changed = true;
@@ -1329,12 +1386,19 @@ impl NanoShell {
 
     /// Open the sign-in screen, prefilled with the current server and username.
     fn open_cloud_login(&mut self) {
+        self.open_cloud_login_at(None);
+    }
+
+    /// Open the sign-in screen, optionally focusing one field (0 host, 1 username, 2 password).
+    fn open_cloud_login_at(&mut self, field: Option<usize>) {
         let cfg = self.cfg();
         let st = &mut self.cloud_login_state;
         st.server = cfg.cloud.server_url;
         st.username = cfg.cloud.username;
         st.password.clear();
-        st.focused = if st.server.is_empty() { 0 } else if st.username.is_empty() { 1 } else { 2 };
+        st.focused = field
+            .map(|f| f.min(2))
+            .unwrap_or(if st.server.is_empty() { 0 } else if st.username.is_empty() { 1 } else { 2 });
         st.status.clear();
         st.busy = false;
         self.nav.push(View::CloudLogin);
@@ -1425,6 +1489,8 @@ impl NanoShell {
                 let path = self.data_dir.join("nano.toml");
                 let saved = self.config.lock().map(|c| c.save(&path).map_err(|e| e.to_string())).unwrap_or(Ok(()));
                 self.cloud_login_state.password.clear();
+                self.update_cloud_status();
+                self.refresh_quick_menu(None);
                 self.open_saves();
                 let text = match saved {
                     Ok(()) if created => format!("Account '{user}' created. Syncing your saves..."),
@@ -1531,14 +1597,48 @@ impl NanoShell {
     /// Open the Saves screen with a fresh scan.
     pub(crate) fn open_saves(&mut self) {
         self.saves_state.status.clear();
+        self.saves_state.menu = None;
         self.refresh_saves();
         self.nav.push(View::Saves);
     }
 
-    fn run_save_action(&mut self) {
+    /// Open the save options popup for a card, either at the mouse pointer or centred
+    /// (keyboard Enter / gamepad A or Options).
+    pub(crate) fn open_save_menu(
+        &mut self,
+        card: usize,
+        pos: Option<gpui_kit::Point<gpui_kit::Pixels>>,
+        cx: &mut Context<Self>,
+    ) {
+        if card >= self.saves_state.card_count() {
+            return;
+        }
+        cx.global::<AudioPlayer>().play_modal(true);
+        self.saves_state.focused = card;
+        self.saves_state.menu = Some(SaveMenu { card, focused: 0, pos });
+        cx.notify();
+    }
+
+    pub(crate) fn close_save_menu(&mut self, cx: &mut Context<Self>) {
+        if self.saves_state.menu.take().is_some() {
+            cx.global::<AudioPlayer>().play_modal(false);
+            cx.notify();
+        }
+    }
+
+    /// Click (or Enter on) an entry of the save options popup.
+    pub(crate) fn save_menu_click(&mut self, entry: usize, cx: &mut Context<Self>) {
+        let Some(menu) = self.saves_state.menu.clone() else { return };
+        let entries = self.saves_state.menu_entries(menu.card);
+        let Some(chosen) = entries.get(entry) else { return };
+        let action = chosen.action.clone();
+        self.saves_state.menu = None;
+        self.run_save_action(action, cx);
+    }
+
+    fn run_save_action(&mut self, action: SaveAction, cx: &mut Context<Self>) {
         let backups = self.data_dir.join("backups");
-        let Some(row) = self.saves_state.rows.get(self.saves_state.focused).cloned() else { return };
-        self.saves_state.status = match row.action {
+        self.saves_state.status = match action {
             SaveAction::Open(dir) => {
                 let _ = fs::create_dir_all(&dir);
                 match crate::ui::views::saves::open_folder(&dir) {
@@ -1553,6 +1653,37 @@ impl NanoShell {
                 }
                 Err(e) => format!("Backup failed: {e}"),
             },
+            SaveAction::BackupAll(paths) => {
+                let total = paths.len();
+                let mut done = 0usize;
+                let mut dest_dir = None;
+                let mut first_error = None;
+                for path in &paths {
+                    match crate::ui::views::saves::backup(path, &backups) {
+                        Ok(dest) => {
+                            done += 1;
+                            dest_dir = dest.parent().map(|p| p.display().to_string());
+                        }
+                        Err(e) => {
+                            if first_error.is_none() {
+                                first_error = Some(e.to_string());
+                            }
+                        }
+                    }
+                }
+                self.refresh_saves();
+                match first_error {
+                    None if done == 0 => "There are no saves to back up".to_string(),
+                    None => format!(
+                        "Backed up {done} save file{} to {}",
+                        if done == 1 { "" } else { "s" },
+                        dest_dir.unwrap_or_else(|| backups.display().to_string())
+                    ),
+                    Some(e) => format!(
+                        "Backed up {done} of {total} save files. Some failed: {e}"
+                    ),
+                }
+            }
             SaveAction::Account => {
                 self.open_cloud_login();
                 String::new()
@@ -1566,10 +1697,15 @@ impl NanoShell {
                     let _ = cfg.save(&path);
                 }
                 self.refresh_saves();
+                self.update_cloud_status();
+                self.refresh_quick_menu(None);
                 "Signed out. Saves on this device are untouched".to_string()
             }
             SaveAction::Sync => {
-                if self.syncing.load(std::sync::atomic::Ordering::SeqCst) {
+                if !self.cloud_cfg().is_set() {
+                    self.open_cloud_login();
+                    String::new()
+                } else if self.syncing.load(std::sync::atomic::Ordering::SeqCst) {
                     "A sync is already running".into()
                 } else {
                     self.start_cloud_sync(0, None);
@@ -1582,11 +1718,7 @@ impl NanoShell {
                 String::new()
             }
         };
-    }
-
-    pub(crate) fn save_click(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.saves_state.focused = index;
-        self.handle_key("enter", cx);
+        cx.notify();
     }
 
     pub(crate) fn emulator_click(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -1939,6 +2071,35 @@ impl NanoShell {
     // ----- input ---------------------------------------------------------
 
     fn handle_key(&mut self, key: &str, cx: &mut Context<Self>) {
+        // One place for UI sounds: every input path (controller, keyboard, on-screen keys
+        // and mouse clicks that call handle_key) makes the same tone for the same action.
+        // Nothing played here while the boot splash is still up or an emulator is in front.
+        if self.boot_started.is_none() && self.launching.is_none() {
+            let audio = cx.global::<AudioPlayer>();
+            let in_quick_menu = self.nav.current() == Some(&View::QuickMenu);
+            let keyboard_open = self.keyboard_state.is_some();
+            match key {
+                // The sounds row: switching off plays the off clip here; switching on plays
+                // the on clip from set_sounds once the player is enabled.
+                "enter" if in_quick_menu
+                    && matches!(self.quick_menu_state.activate(), Some(QuickAction::ToggleSounds)) =>
+                {
+                    if self.cfg().ui_sounds {
+                        audio.play_toggle(false);
+                    }
+                }
+                "enter" if keyboard_open => audio.play_typing(),
+                "enter" => audio.play_select(),
+                "escape" | "menu" | "tab" if keyboard_open => {} // the keyboard branch closes with its own clip
+                "escape" | "menu" | "tab" if in_quick_menu => audio.play_side_menu(false),
+                "menu" | "tab" => {} // open_quick_menu plays the slide-in clip itself
+                "escape" => audio.play_back(),
+                "guide" => audio.play_modal(!self.show_guide),
+                "up" | "down" | "left" | "right" => audio.play_navigate(),
+                "lb" | "rb" | "pageup" | "pagedown" => audio.play_tab(),
+                _ => {}
+            }
+        }
         // While a game runs, Guide opens the in-game menu over it.
         if self.launch_handle.is_some() {
             if key == "guide" {
@@ -2000,6 +2161,7 @@ impl NanoShell {
                     if let Some(action) = kb.activate() {
                         match action {
                             KeyboardAction::Done => {
+                                cx.global::<AudioPlayer>().play_modal(false);
                                 self.keyboard_state = None;
                                 self.keyboard_edit = None;
                             }
@@ -2019,7 +2181,11 @@ impl NanoShell {
                         }
                     }
                 }
-                "escape" | "menu" => self.keyboard_state = None,
+                "escape" | "menu" => {
+                    self.keyboard_state = None;
+                    self.keyboard_edit = None;
+                    cx.global::<AudioPlayer>().play_modal(false);
+                }
                 _ => return,
             }
             cx.notify();
@@ -2051,7 +2217,7 @@ impl NanoShell {
                     }
                 }
                 "y" | "f" => self.toggle_favorite(),
-                "menu" | "tab" => self.open_quick_menu(),
+                "menu" | "tab" => self.open_quick_menu(cx),
                 _ => return,
             },
             Some(View::QuickMenu) => match key {
@@ -2155,13 +2321,42 @@ impl NanoShell {
             },
             Some(View::CloudLogin) => return,
             Some(View::Discord) => return,
-            Some(View::Saves) => match key {
-                "up" | "left" => self.saves_state.move_focus(-1),
-                "down" | "right" => self.saves_state.move_focus(1),
-                "enter" => self.run_save_action(),
-                "escape" | "menu" => self.nav.clear_to_home(),
-                _ => return,
-            },
+            Some(View::Saves) => {
+                if let Some(menu) = self.saves_state.menu.clone() {
+                    // The save options popup is open: move inside it, Enter runs the entry.
+                    let n = self.saves_state.menu_entries(menu.card).len() as isize;
+                    match key {
+                        "up" | "left" if n > 0 => {
+                            if let Some(m) = self.saves_state.menu.as_mut() {
+                                m.focused = (menu.focused as isize - 1).rem_euclid(n) as usize;
+                            }
+                        }
+                        "down" | "right" if n > 0 => {
+                            if let Some(m) = self.saves_state.menu.as_mut() {
+                                m.focused = (menu.focused as isize + 1).rem_euclid(n) as usize;
+                            }
+                        }
+                        "enter" => self.save_menu_click(menu.focused, cx),
+                        "escape" | "menu" => self.close_save_menu(cx),
+                        _ => return,
+                    }
+                } else {
+                    let cols = if self.win_w >= crate::ui::views::saves::SAVES_TWO_COLUMN_W { 2 } else { 1 };
+                    match key {
+                        "up" => self.saves_state.move_focus(0, -1, cols),
+                        "down" => self.saves_state.move_focus(0, 1, cols),
+                        "left" => self.saves_state.move_focus(-1, 0, cols),
+                        "right" => self.saves_state.move_focus(1, 0, cols),
+                        // A, Enter, the gamepad Options button (Select) or Y open what you can do.
+                        "enter" | "menu" | "y" => {
+                            let card = self.saves_state.focused;
+                            self.open_save_menu(card, None, cx);
+                        }
+                        "escape" => self.nav.clear_to_home(),
+                        _ => return,
+                    }
+                }
+            }
             Some(View::RomManager) => match key {
                 "up" | "left" => self.rom_manager_state.move_focus(-1),
                 "down" | "right" => self.rom_manager_state.move_focus(1),
@@ -2282,6 +2477,11 @@ impl NanoShell {
 
     /// Back to the home screen (Back buttons, closing overlays).
     pub(crate) fn go_home(&mut self, cx: &mut Context<Self>) {
+        if self.nav.current() == Some(&View::QuickMenu) {
+            cx.global::<AudioPlayer>().play_side_menu(false);
+        } else {
+            cx.global::<AudioPlayer>().play_back();
+        }
         self.nav.clear_to_home();
         cx.notify();
     }
@@ -2419,10 +2619,39 @@ impl NanoShell {
                 let _ = handle.wait();
             });
         }
-        self.launching = None;
-        self.reload_games();
+        self.finish_play_session();
         self.end_play();
         self.start_cloud_sync(3, None);
+    }
+
+    /// The game just stopped: add the session length to its play time, stamp the exit
+    /// time as "last played", and refresh every list so Home, Library and Game Details
+    /// show the new numbers immediately. A session shorter than one second adds nothing.
+    fn finish_play_session(&mut self) {
+        let started = self.play_started_at.take();
+        let game = self.launching.take();
+        let (Some(started), Some(game)) = (started, game) else {
+            self.reload_games();
+            return;
+        };
+        let secs = started.elapsed().as_secs();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        if let Ok(conn) = self.db.lock() {
+            let _ = conn.execute(
+                "UPDATE games SET playtime_seconds = playtime_seconds + ?1, last_played_at = ?2 WHERE id = ?3",
+                rusqlite::params![secs as i64, now, game.id],
+            );
+        }
+        if let Some(cur) = self.current_game.as_mut() {
+            if cur.id == game.id {
+                cur.playtime_seconds = cur.playtime_seconds.saturating_add(secs);
+                cur.last_played_at = Some(now);
+            }
+        }
+        self.reload_games();
     }
 }
 
@@ -2481,22 +2710,33 @@ impl Render for NanoShell {
             }
             self.last_view = view_now;
         }
-        let body_opacity = match self.view_shown_at {
-            Some(start) => {
-                let t = (crate::ui::components::busy::anim_ms().saturating_sub(start) as f32 / 140.0).clamp(0.0, 1.0);
+        // New screens fade in and drift up ~14 px into place.
+        let (body_opacity, body_lift) = match self.view_shown_at {
+            Some(start) if !crate::ui::components::busy::reduce_motion() => {
+                let t = (crate::ui::components::busy::anim_ms().saturating_sub(start) as f32 / 160.0).clamp(0.0, 1.0);
                 if t >= 1.0 {
                     self.view_shown_at = None;
                 }
-                0.35 + 0.65 * (1.0 - (1.0 - t) * (1.0 - t))
+                let eased = 1.0 - (1.0 - t) * (1.0 - t);
+                (0.35 + 0.65 * eased, (1.0 - eased) * 14.0)
             }
-            None => 1.0,
+            Some(_) => {
+                self.view_shown_at = None;
+                (1.0, 0.0)
+            }
+            None => (1.0, 0.0),
         };
         let body: AnyElement = match self.nav.current() {
             Some(View::Home) | Some(View::QuickMenu) => self.render_home(cx, &c),
             Some(View::GameHub) => {
                 if let Some(ref game) = self.current_game {
                     crate::ui::views::game_detail::game_detail_view(
-                        &crate::ui::views::game_detail::GameDetailProps { game: game.clone(), focused: self.hub_focus },
+                        &crate::ui::views::game_detail::GameDetailProps {
+                            game: game.clone(),
+                            focused: self.hub_focus,
+                            win_w: self.win_w,
+                            win_h: window.viewport_size().height.into(),
+                        },
                         &c,
                         cx,
                     )
@@ -2509,7 +2749,7 @@ impl Render for NanoShell {
             Some(View::Settings) => settings_view(&self.settings_state, &c, cx).into_any_element(),
             Some(View::RomManager) => rom_manager_view(&self.rom_manager_state, &c, cx).into_any_element(),
             Some(View::Emulators) => emulators_view(&self.emulators_state, &c, cx).into_any_element(),
-            Some(View::Saves) => saves_view(&self.saves_state, &c, cx).into_any_element(),
+            Some(View::Saves) => saves_view(&self.saves_state, self.win_w, window.viewport_size().height.into(), &c, cx).into_any_element(),
             Some(View::CloudLogin) => cloud_login_view(&self.cloud_login_state, &c, cx).into_any_element(),
             Some(View::Discord) => crate::ui::views::discord_setup::discord_view(&self.discord_state, &c, cx).into_any_element(),
             Some(View::FileBrowser) => file_browser_view(&self.file_browser_state, &c, cx).into_any_element(),
@@ -2524,7 +2764,7 @@ impl Render for NanoShell {
             Some(View::QuickMenu) => &[("↑ ↓", "Move"), ("A", "Select"), ("B", "Back")],
             Some(View::Settings) => &[("↑ ↓", "Move"), ("← →", "In / Out"), ("A", "Select"), ("B", "Back")],
             Some(View::Emulators) => &[("↑ ↓", "Move"), ("A", "Select"), ("B", "Back")],
-            Some(View::Saves) => &[("↑ ↓", "Move"), ("A", "Select"), ("B", "Back")],
+            Some(View::Saves) => &[("↑ ↓ ← →", "Move"), ("A / ≡", "Save options"), ("B", "Back")],
             Some(View::RomManager) => &[("↑ ↓", "Move"), ("A", "Select"), ("B", "Back")],
             Some(View::FileBrowser) => &[("↑ ↓", "Move"), ("A", "Pick"), ("Start", "Add"), ("X", "All"), ("Y", "Select"), ("B", "Back")],
             Some(View::CloudLogin) | Some(View::Discord) => &[("B", "Back")],
@@ -2576,12 +2816,12 @@ impl Render for NanoShell {
             } else {
                 div().into_any_element()
             }))
-            .child(div().flex_1().w_full().overflow_hidden().opacity(body_opacity).child(body))
+            .child(div().flex_1().w_full().overflow_hidden().opacity(body_opacity).relative().top(px(body_lift)).child(body))
             .child(components::action_bar(&hint_pairs, compact_hints, &c, cx));
 
         if self.nav.current() == Some(&View::QuickMenu) {
             let slide = self.quick_menu_offset();
-            root = root.child(quick_menu_view(&self.quick_menu_state, &c, slide, cx));
+            root = root.child(quick_menu_view(&self.quick_menu_state, &c, slide, self.ui_scale, cx));
         }
         if let Some((index, pos)) = self.context_menu {
             if self.games.get(index).is_some() && self.nav.current() == Some(&View::Home) {
@@ -2676,7 +2916,16 @@ impl Render for NanoShell {
 
         // On-screen keyboard overlay when a text field is active.
         if let Some(ref kb) = self.keyboard_state {
-            root = root.child(keyboard_view(kb, &c, cx));
+            let target = self.keyboard_edit.map(|e| e.target);
+            let (title, text) = match target {
+                Some(KeyboardTarget::LibrarySearch) => ("Search library", self.library_state.query.clone()),
+                Some(KeyboardTarget::CloudServer) => ("Server address", kb.text.clone()),
+                Some(KeyboardTarget::CloudUsername) => ("Username", kb.text.clone()),
+                Some(KeyboardTarget::CloudPassword) => ("Password", kb.text.clone()),
+                Some(KeyboardTarget::DiscordId) => ("Discord user ID", kb.text.clone()),
+                None => ("Type", kb.text.clone()),
+            };
+            root = root.child(keyboard_view(kb, title, &text, &c, cx));
         }
 
         root
@@ -2765,6 +3014,7 @@ impl NanoShell {
                         },
                     )))
                     .child(item("ctx-play", "Play").on_click(cx.listener(move |this, _, _, cx| {
+                        cx.global::<AudioPlayer>().play_select();
                         this.context_menu = None;
                         this.focused = index;
                         if let Some(game) = this.games.get(index).cloned() {
@@ -2908,9 +3158,11 @@ impl NanoShell {
         let side_h = (hero_h * 0.89).floor();
         let side_w = (side_h / 1.5).floor();
 
+        let hero_settle = fade.unwrap_or(0.0) * 10.0;
         let mut hero = div()
             .id("home-hero")
             .relative()
+            .top(px(hero_settle))
             .w(px(hero_w))
             .h(px(hero_h))
             .flex_none()
@@ -2944,7 +3196,7 @@ impl NanoShell {
             let idx = (self.focused + k) % n;
             if let Some(g) = self.games.get(idx) {
                 side = side.child(
-                    components::cover_tile(("side", idx), g, side_w, side_h, false, g.last_played_at.is_none(), c)
+                    components::cover_tile("home-side", idx, ("side", idx), g, side_w, side_h, false, g.last_played_at.is_none(), c)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.tile_clicked(idx, cx);
                         })),
@@ -2978,6 +3230,7 @@ impl NanoShell {
                     .hover(|st| st.opacity(0.85))
                     .child(components::icons::icon(components::icons::Icon::Play, 32. * s, &c.on_fill(&c.accent_primary)))
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.global::<AudioPlayer>().play_launch();
                         this.launch_game(play_game.clone());
                         cx.notify();
                     })),
@@ -3054,7 +3307,7 @@ impl NanoShell {
             }));
         for i in 0..n {
             shelf = shelf.child(
-                components::cover_tile(("tile", i), &self.games[i], tile_w, tile_h, i == self.focused, false, c)
+                components::cover_tile("home-shelf", i, ("tile", i), &self.games[i], tile_w, tile_h, i == self.focused, false, c)
                     .on_mouse_down(
                         gpui_kit::MouseButton::Right,
                         cx.listener(move |this, ev: &gpui_kit::MouseDownEvent, _, cx| {
@@ -3157,19 +3410,69 @@ impl NanoShell {
             .flex_wrap()
             .items_center()
             .justify_center()
-            .gap_2()
-            .flex_1()
-            .min_w_0();
+            .gap_2();
         for (i, label) in labels.iter().enumerate() {
             tabs = tabs.child(
                 components::buttons::chip_tab(("lib-tab", i), label, Some(counts[i]), i == active, true, c)
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.global::<AudioPlayer>().play_tab();
                         this.library_state.set_filter_index(i);
                         this.refresh_library();
                         cx.notify();
                     })),
             );
         }
+        // Search button sits right after the "Recently Played" tab. It opens the search
+        // dialog: a centred modal card with the on-screen keyboard docked at the bottom.
+        let icon_color = hex(&c.text_primary);
+        let magnifier = div()
+            .relative()
+            .flex_none()
+            .w(px(24.))
+            .h(px(24.))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(2.))
+                    .top(px(2.))
+                    .size(px(16.))
+                    .rounded(px(8.))
+                    .border_2()
+                    .border_color(icon_color),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(16.))
+                    .top(px(17.))
+                    .w(px(8.))
+                    .h(px(3.))
+                    .rounded(px(2.))
+                    .bg(icon_color),
+            );
+        let search_hover = crate::ui::mix(&c.bg_elevated, &c.text_primary, 0.08);
+        let show_label = self.win_w >= 1000.0;
+        let search_button = div()
+            .id("lib-search")
+            .h(px(48.))
+            .px_4()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_2()
+            .rounded(px(24.))
+            .border_1()
+            .border_color(hex(&c.line()))
+            .bg(hex(&c.bg_elevated))
+            .text_color(hex(&c.text_primary))
+            .text_size(gpui_kit::rems(20. / 16.))
+            .font_weight(FontWeight::MEDIUM)
+            .cursor_pointer()
+            .hover(move |st| st.bg(hex(&search_hover)))
+            .child(magnifier)
+            .when(show_label, |d| d.child("Search"))
+            .on_click(cx.listener(|this, _, _, cx| this.open_search(cx)));
+
         let heading = if searching {
             format!("Results for “{}”", self.library_state.query)
         } else {
@@ -3190,7 +3493,18 @@ impl NanoShell {
                     .items_center()
                     .gap_3()
                     .when(self.win_w >= 1000.0, |d| d.child(badge(lb)))
-                    .child(tabs)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_center()
+                            .gap_3()
+                            .child(tabs)
+                            .child(search_button),
+                    )
                     .when(self.win_w >= 1000.0, |d| d.child(badge(rb))),
             )
             .child(
@@ -3201,8 +3515,14 @@ impl NanoShell {
                     .child(SharedString::from(heading)),
             );
 
-        // Controller focus can move past the visible rows; scroll so it stays on screen.
-        self.library_scroll.scroll_to_item(focused / cols, gpui_kit::ScrollStrategy::Nearest);
+        // Only when focus, column count or filter result changes: scroll that row into view.
+        // Doing this every frame snapped the grid back to the focused tile on every repaint,
+        // which stopped the mouse wheel and drag from scrolling down the list.
+        let scroll_key = (focused, cols, n);
+        if self.library_scrolled_to != Some(scroll_key) {
+            self.library_scrolled_to = Some(scroll_key);
+            self.library_scroll.scroll_to_item(focused / cols, gpui_kit::ScrollStrategy::Nearest);
+        }
         // Virtual list: one list row = one row of tiles, so only the rows on screen are built.
         let row_count = n.div_ceil(cols);
         let list = gpui_kit::uniform_list(
@@ -3222,17 +3542,16 @@ impl NanoShell {
                         for i in (r * cols)..((r + 1) * cols).min(games.len()) {
                             let colors = this.theme.colors.clone();
                             row = row.child(
-                                components::cover_tile(format!("lib-tile-{i}"), &games[i], tile_w, tile_h, i == focused, false, &colors)
+                                components::cover_tile("library", i, format!("lib-tile-{i}"), &games[i], tile_w, tile_h, i == focused, false, &colors)
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         if components::swipe::click_is_guarded(this.drag_ended) {
                                             return;
                                         }
+                                        // A click opens the game right away (no select-first step).
                                         if let Some(game) = this.library_state.games.get(i).cloned() {
-                                            if this.library_state.focused == i {
-                                                this.launch_game_hub(game, cx);
-                                            } else {
-                                                this.library_state.focused = i;
-                                            }
+                                            cx.global::<AudioPlayer>().play_select();
+                                            this.library_state.focused = i;
+                                            this.launch_game_hub(game, cx);
                                         }
                                         cx.notify();
                                     })),

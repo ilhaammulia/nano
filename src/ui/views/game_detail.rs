@@ -1,9 +1,10 @@
-//! Game Details, console style: a wide banner with the game art, a short action list that
-//! overlaps the banner's bottom edge (Play first), and play statistics plus the summary to the
-//! right. Only the theme colors differ from a stock console UI.
+//! Game Details, two-column console layout: the game art on the left with the action
+//! buttons (Play first) directly under it, and the game information on the right:
+//! title, platform, play stats, facts and summary. Only the theme colors differ.
 
 use crate::core::models::Game;
-use crate::ui::components::buttons::{hex, zone_top};
+use crate::ui::components::buttons::{hex, pill_button, zone_top};
+use crate::ui::components::icons::{icon, Icon};
 use crate::ui::NanoShell;
 use gpui_kit::prelude::*;
 use gpui_kit::{div, img, px, Context, FontWeight, ObjectFit, SharedString};
@@ -16,6 +17,9 @@ pub struct GameDetailProps {
     pub game: Game,
     /// Focused action row (0 = Play).
     pub focused: usize,
+    /// Window size, used to fit the art and buttons without scrolling.
+    pub win_w: f32,
+    pub win_h: f32,
 }
 
 /// "Yesterday", "3 days ago" or a date; "Never" when the game was not played yet.
@@ -41,6 +45,22 @@ fn playtime_text(secs: u64) -> String {
     }
 }
 
+/// "4.2 GB", "512 MB", "300 KB" or "800 B".
+fn size_text(bytes: u64) -> String {
+    const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+    const MB: f64 = 1024.0 * 1024.0;
+    let b = bytes as f64;
+    if b >= GB {
+        format!("{:.2} GB", b / GB)
+    } else if b >= MB {
+        format!("{:.1} MB", b / MB)
+    } else if bytes >= 1024 {
+        format!("{:.0} KB", b / 1024.0)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
 /// Render the game detail view as a fullscreen panel.
 pub fn game_detail_view(
     props: &GameDetailProps,
@@ -48,94 +68,117 @@ pub fn game_detail_view(
     cx: &mut Context<NanoShell>,
 ) -> impl IntoElement {
     let game = props.game.clone();
-    let on_accent = hex(&c.on_fill(&c.accent_primary));
 
-    // Banner: landscape art (or a flat panel), a soft dark wash, the title and the platform tag.
-    let art = game
+    // Left column sizing: the art keeps 16:9 and shrinks so the art plus the three
+    // action buttons always fit inside the window without scrolling.
+    let avail_h = (props.win_h - 127.0).max(360.0); // minus title bar and bottom bar
+    let col_pad = 24.0;
+    let back_h = 40.0;
+    let gaps = 12.0 + 16.0; // back -> art, art -> buttons
+    let rows_h = 64.0 * HUB_ACTIONS as f32 + 8.0 * (HUB_ACTIONS as f32 - 1.0);
+    let max_col_w = (props.win_w * 0.46).clamp(300.0, 860.0);
+    let art_h = (avail_h - 2.0 * col_pad - back_h - gaps - rows_h).max(140.0);
+    let art_h = art_h.min(max_col_w * 9.0 / 16.0);
+    let art_w = (art_h * 16.0 / 9.0).min(max_col_w);
+
+    let art_path = game
         .cover_path
         .as_ref()
         .filter(|p| std::path::Path::new(p).exists())
         .map(|p| crate::rom::thumbs::hero_image(p));
-    let mut banner = div()
+
+    let mut art = div()
+        .id("hub-art")
         .relative()
-        .w_full()
-        .h(gpui_kit::relative(0.56))
+        .w(px(art_w))
+        .h(px(art_h))
         .flex_none()
         .overflow_hidden()
-        .border_b_1()
+        .rounded(px(4.))
+        .border_1()
         .border_color(hex(&c.line()))
         .bg(hex(&c.bg_elevated));
-    if let Some(path) = art {
-        banner = banner.child(img(path).size_full().object_fit(ObjectFit::Cover));
+    match art_path {
+        Some(path) => {
+            art = art.child(img(path).size_full().object_fit(ObjectFit::Cover));
+        }
+        None => {
+            art = art.child(
+                div()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(gpui_kit::rems(24. / 16.))
+                    .text_color(hex(&c.text_muted))
+                    .child("No cover art yet"),
+            );
+        }
     }
-    let banner = banner
-        .child(div().absolute().top_0().left_0().w(gpui_kit::relative(0.5)).h_full().bg(hex(&crate::ui::components::buttons::alpha(&c.bg_base, "55"))))
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .w(gpui_kit::relative(0.5))
-                .h_full()
-                .px_8()
-                .flex()
-                .items_center()
-                .child(
-                    div()
-                        .text_size(gpui_kit::rems(48. / 16.))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(hex(&c.text_primary))
-                        .child(SharedString::from(game.title.to_uppercase())),
-                ),
-        )
-        .child(
-            div()
-                .absolute()
-                .top(px(16.))
-                .right(px(16.))
-                .px_4()
-                .py_2()
-                .bg(hex(&crate::ui::components::buttons::alpha(&c.bg_base, "80")))
-                .text_size(gpui_kit::rems(18. / 16.))
-                .text_color(hex(&c.text_primary))
-                .child(SharedString::from(format!("{} · INSTALLED", game.platform.to_uppercase()))),
-        );
+    art = art.child(
+        div()
+            .absolute()
+            .top(px(12.))
+            .right(px(12.))
+            .px_3()
+            .py_1()
+            .rounded(px(4.))
+            .bg(hex(&crate::ui::components::buttons::alpha(&c.bg_base, "99")))
+            .text_size(gpui_kit::rems(16. / 16.))
+            .text_color(hex(&c.text_primary))
+            .child(SharedString::from(game.platform.to_uppercase())),
+    );
 
-    // Action list that overlaps the banner by one row.
+    // Mouse Back button above the art (the controller uses B / Escape).
+    let back = pill_button("hub-back", "←  Back", false, c, cx).on_click(cx.listener(
+        |this, _, _, cx| {
+            if this.nav.current() == Some(&crate::ui::View::GameHub) {
+                this.nav.pop();
+            }
+            this.current_game = None;
+            cx.notify();
+        },
+    ));
+
+    // Action buttons stacked directly under the art, same width as the art.
     let fav_label = if game.is_favorite { "Remove from Favorites" } else { "Add to Favorites" };
-    use crate::ui::components::icons::{icon, Icon};
     let fav_icon = if game.is_favorite { Icon::Star } else { Icon::StarOutline };
     let rows: [(Icon, &str); HUB_ACTIONS] = [(Icon::Play, "Play"), (fav_icon, fav_label), (Icon::Cloud, "Saves & Cloud")];
-    let mut list = div()
-        .relative()
-        .top(px(-76.))
-        .ml_8()
-        .w(px(400.))
-        .flex_none()
-        .flex()
-        .flex_col();
+    let mut buttons = div().w(px(art_w)).flex().flex_col().gap_2();
     for (i, (glyph, label)) in rows.into_iter().enumerate() {
         let focused = i == props.focused;
-        list = list.child(
+        let pop = if focused {
+            crate::ui::components::motion::focus_pop("game-detail", i, 150)
+        } else {
+            1.0
+        };
+        let fg = if focused { c.on_fill(&c.accent_primary) } else { c.text_primary.clone() };
+        let border = if focused { c.focus_ring.clone() } else { crate::ui::components::buttons::alpha(&c.bg_base, "00") };
+        let fill = if focused { c.accent_primary.clone() } else { zone_top(c) };
+        buttons = buttons.child(
             div()
                 .id(("hub-action", i))
-                .h(px(76.))
-                .w(px(if focused { 412. } else { 400. }))
-                .when(focused, |d| d.shadow_lg())
+                .relative()
+                .left(px(if focused { (1.0 - pop) * 10.0 } else { 0.0 }))
+                .h(px(64.))
+                .w_full()
                 .px_5()
                 .gap_4()
                 .flex()
                 .items_center()
+                .rounded(px(4.))
                 .cursor_pointer()
                 .border_3()
-                .border_color(if focused { hex(&c.focus_ring) } else { hex(&crate::ui::components::buttons::alpha(&c.bg_base, "00")) })
-                .bg(if focused { hex(&c.accent_primary) } else { hex(&zone_top(c)) })
-                .text_color(if focused { on_accent } else { hex(&c.text_primary) })
+                .border_color(hex(&border))
+                .bg(hex(&fill))
+                .text_color(hex(&fg))
+                .when(focused, |d| d.shadow_lg())
                 .when(!focused, |d| {
                     let hover = crate::ui::mix(&zone_top(c), &c.text_primary, 0.1);
                     d.hover(move |st| st.bg(hex(&hover)))
                 })
                 .text_size(gpui_kit::rems(22. / 16.))
+                .font_weight(FontWeight::MEDIUM)
                 .child(icon(glyph, 26., &if focused { c.on_fill(&c.accent_primary) } else { c.text_primary.clone() }))
                 .child(SharedString::from(label.to_string()))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -145,6 +188,17 @@ pub fn game_detail_view(
         );
     }
 
+    let left = div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap_4()
+        .p(px(col_pad))
+        .child(div().h(px(back_h)).flex().items_center().child(back))
+        .child(art)
+        .child(buttons);
+
+    // Right column: everything about the game.
     let stat = |label: &str, value: String| {
         div()
             .flex()
@@ -152,49 +206,40 @@ pub fn game_detail_view(
             .gap_1()
             .child(
                 div()
-                    .text_size(gpui_kit::rems(20. / 16.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(hex(&c.text_primary))
+                    .text_size(gpui_kit::rems(14. / 16.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(hex(&c.text_muted))
                     .child(SharedString::from(label.to_string())),
             )
             .child(
                 div()
-                    .text_size(gpui_kit::rems(20. / 16.))
-                    .text_color(hex(&c.text_secondary))
+                    .text_size(gpui_kit::rems(22. / 16.))
+                    .text_color(hex(&c.text_primary))
                     .child(SharedString::from(value)),
             )
     };
-    let round_button = |id: &'static str, glyph: Icon, lit: bool| {
-        div()
-            .id(id)
-            .size(px(48.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .rounded(px(24.))
-            .hover(|st| st.bg(hex(&c.bg_elevated)))
-            .child(icon(glyph, 32., if lit { &c.accent_primary } else { &c.text_primary }))
-    };
-
-    // Clock drawn from shapes: ring plus two hands.
     let ink = hex(&c.text_secondary);
     let clock_icon = div()
         .relative()
-        .size(px(44.))
+        .size(px(36.))
         .flex_none()
-        .rounded(px(22.))
-        .border_3()
+        .rounded(px(18.))
+        .border_2()
         .border_color(ink)
-        .child(div().absolute().left(px(19.)).top(px(8.)).w(px(3.)).h(px(14.)).bg(ink))
-        .child(div().absolute().left(px(19.)).top(px(19.)).w(px(12.)).h(px(3.)).bg(ink));
+        .child(div().absolute().left(px(15.)).top(px(6.)).w(px(3.)).h(px(11.)).bg(ink))
+        .child(div().absolute().left(px(15.)).top(px(15.)).w(px(10.)).h(px(3.)).bg(ink));
+
+    // Size of the game files on disk (a cue sheet counts its tracks too).
+    let game_size = crate::rom::library::rom_size_bytes(&game.rom_path)
+        .map(size_text)
+        .unwrap_or_else(|| "Unknown".into());
 
     let mut facts: Vec<String> = Vec::new();
     if let Some(year) = game.release_year {
         facts.push(year.to_string());
     }
     if let Some(rating) = game.rating {
-        facts.push(format!("★ {rating:.1}"));
+        facts.push(format!("{rating:.1} / 10"));
     }
     if !game.genres.is_empty() {
         facts.push(game.genres.join(", "));
@@ -205,51 +250,52 @@ pub fn game_detail_view(
         .flex_1()
         .min_w_0()
         .h_full()
-        .px_8()
-        .pt_5()
-        .pb_6()
         .overflow_y_scroll()
+        .px(px(28.))
+        .py(px(28.))
         .flex()
         .flex_col()
-        .gap_4()
+        .gap_5()
+        .child(
+            div()
+                .text_size(gpui_kit::rems(44. / 16.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(hex(&c.text_primary))
+                .child(SharedString::from(game.title.clone())),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .text_size(gpui_kit::rems(18. / 16.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(hex(&c.accent_secondary))
+                .child(SharedString::from(format!("{} · INSTALLED", game.platform.to_uppercase())))
+                .when(game.is_favorite, |d| d.child(
+                    div()
+                        .text_color(hex(&c.text_muted))
+                        .child("· FAVORITE"),
+                )),
+        )
         .child(
             div()
                 .flex()
                 .flex_wrap()
-                .gap_6()
                 .items_center()
-                .justify_between()
+                .gap_10()
+                .child(stat("LAST PLAYED", last_played_text(game.last_played_at)))
                 .child(
                     div()
                         .flex()
-                        .flex_wrap()
-                        .gap_10()
-                        .child(stat("LAST PLAYED", last_played_text(game.last_played_at)))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_4()
-                                .child(clock_icon)
-                                .child(stat("PLAY TIME", playtime_text(game.playtime_seconds))),
-                        ),
+                        .items_center()
+                        .gap_3()
+                        .child(clock_icon)
+                        .child(stat("PLAY TIME", playtime_text(game.playtime_seconds))),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .child(round_button("hub-saves", Icon::Gear, false).on_click(cx.listener(|this, _, _, cx| {
-                            this.open_saves();
-                            cx.notify();
-                        })))
-                        .child(
-                            round_button("hub-fav", fav_icon, game.is_favorite)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.hub_toggle_favorite(cx);
-                                })),
-                        ),
-                ),
+                .child(stat("GAME SIZE", game_size)),
         )
+        .child(div().h(px(1.)).w_full().bg(hex(&c.line())))
         .when(!facts.is_empty(), |d| {
             d.child(
                 div()
@@ -270,16 +316,7 @@ pub fn game_detail_view(
     div()
         .size_full()
         .flex()
-        .flex_col()
         .bg(hex(&c.bg_base))
-        .child(banner)
-        .child(
-            div()
-                .flex_1()
-                .w_full()
-                .flex()
-                .bg(hex(&c.bg_base))
-                .child(list)
-                .child(info),
-        )
+        .child(left)
+        .child(info)
 }

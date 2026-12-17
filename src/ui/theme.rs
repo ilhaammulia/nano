@@ -91,3 +91,18 @@ impl ThemeEngine {
         }
     }
 }
+
+/// Colours for a built-in theme's Quick Menu swatch: (accent_primary, accent_secondary, surface).
+/// `None` for unknown names.
+pub fn builtin_swatch(name: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    use std::sync::OnceLock;
+    static BUILTIN: OnceLock<Vec<NanoTheme>> = OnceLock::new();
+    let themes = BUILTIN.get_or_init(|| ThemeEngine::load_builtin().builtin);
+    themes.iter().find(|t| t.name == name).map(|t| {
+        (
+            t.colors.accent_primary.as_str(),
+            t.colors.accent_secondary.as_str(),
+            t.colors.bg_surface.as_str(),
+        )
+    })
+}

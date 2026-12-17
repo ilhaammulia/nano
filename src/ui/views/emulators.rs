@@ -99,7 +99,7 @@ pub fn emulators_view(
         .into_iter()
         .enumerate()
         .map(|(i, row)| {
-            row_button(("emu-row", i), row.label, row.detail, i == state.focused, c, cx)
+            row_button("emulators", i, ("emu-row", i), row.label, row.detail, i == state.focused, c, cx)
                 .on_click(cx.listener(move |this, _, _, cx| this.emulator_click(i, cx)))
         })
         .collect();

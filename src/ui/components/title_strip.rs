@@ -25,15 +25,15 @@ fn logo(size: f32) -> impl IntoElement {
     img(logo_image()).size(px(size)).flex_none().object_fit(ObjectFit::Contain)
 }
 
-/// The top bar: logo on the left, then sync status, the clock, a search icon (opens the
-/// search dialog) and the window buttons on the right. Only the empty middle drags the window, so the
-/// search icon stays clickable. No battery readout.
+/// The top bar: logo on the left, then sync status, the clock and the window buttons on
+/// the right. The empty middle drags the window. The search button lives in the Library
+/// header next to the filter tabs. No battery readout.
 pub fn title_strip(
     clock: &str,
     sync: &str,
     _query: &str,
     c: &crate::ui::theme::SemanticColorTokens,
-    cx: &mut Context<NanoShell>,
+    _cx: &mut Context<NanoShell>,
 ) -> impl IntoElement {
     let button = |id: &'static str, glyph: &'static str, area: WindowControlArea, danger: bool| {
         let hover = if danger { "#E81123".to_string() } else { c.bg_elevated.clone() };
@@ -49,14 +49,6 @@ pub fn title_strip(
             .hover(move |s| s.bg(hex(&hover)).text_color(gpui_kit::white()))
             .child(glyph)
     };
-    // Magnifier drawn from two shapes (no icon font needed).
-    let icon_color = hex(&c.text_primary);
-    let magnifier = div()
-        .relative()
-        .size(px(30.))
-        .flex_none()
-        .child(div().size(px(20.)).rounded(px(10.)).border_2().border_color(icon_color))
-        .child(div().absolute().left(px(19.)).top(px(19.)).w(px(9.)).h(px(4.)).rounded(px(2.)).bg(icon_color));
     div()
         .id("title-strip")
         .w_full()
@@ -88,21 +80,6 @@ pub fn title_strip(
                         .font_weight(FontWeight::MEDIUM)
                         .child(SharedString::from(clock.to_string())),
                 )
-                .child(
-                    div()
-                        .id("top-search")
-                        .size(px(44.))
-                        .rounded(px(22.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .hover(|s| s.bg(hex(&c.bg_elevated)))
-                        .child(magnifier)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.open_search(cx);
-                        })),
-                ),
         )
         .child(
             div()

@@ -59,9 +59,9 @@ pub fn discord_view(
         }))
         .child(div().text_sm().text_color(hex(&c.text_muted)).child("Discord Application ID"))
         .child(div().text_color(hex(&if placeholder { c.text_muted.clone() } else { c.text_primary.clone() })).child(shown));
-    let save = row_button("discord-save", "Save", "Show what you are playing on Discord", state.focused == 1, c, cx)
+    let save = row_button("discord", 1, "discord-save", "Save", "Show what you are playing on Discord", state.focused == 1, c, cx)
         .on_click(cx.listener(|this, _, _, cx| this.discord_save_click(cx)));
-    let back = row_button("discord-back", "Back", "", state.focused == 2, c, cx)
+    let back = row_button("discord", 2, "discord-back", "Back", "", state.focused == 2, c, cx)
         .on_click(cx.listener(|this, _, _, cx| {
             this.discord_back();
             cx.notify();

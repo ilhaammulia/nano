@@ -37,6 +37,8 @@ fn with_alpha(color: &str, alpha: &str) -> String {
 /// focused tile gets the 3px focus ring; the border is always 3px so nothing shifts.
 /// `new_badge` adds a "NEW TO LIBRARY" label over the top edge.
 pub fn cover_tile(
+    scope: &'static str,
+    index: usize,
     id: impl Into<gpui_kit::ElementId>,
     game: &Game,
     w: f32,
@@ -45,6 +47,13 @@ pub fn cover_tile(
     new_badge: bool,
     c: &crate::ui::theme::SemanticColorTokens,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
+    // When focus lands on this tile it lifts a few pixels and settles back (a quick pop).
+    let lift = if focused {
+        let pop = crate::ui::components::motion::focus_pop(scope, index, 170);
+        24.0 * (1.0 - pop) * pop
+    } else {
+        0.0
+    };
     let cover = game
         .cover_path
         .as_ref()
@@ -79,6 +88,7 @@ pub fn cover_tile(
     div()
         .id(id)
         .relative()
+        .top(px(-lift))
         .w(px(w))
         .h(px(h))
         .flex_none()

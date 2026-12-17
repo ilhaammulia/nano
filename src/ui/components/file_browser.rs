@@ -208,6 +208,8 @@ pub fn file_browser_view(
             let detail = entry.path.display().to_string();
             let label = if selected { format!("[x]  {label}") } else { label };
             row_button(
+                "file-browser",
+                i,
                 ("fb", i),
                 label,
                 detail,

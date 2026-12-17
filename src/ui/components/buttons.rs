@@ -132,8 +132,11 @@ pub fn nano_button(
 }
 
 /// A full-width menu row: title on the left, value on the right. The focused row
-/// gets a brighter surface and the focus ring.
+/// gets a brighter surface and the focus ring, and eases in when focus arrives
+/// (`scope` names the list, `index` is this row's position in it).
 pub fn row_button(
+    scope: &'static str,
+    index: usize,
     id: impl Into<gpui_kit::ElementId>,
     title: impl Into<SharedString>,
     detail: impl Into<SharedString>,
@@ -142,8 +145,12 @@ pub fn row_button(
     _cx: &App,
 ) -> Stateful<Div> {
     let hover_bg = c.bg_elevated.clone();
+    let pop = if focused { crate::ui::components::motion::focus_pop(scope, index, 150) } else { 1.0 };
+    let focused_bg = crate::ui::mix(&c.bg_elevated, &c.accent_primary, 0.18 + 0.22 * (1.0 - pop));
     div()
         .id(id)
+        .relative()
+        .left(px(if focused { (1.0 - pop) * 10.0 } else { 0.0 }))
         .w_full()
         .h(px(64.))
         .flex()
@@ -152,7 +159,7 @@ pub fn row_button(
         .gap_4()
         .px_4()
         .rounded(px(4.))
-        .bg(if focused { hex(&crate::ui::mix(&c.bg_elevated, &c.accent_primary, 0.18)) } else { hex(&c.bg_surface) })
+        .bg(if focused { hex(&focused_bg) } else { hex(&c.bg_surface) })
         .border_3()
         .border_color(if focused { hex(&c.focus_ring) } else { hex(&alpha(&c.bg_base, "00")) })
         .when(focused, |d| d.shadow_md())

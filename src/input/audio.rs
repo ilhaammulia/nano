@@ -1,91 +1,81 @@
-//! Non-blocking rodio UI sound effects player (focus.wav, select.wav, back.wav).
-//! Generates sine-wave beeps programmatically so no audio asset files are needed.
+//! Non-blocking rodio UI sound effects player.
+//! The WAV clips are embedded in the binary, so the portable exe needs no loose files.
 
 use gpui_kit::Global;
-use rodio::{OutputStream, Sink};
-use std::sync::atomic::{AtomicBool, Ordering};
+use rodio::{Decoder, OutputStream, Sink, Source};
+use std::io::Cursor;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
-/// A generated sine-wave tone source for rodio.
-struct Tone {
-    sample_rate: u32,
-    frequency: f32,
-    duration_secs: f32,
-    position: f32,
+/// Current sound: its name, gain and minimum gap between repeats (ms, 0 = no limit).
+macro_rules! clip {
+    ($name:literal, $gain:expr, $gap:expr) => {
+        (include_bytes!(concat!("../../assets/sounds/", $name, ".wav")) as &'static [u8], $gain, $gap)
+    };
 }
 
-impl Iterator for Tone {
-    type Item = f32;
+/// Every UI clip, mapped to the action that plays it.
+const NAVIGATE: (&[u8], f32, u64) = clip!("navigate", 2.2, 45);
+const SELECT: (&[u8], f32, u64) = clip!("select", 1.2, 0);
+const BACK: (&[u8], f32, u64) = clip!("back", 1.0, 0);
+const TOGGLE_ON: (&[u8], f32, u64) = clip!("toggle_on", 1.2, 0);
+const TOGGLE_OFF: (&[u8], f32, u64) = clip!("toggle_off", 1.2, 0);
+const MODAL_OPEN: (&[u8], f32, u64) = clip!("modal_open", 1.5, 0);
+const MODAL_CLOSE: (&[u8], f32, u64) = clip!("modal_close", 1.6, 0);
+const SIDE_MENU_OPEN: (&[u8], f32, u64) = clip!("side_menu_open", 1.5, 0);
+const SIDE_MENU_CLOSE: (&[u8], f32, u64) = clip!("side_menu_close", 1.4, 0);
+const LAUNCH: (&[u8], f32, u64) = clip!("launch", 1.5, 0);
+const TAB: (&[u8], f32, u64) = clip!("tab", 2.2, 60);
+const TYPING: (&[u8], f32, u64) = clip!("typing", 1.6, 35);
+const BOOT: (&[u8], f32, u64) = clip!("boot", 1.0, 0);
 
-    fn next(&mut self) -> Option<f32> {
-        let total_samples = (self.sample_rate as f32 * self.duration_secs) as usize;
-        if self.position as usize >= total_samples {
-            return None;
-        }
-        let t = self.position / self.sample_rate as f32;
-        let sample = (2.0 * std::f32::consts::PI * self.frequency * t).sin() * 0.15;
-        // Simple envelope: fade out over last 20% to avoid clicks
-        let env = if t > self.duration_secs * 0.8 {
-            (1.0 - (t - self.duration_secs * 0.8) / (self.duration_secs * 0.2)).max(0.0)
-        } else {
-            1.0
-        };
-        self.position += 1.0;
-        Some(sample * env)
-    }
-}
-
-impl rodio::Source for Tone {
-    fn current_frame_len(&self) -> Option<usize> {
-        None
-    }
-
-    fn channels(&self) -> u16 {
-        1
-    }
-
-    fn sample_rate(&self) -> u32 {
-        self.sample_rate
-    }
-
-    fn total_duration(&self) -> Option<std::time::Duration> {
-        Some(std::time::Duration::from_secs_f32(self.duration_secs))
-    }
-}
-
-/// Global UI audio player. Plays short beeps for navigation and actions.
+/// Global UI audio player. Plays short clips for navigation and actions.
 pub struct AudioPlayer {
     stream: Option<OutputStream>,
     sink: Option<Arc<Sink>>,
     enabled: Arc<AtomicBool>,
+    /// True when an output device was opened and clips can actually be heard.
+    available: bool,
 }
 
 impl AudioPlayer {
     /// Create a new audio player. Always succeeds; if no audio device is
     /// available, all play methods become no-ops.
     pub fn new() -> Self {
-        match OutputStream::try_default() {
-            Ok((stream, handle)) => match Sink::try_new(&handle) {
-                Ok(sink) => {
-                    sink.set_volume(0.4);
-                    Self {
-                        stream: Some(stream),
-                        sink: Some(Arc::new(sink)),
-                        enabled: Arc::new(AtomicBool::new(true)),
-                    }
+        // At boot the default output device can still be waking up, so try a few times
+        // before giving up. A silent failure here used to leave the app mute for good.
+        let mut opened = None;
+        for attempt in 0..4 {
+            if let Ok((stream, handle)) = OutputStream::try_default() {
+                if let Ok(sink) = Sink::try_new(&handle) {
+                    sink.set_volume(1.0);
+                    opened = Some((stream, sink));
+                    break;
                 }
-                Err(_) => Self {
-                    stream: None,
-                    sink: None,
-                    enabled: Arc::new(AtomicBool::new(true)),
-                },
+            }
+            if attempt < 3 {
+                std::thread::sleep(std::time::Duration::from_millis(60));
+            }
+        }
+        match opened {
+            Some((stream, sink)) => Self {
+                stream: Some(stream),
+                sink: Some(Arc::new(sink)),
+                enabled: Arc::new(AtomicBool::new(true)),
+                available: true,
             },
-            Err(_) => Self {
+            None => Self {
                 stream: None,
                 sink: None,
                 enabled: Arc::new(AtomicBool::new(true)),
+                available: false,
             },
         }
+    }
+
+    /// Whether an audio output device is open. False means UI sounds are on but silent.
+    pub fn is_available(&self) -> bool {
+        self.available
     }
 
     /// Enable or disable all UI sounds.
@@ -93,72 +83,78 @@ impl AudioPlayer {
         self.enabled.store(enabled, Ordering::Relaxed);
     }
 
-    /// Play a navigate beep (short, medium-high pitch). At most one per 40 ms, so held
-    /// D-pad repeat does not pile up beeps.
+    /// Decode and queue one embedded clip. `gap_ms` rate-limits repeats so held D-pad
+    /// or fast typing does not pile up overlapping copies.
+    fn play(&self, clip: (&'static [u8], f32, u64)) {
+        if !self.enabled.load(Ordering::Relaxed) {
+            return;
+        }
+        let Some(sink) = self.sink.as_ref() else { return };
+        let (bytes, gain, gap_ms) = clip;
+        if gap_ms > 0 {
+            static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+            // Stored as ms since START plus one, so 0 means "never played".
+            static LAST_MS: AtomicU64 = AtomicU64::new(0);
+            let now = START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 + 1;
+            let last = LAST_MS.load(Ordering::Relaxed);
+            if last != 0 && now.saturating_sub(last) < gap_ms {
+                return;
+            }
+            LAST_MS.store(now, Ordering::Relaxed);
+        }
+        if let Ok(decoder) = Decoder::new(Cursor::new(bytes)) {
+            let _ = sink.append(decoder.amplify(gain));
+        }
+    }
+
+    /// Focus moved between items (D-pad, stick, arrows, tab chips).
     pub fn play_navigate(&self) {
-        if !self.enabled.load(Ordering::Relaxed) || self.sink.is_none() {
-            return;
-        }
-        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-        // Stored as ms since START plus one, so 0 means "never played".
-        static LAST_TICK_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let now = START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 + 1;
-        let last = LAST_TICK_MS.load(Ordering::Relaxed);
-        if last != 0 && now.saturating_sub(last) < 40 {
-            return;
-        }
-        LAST_TICK_MS.store(now, Ordering::Relaxed);
-        let tone = Tone {
-            sample_rate: 44100,
-            frequency: 800.0,
-            duration_secs: 0.08,
-            position: 0.0,
-        };
-        let _ = self.sink.as_ref().unwrap().append(tone);
+        self.play(NAVIGATE);
     }
 
-    /// Play a select/confirm beep (longer, higher pitch).
+    /// Confirm / activate the focused item.
     pub fn play_select(&self) {
-        if !self.enabled.load(Ordering::Relaxed) || self.sink.is_none() {
-            return;
-        }
-        let tone = Tone {
-            sample_rate: 44100,
-            frequency: 1200.0,
-            duration_secs: 0.12,
-            position: 0.0,
-        };
-        let _ = self.sink.as_ref().unwrap().append(tone);
+        self.play(SELECT);
     }
 
-    /// Play a back/cancel beep (longer, lower pitch).
+    /// Go back or cancel.
     pub fn play_back(&self) {
-        if !self.enabled.load(Ordering::Relaxed) || self.sink.is_none() {
-            return;
-        }
-        let tone = Tone {
-            sample_rate: 44100,
-            frequency: 400.0,
-            duration_secs: 0.15,
-            position: 0.0,
-        };
-        let _ = self.sink.as_ref().unwrap().append(tone);
+        self.play(BACK);
     }
 
-    /// Play the boot chime: a short ascending two-note arpeggio.
+    /// A setting was switched; different clip for on and off.
+    pub fn play_toggle(&self, on: bool) {
+        self.play(if on { TOGGLE_ON } else { TOGGLE_OFF });
+    }
+
+    /// A dialog opened or closed.
+    pub fn play_modal(&self, open: bool) {
+        self.play(if open { MODAL_OPEN } else { MODAL_CLOSE });
+    }
+
+    /// The Quick Access side panel slid in or out.
+    pub fn play_side_menu(&self, open: bool) {
+        self.play(if open { SIDE_MENU_OPEN } else { SIDE_MENU_CLOSE });
+    }
+
+    /// A game is being launched.
+    pub fn play_launch(&self) {
+        self.play(LAUNCH);
+    }
+
+    /// Switched tabs, filters, shelves or pages.
+    pub fn play_tab(&self) {
+        self.play(TAB);
+    }
+
+    /// A key on the on-screen keyboard was pressed.
+    pub fn play_typing(&self) {
+        self.play(TYPING);
+    }
+
+    /// Startup chime.
     pub fn play_boot(&self) {
-        if !self.enabled.load(Ordering::Relaxed) || self.sink.is_none() {
-            return;
-        }
-        for freq in [600.0, 900.0] {
-            let tone = Tone {
-                sample_rate: 44100,
-                frequency: freq,
-                duration_secs: 0.12,
-                position: 0.0,
-            };
-            let _ = self.sink.as_ref().unwrap().append(tone);
-        }
+        self.play(BOOT);
     }
 }
 

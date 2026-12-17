@@ -232,9 +232,18 @@ fn key_button(
     let hover_bg = crate::ui::mix(&c.bg_elevated, &c.text_primary, 0.10);
     let border = if focused { c.focus_ring.clone() } else { alpha(&c.bg_base, "00") };
     let fg = if focused { c.on_fill(&c.accent_primary) } else { c.text_primary.clone() };
-    let fill = if focused { c.accent_primary.clone() } else { c.bg_elevated.clone() };
+    // A focused key flashes a little brighter and pops up, then settles.
+    let pop = if focused { crate::ui::components::motion::focus_pop("keyboard", index, 110) } else { 1.0 };
+    let lift = 16.0 * (1.0 - pop) * pop;
+    let fill = if focused {
+        crate::ui::mix(&c.accent_primary, &c.text_primary, 0.30 * (1.0 - pop))
+    } else {
+        c.bg_elevated.clone()
+    };
     div()
         .id(id)
+        .relative()
+        .top(px(-lift))
         .flex_1()
         .min_w_0()
         .h(px(56.))
@@ -259,6 +268,8 @@ const SPECIAL_LABELS: [&str; 4] = ["Space", "Shift", "Delete", "Done"];
 
 pub fn keyboard_view(
     state: &KeyboardState,
+    title: &str,
+    text: &str,
     c: &Colors,
     cx: &mut gpui_kit::Context<NanoShell>,
 ) -> AnyElement {
@@ -293,36 +304,99 @@ pub fn keyboard_view(
         rows.push(row.into_any_element());
     }
 
-    // Text preview bar at the top.
-    let preview = div()
-        .id("kb-preview")
+    // Modal card, centred in the space above the docked keyboard.
+    let field = div()
         .w_full()
-        .h(px(44.))
+        .h(px(64.))
+        .px_5()
         .flex()
         .items_center()
-        .px_4()
-        .bg(hex(&c.bg_surface))
-        .border_b_1()
+        .gap_1()
+        .rounded(px(4.))
+        .bg(hex(&c.bg_base))
+        .border_1()
         .border_color(hex(&c.line()))
-        .text_size(gpui_kit::rems(18. / 16.))
+        .text_size(gpui_kit::rems(24. / 16.))
         .text_color(hex(&c.text_primary))
-        .child(format!(
-            "{}{}",
-            &state.text[..state.cursor.min(state.text.len())],
-            "|"
-        ));
+        .overflow_hidden()
+        .when(text.is_empty(), |d| {
+            d.child(div().text_color(hex(&c.text_muted)).child("Nothing typed yet…"))
+        })
+        .child(SharedString::from(text.to_string()))
+        .child(div().w(px(3.)).h(px(30.)).flex_none().bg(hex(&c.accent_primary)));
 
-    let mut body = div()
-        .id("kb-keys")
+    let card = div()
+        .id("kb-card")
+        .w_full()
+        .max_w(px(720.))
+        .occlude()
+        .bg(hex(&c.bg_elevated))
+        .border_1()
+        .border_color(hex(&c.line()))
+        .rounded(px(6.))
+        .shadow_2xl()
+        .px_8()
+        .py_6()
         .flex()
         .flex_col()
-        .gap_1()
-        .px_4()
-        .py_3()
-        .w_full();
+        .gap_4()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().w(px(4.)).h(px(18.)).rounded(px(2.)).bg(hex(&c.accent_primary)))
+                .child(
+                    div()
+                        .text_size(gpui_kit::rems(14. / 16.))
+                        .font_weight(gpui_kit::FontWeight::BOLD)
+                        .text_color(hex(&c.accent_primary))
+                        .child(SharedString::from(title.to_uppercase())),
+                ),
+        )
+        .child(field)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_4()
+                .child(
+                    div()
+                        .text_size(gpui_kit::rems(16. / 16.))
+                        .text_color(hex(&c.text_muted))
+                        .child("Type on your keyboard or pick keys below. Esc closes."),
+                )
+                .child(
+                    crate::ui::components::buttons::pill_button("kb-cancel", "Close", false, c, cx)
+                        .on_click(cx.listener(|this, _, _, cx| this.close_keyboard(cx))),
+                ),
+        );
+
+    // On-screen keyboard docked to the bottom edge, console style.
+    let mut dock_rows = div()
+        .w_full()
+        .max_w(px(1180.))
+        .flex()
+        .flex_col()
+        .gap_2();
     for row in rows {
-        body = body.child(row);
+        dock_rows = dock_rows.child(row);
     }
+    let dock = div()
+        .id("kb-dock")
+        .w_full()
+        .flex_none()
+        .flex()
+        .justify_center()
+        .px_6()
+        .pt_4()
+        .pb_5()
+        .bg(hex(&crate::ui::mix(&c.bg_elevated, &c.bg_base, 0.25)))
+        .border_t_1()
+        .border_color(hex(&c.line()))
+        .shadow_2xl()
+        .child(dock_rows);
 
     div()
         .id("keyboard")
@@ -331,17 +405,20 @@ pub fn keyboard_view(
         .absolute()
         .top_0()
         .left_0()
-        .bg(hex(&alpha(&c.bg_base, "cc")))
+        .bg(hex(&alpha(&c.bg_base, "b8")))
         .flex()
         .flex_col()
-        .child(preview)
-        .child(body)
         .child(
             div()
-                .text_size(gpui_kit::rems(14. / 16.))
-                .text_color(hex(&c.text_muted))
-                .px_4()
-                .child("A type · B backspace · Y space · X shift · Start done"),
+                .w_full()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .px_8()
+                .child(card),
         )
+        .child(dock)
         .into_any_element()
 }

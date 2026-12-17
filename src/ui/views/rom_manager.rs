@@ -107,6 +107,8 @@ pub fn rom_manager_view(
         .enumerate()
         .map(|(i, game)| {
             row_button(
+                "rom-manager",
+                i,
                 ("rom-game", i),
                 game.title.clone(),
                 if i == state.selected {
@@ -146,7 +148,7 @@ pub fn rom_manager_view(
         .enumerate()
         .map(|(i, (label, hint))| {
             let index = n_games + i;
-            row_button(("rom-action", i), *label, *hint, state.focused == index, c, cx)
+            row_button("rom-actions", i, ("rom-action", i), *label, *hint, state.focused == index, c, cx)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.rom_click(index, cx);
                 }))
