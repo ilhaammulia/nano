@@ -233,6 +233,15 @@ impl LibraryState {
     }
 }
 
+/// State for the RAWG metadata picker modal opened from a game card's context menu.
+struct RawgPickerState {
+    game: Game,
+    results: Vec<crate::rom::rawg::RawgGame>,
+    focused: usize,
+    loading: bool,
+    status: String,
+}
+
 /// Root view of the console shell.
 pub struct NanoShell {
     theme_engine: ThemeEngine,
@@ -293,6 +302,10 @@ pub struct NanoShell {
     quick_menu_opened: Option<u128>,
     /// Right-click menu on a game card: (game index, window position).
     context_menu: Option<(usize, gpui_kit::Point<gpui_kit::Pixels>)>,
+    /// Focused item inside the card context menu (0..=4).
+    context_menu_focus: usize,
+    /// Active RAWG metadata picker modal, if open.
+    rawg_picker: Option<RawgPickerState>,
     /// Cards per row, measured from the window width each frame.
     grid_cols: usize,
     /// Scroll handle for the horizontal home shelf.
@@ -476,6 +489,8 @@ impl NanoShell {
             hub_focus: 0,
             quick_menu_opened: None,
             context_menu: None,
+            context_menu_focus: 0,
+            rawg_picker: None,
             grid_cols: 6,
             shelf_scroll: ScrollHandle::new(),
             home_scroll: ScrollHandle::new(),
@@ -2294,6 +2309,13 @@ impl NanoShell {
                 }
                 "x" => self.open_library(cx),
                 "y" | "f" => self.toggle_favorite(),
+                "select" | "c" => {
+                    if !self.games.is_empty() {
+                        self.context_menu_focus = 0;
+                        let pos = gpui_kit::point(px((self.win_w * 0.5 - 120.0).max(24.0)), px(180.0));
+                        self.open_card_menu(self.focused, pos, cx);
+                    }
+                }
                 "menu" | "tab" => self.open_quick_menu(cx),
                 _ => return,
             },
@@ -2481,11 +2503,73 @@ impl NanoShell {
             }
             return;
         }
-        if self.context_menu.is_some() {
-            self.context_menu = None;
-            cx.notify();
-            if key == "escape" {
-                return;
+        // When the RAWG picker modal is open, route navigation to it.
+        if self.rawg_picker.is_some() {
+            match key {
+                "up" => {
+                    if let Some(p) = self.rawg_picker.as_mut() {
+                        if !p.results.is_empty() {
+                            p.focused = if p.focused == 0 { p.results.len() - 1 } else { p.focused - 1 };
+                        }
+                    }
+                    cx.notify();
+                }
+                "down" => {
+                    if let Some(p) = self.rawg_picker.as_mut() {
+                        if !p.results.is_empty() {
+                            p.focused = (p.focused + 1) % p.results.len();
+                        }
+                    }
+                    cx.notify();
+                }
+                "enter" => {
+                    if let Some(p) = self.rawg_picker.as_ref() {
+                        if let Some(match_game) = p.results.get(p.focused).cloned() {
+                            let target = p.game.clone();
+                            self.apply_rawg_match(target, match_game, cx);
+                        }
+                    }
+                }
+                "escape" | "menu" => {
+                    self.rawg_picker = None;
+                    cx.notify();
+                }
+                _ => {}
+            }
+            return;
+        }
+        // When the card context menu is open, allow controller/keyboard navigation.
+        if let Some((idx, _)) = self.context_menu {
+            const MENU_COUNT: usize = 5;
+            match key {
+                "up" => {
+                    self.context_menu_focus = if self.context_menu_focus == 0 {
+                        MENU_COUNT - 1
+                    } else {
+                        self.context_menu_focus - 1
+                    };
+                    cx.notify();
+                    return;
+                }
+                "down" => {
+                    self.context_menu_focus = (self.context_menu_focus + 1) % MENU_COUNT;
+                    cx.notify();
+                    return;
+                }
+                "enter" => {
+                    let focus = self.context_menu_focus;
+                    self.activate_card_menu_item(idx, focus, cx);
+                    return;
+                }
+                "escape" | "menu" => {
+                    self.context_menu = None;
+                    cx.notify();
+                    return;
+                }
+                _ => {
+                    self.context_menu = None;
+                    cx.notify();
+                }
             }
         }
         // When the on-screen keyboard is active, route all input to it.
@@ -2921,7 +3005,13 @@ impl Render for NanoShell {
                 div().into_any_element()
             }))
             .child(div().flex_1().w_full().overflow_hidden().opacity(body_opacity).relative().top(px(body_lift)).child(body))
-            .child(components::action_bar(&hint_pairs, compact_hints, &c, cx));
+            .child(components::action_bar(
+                &hint_pairs,
+                compact_hints,
+                self.nav.current() != Some(&View::Library),
+                &c,
+                cx,
+            ));
 
         if self.nav.current() == Some(&View::QuickMenu) {
             let slide = self.quick_menu_offset();
@@ -3038,11 +3128,383 @@ impl Render for NanoShell {
             root = root.child(keyboard_view(kb, title, &text, &c, cx));
         }
 
+        if self.rawg_picker.is_some() {
+            root = root.child(self.rawg_picker_view(&c, cx));
+        }
+
         root
     }
 }
 
 impl NanoShell {
+    fn activate_card_menu_item(&mut self, index: usize, item_idx: usize, cx: &mut Context<Self>) {
+        self.context_menu = None;
+        match item_idx {
+            0 => {
+                if let Some(game) = self.games.get(index).cloned() {
+                    self.fix_match_game(game, cx);
+                }
+            }
+            1 => {
+                if let Some(game) = self.games.get(index).cloned() {
+                    self.open_rawg_picker(game, cx);
+                }
+            }
+            2 => {
+                cx.global::<AudioPlayer>().play_select();
+                self.focused = index;
+                if let Some(game) = self.games.get(index).cloned() {
+                    self.launch_game_hub(game, cx);
+                }
+            }
+            3 => {
+                if let Some(game) = self.games.get(index).cloned() {
+                    self.remove_game(game, cx);
+                }
+            }
+            4 => {
+                self.focused = index;
+                self.toggle_favorite();
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    /// Search RAWG for a specific game so the user can pick the right entry manually.
+    fn open_rawg_picker(&mut self, game: crate::core::models::Game, cx: &mut Context<Self>) {
+        let client = cx.global::<RawgClient>().clone();
+        if client.api_key.trim().is_empty() {
+            self.announce("RAWG key missing: set api_key under [rawg] in data/nano.toml");
+            cx.notify();
+            return;
+        }
+        self.rawg_picker = Some(RawgPickerState {
+            game: game.clone(),
+            results: Vec::new(),
+            focused: 0,
+            loading: true,
+            status: format!("Searching RAWG for \"{}\"...", game.title),
+        });
+        cx.notify();
+
+        let query = game.title.clone();
+        let platform_id: Option<u32> = match game.platform.to_ascii_lowercase().as_str() {
+            "ps2" => Some(8),
+            "psp" => Some(38),
+            _ => None,
+        };
+
+        cx.spawn(move |this: WeakEntity<NanoShell>, cx: &mut AsyncApp| {
+            let mut app = (&*cx).clone();
+            async move {
+                let mut client = client;
+                let res = client.search_games(&query, platform_id).await;
+                let _ = this.update(&mut app, |this, cx| {
+                    if let Some(picker) = this.rawg_picker.as_mut() {
+                        picker.loading = false;
+                        picker.focused = 0;
+                        match res {
+                            Ok(list) if list.is_empty() => {
+                                picker.results.clear();
+                                picker.status = format!("No RAWG results found for \"{query}\"");
+                            }
+                            Ok(list) => {
+                                picker.status = format!("Select a match ({} found) — Enter/A to apply, Esc/B to cancel", list.len());
+                                picker.results = list;
+                            }
+                            Err(e) => {
+                                picker.results.clear();
+                                picker.status = format!("RAWG search error: {e}");
+                            }
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Apply the user-selected RAWG entry to the target game and download its cover if available.
+    fn apply_rawg_match(
+        &mut self,
+        target: crate::core::models::Game,
+        chosen: crate::rom::rawg::RawgGame,
+        cx: &mut Context<Self>,
+    ) {
+        self.rawg_picker = None;
+        self.announce(&format!("Applying \"{}\" to {}...", chosen.title, target.title));
+        cx.notify();
+
+        let db = self.db.clone();
+        let cache_dir = self.data_dir.join("cache").join("media");
+        let game_id = target.id.clone();
+
+        cx.spawn(move |this: WeakEntity<NanoShell>, cx: &mut AsyncApp| {
+            let mut app = (&*cx).clone();
+            async move {
+                let mut cover_path: Option<String> = None;
+                let mut backdrop_path: Option<String> = None;
+                let mut cover_note: Option<String> = None;
+                if let Some(ref img) = chosen.cover {
+                    match crate::rom::rawg::download_cover_art(img, &game_id, &cache_dir).await {
+                        Ok(path) => cover_path = Some(path.to_string_lossy().into_owned()),
+                        Err(e) => cover_note = Some(format!("cover download failed: {e}")),
+                    }
+                } else {
+                    cover_note = Some("no artwork URL on RAWG entry".to_string());
+                }
+                if let Some(ref b_img) = chosen.banner {
+                    if let Ok(path) = crate::rom::rawg::download_banner_art(b_img, &game_id, &cache_dir).await {
+                        backdrop_path = Some(path.to_string_lossy().into_owned());
+                    }
+                }
+
+                let genres_str = chosen.genres.as_ref().map(|gs| {
+                    gs.iter()
+                        .map(|g| g.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                });
+                let year = chosen.release_year();
+                let rating = chosen.rating;
+                let summary = chosen.summary.clone();
+                let new_title = chosen.title.clone();
+
+                let save_res = app
+                    .background_executor()
+                    .spawn(async move {
+                        let conn = db.lock().map_err(|e| e.to_string())?;
+                        conn.execute(
+                            "UPDATE games SET
+                                title = ?1,
+                                summary = COALESCE(?2, summary),
+                                genres = COALESCE(?3, genres),
+                                release_year = COALESCE(?4, release_year),
+                                rating = COALESCE(?5, rating),
+                                cover_path = COALESCE(?6, cover_path),
+                                backdrop_path = COALESCE(?7, backdrop_path)
+                             WHERE id = ?8",
+                            rusqlite::params![
+                                new_title,
+                                summary,
+                                genres_str,
+                                year,
+                                rating,
+                                cover_path,
+                                backdrop_path,
+                                game_id,
+                            ],
+                        )
+                        .map_err(|e| e.to_string())?;
+                        Ok::<_, String>(())
+                    })
+                    .await;
+
+                let msg = match save_res {
+                    Ok(()) => match cover_note {
+                        None => format!("Updated \"{}\" with RAWG match \"{}\"", target.title, chosen.title),
+                        Some(n) => format!("Updated \"{}\" ({n})", chosen.title),
+                    },
+                    Err(e) => format!("Failed saving RAWG match: {e}"),
+                };
+
+                let _ = this.update(&mut app, |this, cx| {
+                    this.announce(&msg);
+                    this.after_library_change();
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn rawg_picker_view(
+        &mut self,
+        c: &crate::ui::theme::SemanticColorTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(picker) = self.rawg_picker.as_ref() else {
+            return div().into_any_element();
+        };
+
+        let mut rows = div().id("rawg-picker-rows").flex().flex_col().gap_2().max_h(px(360.));
+        if picker.loading {
+            rows = rows.child(
+                div()
+                    .p_4()
+                    .text_color(hex(&c.text_secondary))
+                    .child(gpui_kit::SharedString::from(picker.status.clone())),
+            );
+        } else if picker.results.is_empty() {
+            rows = rows.child(
+                div()
+                    .p_4()
+                    .text_color(hex(&c.text_secondary))
+                    .child(gpui_kit::SharedString::from(picker.status.clone())),
+            );
+        } else {
+            for (i, hit) in picker.results.iter().enumerate() {
+                let selected = i == picker.focused;
+                let meta_year = hit
+                    .release_year()
+                    .map(|y| y.to_string())
+                    .unwrap_or_else(|| "—".to_string());
+                let meta_genres = hit
+                    .genres
+                    .as_ref()
+                    .map(|gs| gs.iter().take(2).map(|g| g.name.as_str()).collect::<Vec<_>>().join(", "))
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "Genre unknown".to_string());
+                let meta_rating = hit
+                    .rating
+                    .map(|r| format!("{:.0}%", r))
+                    .unwrap_or_else(|| "—".to_string());
+                let sub = format!("{meta_year}  ·  {meta_genres}  ·  {meta_rating}");
+
+                let row_bg = if selected {
+                    hex(&c.accent_primary)
+                } else {
+                    hex(&c.bg_surface)
+                };
+                let row_fg = if selected {
+                    hex(&c.on_fill(&c.accent_primary))
+                } else {
+                    hex(&c.text_primary)
+                };
+                let sub_fg = if selected {
+                    hex(&c.on_fill(&c.accent_primary))
+                } else {
+                    hex(&c.text_secondary)
+                };
+
+                let target_game = picker.game.clone();
+                let chosen_hit = hit.clone();
+
+                rows = rows.child(
+                    div()
+                        .id(("rawg-hit", i))
+                        .px_4()
+                        .py_3()
+                        .rounded(px(6.))
+                        .cursor_pointer()
+                        .bg(row_bg)
+                        .border_1()
+                        .border_color(if selected { hex(&c.focus_ring) } else { hex(&c.line()) })
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .min_w_0()
+                                .flex_1()
+                                .child(
+                                    div()
+                                        .text_base()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(row_fg)
+                                        .child(gpui_kit::SharedString::from(hit.title.clone())),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(sub_fg)
+                                        .child(gpui_kit::SharedString::from(sub)),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(row_fg)
+                                .child(if selected { "Select" } else { "Apply" }),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.apply_rawg_match(target_game.clone(), chosen_hit.clone(), cx);
+                        })),
+                );
+            }
+        }
+
+        div()
+            .id("rawg-picker-backdrop")
+            .occlude()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .bg(hex("#00000099"))
+            .flex()
+            .items_center()
+            .justify_center()
+            .p_6()
+            .on_mouse_down(gpui_kit::MouseButton::Left, cx.listener(|this, _, _, cx| {
+                this.rawg_picker = None;
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .id("rawg-picker-card")
+                    .occlude()
+                    .w_full()
+                    .max_w(px(640.))
+                    .p_5()
+                    .rounded(px(10.))
+                    .bg(hex(&c.bg_elevated))
+                    .border_2()
+                    .border_color(hex(&c.line()))
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_lg()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(hex(&c.text_primary))
+                                    .child(gpui_kit::SharedString::from(format!(
+                                        "Choose RAWG metadata — {}",
+                                        picker.game.title
+                                    ))),
+                            )
+                            .child(
+                                div()
+                                    .id("rawg-picker-close")
+                                    .px_3()
+                                    .py_1()
+                                    .rounded(px(4.))
+                                    .cursor_pointer()
+                                    .bg(hex(&c.bg_surface))
+                                    .border_1()
+                                    .border_color(hex(&c.line()))
+                                    .text_xs()
+                                    .text_color(hex(&c.text_secondary))
+                                    .child("Cancel (B)")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.rawg_picker = None;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(hex(&c.text_muted))
+                            .child(gpui_kit::SharedString::from(picker.status.clone())),
+                    )
+                    .child(rows),
+            )
+            .into_any_element()
+    }
+
     /// Right-click menu for one game card, with a click-away backdrop.
     fn card_menu(
         &mut self,
@@ -3051,20 +3513,28 @@ impl NanoShell {
         c: &crate::ui::theme::SemanticColorTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let item = |id: &'static str, label: &'static str| {
-            div()
+        let focus = self.context_menu_focus;
+        let item = |idx: usize, id: &'static str, label: &'static str| {
+            let active = idx == focus;
+            let hover_bg = c.accent_primary.clone();
+            let hover_fg = c.on_fill(&c.accent_primary);
+            let active_fg = hover_fg.clone();
+            let mut el = div()
                 .id(id)
                 .px_4()
                 .py_2()
                 .rounded(px(4.))
                 .cursor_pointer()
-                .text_color(hex(&c.text_primary))
-                .hover({
-                    let bg = c.accent_primary.clone();
-                    let fg = c.on_fill(&c.accent_primary);
-                    move |s| s.bg(hex(&bg)).text_color(hex(&fg))
-                })
-                .child(label)
+                .hover(move |s| s.bg(hex(&hover_bg)).text_color(hex(&hover_fg)));
+            if active {
+                el = el
+                    .bg(hex(&c.accent_primary))
+                    .text_color(hex(&active_fg))
+                    .font_weight(FontWeight::SEMIBOLD);
+            } else {
+                el = el.text_color(hex(&c.text_primary));
+            }
+            el.child(label)
         };
         let title = self.games.get(index).map(|g| g.title.clone()).unwrap_or_default();
         div()
@@ -3095,7 +3565,7 @@ impl NanoShell {
                     .absolute()
                     .left(pos.x)
                     .top(pos.y)
-                    .w(px(240.))
+                    .w(px(260.))
                     .p_2()
                     .rounded(px(4.))
                     .bg(hex(&c.bg_elevated))
@@ -3114,39 +3584,27 @@ impl NanoShell {
                             .max_h(px(20.))
                             .child(gpui_kit::SharedString::from(title)),
                     )
-                    .child(item("ctx-update", "Update info & cover").on_click(cx.listener(
+                    .child(item(0, "ctx-update", "Update info & cover").on_click(cx.listener(
                         move |this, _, _, cx| {
-                            this.context_menu = None;
-                            if let Some(game) = this.games.get(index).cloned() {
-                                this.fix_match_game(game, cx);
-                            }
-                            cx.notify();
+                            this.activate_card_menu_item(index, 0, cx);
                         },
                     )))
-                    .child(item("ctx-play", "Play").on_click(cx.listener(move |this, _, _, cx| {
-                        cx.global::<AudioPlayer>().play_select();
-                        this.context_menu = None;
-                        this.focused = index;
-                        if let Some(game) = this.games.get(index).cloned() {
-                            this.launch_game_hub(game, cx);
-                        }
-                        cx.notify();
+                    .child(item(1, "ctx-rawg", "Choose metadata from RAWG").on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.activate_card_menu_item(index, 1, cx);
+                        },
+                    )))
+                    .child(item(2, "ctx-play", "Play").on_click(cx.listener(move |this, _, _, cx| {
+                        this.activate_card_menu_item(index, 2, cx);
                     })))
-                    .child(item("ctx-remove", "Remove from library").on_click(cx.listener(
+                    .child(item(3, "ctx-remove", "Remove from library").on_click(cx.listener(
                         move |this, _, _, cx| {
-                            this.context_menu = None;
-                            if let Some(game) = this.games.get(index).cloned() {
-                                this.remove_game(game, cx);
-                            }
-                            cx.notify();
+                            this.activate_card_menu_item(index, 3, cx);
                         },
                     )))
-                    .child(item("ctx-fav", "Favorite / unfavorite").on_click(cx.listener(
+                    .child(item(4, "ctx-fav", "Favorite / unfavorite").on_click(cx.listener(
                         move |this, _, _, cx| {
-                            this.context_menu = None;
-                            this.focused = index;
-                            this.toggle_favorite();
-                            cx.notify();
+                            this.activate_card_menu_item(index, 4, cx);
                         },
                     ))),
             )
@@ -3253,7 +3711,12 @@ impl NanoShell {
             }
         }
         let art = |g: &Game| -> AnyElement {
-            match g.cover_path.as_ref().filter(|p| std::path::Path::new(p).exists()) {
+            let banner_or_cover = g
+                .backdrop_path
+                .as_ref()
+                .filter(|p| std::path::Path::new(p).exists())
+                .or_else(|| g.cover_path.as_ref().filter(|p| std::path::Path::new(p).exists()));
+            match banner_or_cover {
                 Some(p) => img(crate::rom::thumbs::hero_image(p))
                     .size_full()
                     .object_fit(ObjectFit::Cover)
@@ -3263,9 +3726,9 @@ impl NanoShell {
         };
 
         let content_w = (self.win_w - 2.0 * pad).max(320.0);
-        let hero_w = (content_w * 0.45).floor();
+        let hero_w = (content_w * 0.48).floor();
         let hero_h = (hero_w * 9.0 / 16.0).floor();
-        let side_h = (hero_h * 0.89).floor();
+        let side_h = hero_h;
         let side_w = (side_h / 1.5).floor();
 
         let hero_settle = fade.unwrap_or(0.0) * 10.0;
@@ -3383,41 +3846,19 @@ impl NanoShell {
             .child(div().flex().items_center().gap(px(32.)).child(hero).child(side))
             .child(title_row);
 
-        // Shelf of covers; the focused one carries the focus ring.
+        // Grid of covers on Home; the focused one carries the focus ring.
         let tile_w = 190.0 * s;
         let tile_h = 285.0 * s;
-        let mut shelf = div()
-            .id("home-shelf")
+        let mut grid = div()
+            .id("home-grid")
             .w_full()
-            .h(px(tile_h + 16.))
-            .flex_none()
             .flex()
-            .overflow_x_scroll()
+            .flex_wrap()
             .px(px(pad))
-            .gap(px(24. * s))
-            .track_scroll(&self.shelf_scroll)
-            .on_mouse_down(gpui_kit::MouseButton::Left, cx.listener(|this, e: &gpui_kit::MouseDownEvent, _, _| {
-                this.shelf_drag = Some(components::swipe::DragScroll::begin(
-                    &this.shelf_scroll, true, f32::from(e.position.x),
-                ));
-            }))
-            .on_mouse_move(cx.listener(|this, e: &gpui_kit::MouseMoveEvent, _, _| {
-                if e.pressed_button == Some(gpui_kit::MouseButton::Left) {
-                    if let Some(d) = this.shelf_drag.as_mut() {
-                        d.update(&this.shelf_scroll, f32::from(e.position.x));
-                    }
-                }
-            }))
-            .on_mouse_up(gpui_kit::MouseButton::Left, cx.listener(|this, _, _, _| {
-                if let Some(d) = this.shelf_drag.take() {
-                    if d.moved() {
-                        this.drag_ended = Some(std::time::Instant::now());
-                    }
-                }
-            }));
+            .gap(px(24. * s));
         for i in 0..n {
-            shelf = shelf.child(
-                components::cover_tile("home-shelf", i, ("tile", i), &self.games[i], tile_w, tile_h, i == self.focused, false, c)
+            grid = grid.child(
+                components::cover_tile("home-grid", i, ("tile", i), &self.games[i], tile_w, tile_h, i == self.focused, false, c)
                     .on_mouse_down(
                         gpui_kit::MouseButton::Right,
                         cx.listener(move |this, ev: &gpui_kit::MouseDownEvent, _, cx| {
@@ -3446,10 +3887,10 @@ impl NanoShell {
                     .text_color(hex(&c.text_primary))
                     .child("From your library"),
             )
-            .child(shelf)
+            .child(grid)
             .relative();
 
-        // The whole page scrolls vertically so the shelf stays reachable on small windows.
+        // The whole page scrolls vertically so the grid stays reachable on small windows.
         div()
             .id("home-page")
             .size_full()

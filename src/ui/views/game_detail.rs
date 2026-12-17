@@ -296,10 +296,81 @@ pub fn game_detail_view(
                 )),
         );
 
+    let banner_source = game
+        .backdrop_path
+        .as_ref()
+        .filter(|p| std::path::Path::new(p).exists())
+        .or_else(|| {
+            game.cover_path
+                .as_ref()
+                .filter(|p| std::path::Path::new(p).exists())
+        })
+        .cloned();
+
     div()
         .size_full()
-        .flex()
+        .relative()
+        .overflow_hidden()
         .bg(hex(&c.bg_base))
-        .child(left)
-        .child(info)
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .w_full()
+                .h(px(380.))
+                .overflow_hidden()
+                .when_some(banner_source, |d, path| {
+                    let hero_path = crate::rom::thumbs::hero_image(&path);
+                    d
+                        // Diffused outer backdrop layer for soft console depth.
+                        .child(
+                            img(hero_path.clone())
+                                .w(px(props.win_w + 96.))
+                                .h(px(452.))
+                                .relative()
+                                .left(px(-48.))
+                                .top(px(-36.))
+                                .opacity(0.24)
+                                .object_fit(ObjectFit::Cover),
+                        )
+                        // Primary widescreen banner layer.
+                        .child(
+                            img(hero_path)
+                                .w(px(props.win_w + 32.))
+                                .h(px(396.))
+                                .relative()
+                                .left(px(-16.))
+                                .top(px(-8.))
+                                .opacity(0.46)
+                                .object_fit(ObjectFit::Cover),
+                        )
+                })
+                // Darkening scrim across the banner + strong fade into bg_base at bottom.
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .bg(hex(&crate::ui::components::buttons::alpha(&c.bg_base, "8c"))),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .w_full()
+                        .h(px(160.))
+                        .bg(hex(&crate::ui::components::buttons::alpha(&c.bg_base, "f2"))),
+                ),
+        )
+        .child(
+            div()
+                .relative()
+                .size_full()
+                .flex()
+                .child(left)
+                .child(info),
+        )
 }

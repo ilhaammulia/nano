@@ -96,6 +96,13 @@ impl RawgClient {
         if let Some(first) = games.first_mut() {
             if let Ok(d) = self.get_json::<RawgDetail>(&format!("/games/{}", first.id), &[]).await {
                 first.summary = d.description_raw.filter(|t| !t.trim().is_empty());
+                if first.banner.is_none() {
+                    first.banner = d
+                        .background_image_additional
+                        .clone()
+                        .or_else(|| d.background_image.clone())
+                        .map(|url| RawgImage { url });
+                }
                 if first.cover.is_none() {
                     first.cover = d
                         .background_image
@@ -104,12 +111,18 @@ impl RawgClient {
                 }
             }
             // Older console games often have no background picture: use a screenshot.
-            if first.cover.is_none() {
+            if first.cover.is_none() || first.banner.is_none() {
                 if let Ok(shots) = self
                     .get_json::<RawgShots>(&format!("/games/{}/screenshots", first.id), &[])
                     .await
                 {
-                    first.cover = shots.results.into_iter().next().map(|s| RawgImage { url: s.image });
+                    let shot_url = shots.results.into_iter().next().map(|s| RawgImage { url: s.image });
+                    if first.cover.is_none() {
+                        first.cover = shot_url.clone();
+                    }
+                    if first.banner.is_none() {
+                        first.banner = shot_url;
+                    }
                 }
             }
         }
@@ -206,7 +219,7 @@ impl std::fmt::Display for RawgError {
 impl Global for RawgClient {}
 
 /// The slice of a RAWG game Nano uses.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct RawgGame {
     pub id: i32,
     pub title: String,
@@ -215,18 +228,21 @@ pub struct RawgGame {
     /// 0-100 (RAWG sends 0-5).
     pub rating: Option<f64>,
     pub cover: Option<RawgImage>,
+    pub banner: Option<RawgImage>,
     released: Option<String>,
 }
 
 impl From<RawgHit> for RawgGame {
     fn from(h: RawgHit) -> Self {
+        let img = h.background_image.map(|url| RawgImage { url });
         Self {
             id: h.id,
             title: h.name,
             summary: None,
             genres: if h.genres.is_empty() { None } else { Some(h.genres) },
             rating: h.rating.filter(|r| *r > 0.0).map(|r| r * 20.0),
-            cover: h.background_image.map(|url| RawgImage { url }),
+            cover: img.clone(),
+            banner: img,
             released: h.released,
         }
     }
@@ -239,7 +255,7 @@ impl RawgGame {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct RawgGenre {
     pub name: String,
 }
@@ -250,7 +266,7 @@ impl std::fmt::Display for RawgGenre {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct RawgImage {
     /// Full picture URL.
     pub url: String,
@@ -262,6 +278,26 @@ pub async fn download_cover_art(
     image: &RawgImage,
     game_id: &str,
     cache_dir: &Path,
+) -> Result<std::path::PathBuf, RawgError> {
+    download_media_file(image, game_id, "cover.jpg", cache_dir, true).await
+}
+
+/// Download landscape banner art from an RAWG image URL and save to `data/cache/media/{game_id}/banner.jpg`.
+/// Returns the local path on success.
+pub async fn download_banner_art(
+    image: &RawgImage,
+    game_id: &str,
+    cache_dir: &Path,
+) -> Result<std::path::PathBuf, RawgError> {
+    download_media_file(image, game_id, "banner.jpg", cache_dir, false).await
+}
+
+async fn download_media_file(
+    image: &RawgImage,
+    game_id: &str,
+    filename: &str,
+    cache_dir: &Path,
+    make_thumb: bool,
 ) -> Result<std::path::PathBuf, RawgError> {
     // RAWG can resize on its side: ask for a 640px wide picture instead of the full-size one.
     let url = match image.url.split_once("/media/") {
@@ -280,21 +316,23 @@ pub async fn download_cover_art(
         .map_err(RawgError::Http)?;
 
     if !resp.status().is_success() {
-        return Err(RawgError::Api(format!("cover download failed ({})", resp.status())));
+        return Err(RawgError::Api(format!("{filename} download failed ({})", resp.status())));
     }
 
     let media_dir = cache_dir.join("media").join(game_id);
     fs::create_dir_all(&media_dir)
         .map_err(|e| RawgError::Io(e.to_string()))?;
 
-    let out_path = media_dir.join("cover.jpg");
+    let out_path = media_dir.join(filename);
     let bytes = resp.bytes().await.map_err(RawgError::Http)?;
     let mut file = fs::File::create(&out_path)
         .map_err(|e| RawgError::Io(e.to_string()))?;
     file.write_all(&bytes)
         .map_err(|e| RawgError::Io(e.to_string()))?;
     drop(file);
-    crate::rom::thumbs::make_thumb(&out_path);
+    if make_thumb {
+        crate::rom::thumbs::make_thumb(&out_path);
+    }
 
     Ok(out_path)
 }

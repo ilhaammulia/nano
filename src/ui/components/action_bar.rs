@@ -10,6 +10,7 @@ use gpui_kit::{div, px, Context, FontWeight};
 pub fn action_bar(
     hints: &[(&str, &str)],
     compact: bool,
+    show_library: bool,
     c: &crate::ui::theme::SemanticColorTokens,
     cx: &mut Context<NanoShell>,
 ) -> impl IntoElement {
@@ -87,6 +88,10 @@ pub fn action_bar(
         .on_click(cx.listener(|this, _, _, cx| {
             this.open_library(cx);
         }));
+    let mut left = div().flex().items_center().gap_4().child(menu);
+    if show_library {
+        left = left.child(library);
+    }
     div()
         .id("action-bar")
         .w_full()
@@ -96,7 +101,7 @@ pub fn action_bar(
         .items_center()
         .justify_between()
         .bg(hex(&bar_bg(c)))
-        .child(div().flex().items_center().gap_4().child(menu).child(library))
+        .child(left)
         .child(if compact {
             crate::ui::components::steam::hint_row_tight(hints, c).into_any_element()
         } else {
