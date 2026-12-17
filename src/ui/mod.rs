@@ -245,6 +245,13 @@ pub struct NanoShell {
     shelf_scroll: ScrollHandle,
     /// Library list scroll position; keeps the focused row on screen.
     library_scroll: ScrollHandle,
+    /// Active touch/mouse drag on the shelf or the Library list.
+    shelf_drag: Option<components::swipe::DragScroll>,
+    library_drag: Option<components::swipe::DragScroll>,
+    /// When the last drag ended; clicks right after are ignored.
+    drag_ended: Option<std::time::Instant>,
+    /// Text scale from the "Large text" setting (1.0 or 1.25).
+    text_scale: f32,
     /// Last focused card the grid was scrolled to.
     scrolled_to: Option<usize>,
     /// Progress panel for long jobs (adding games, fetching covers).
@@ -374,6 +381,7 @@ impl NanoShell {
             cx.notify();
         });
 
+        let text_scale = if config.lock().map(|c| c.large_text).unwrap_or(false) { 1.25 } else { 1.0 };
         let mut shell = Self {
             theme_engine,
             theme,
@@ -411,6 +419,10 @@ impl NanoShell {
             grid_cols: 6,
             shelf_scroll: ScrollHandle::new(),
             library_scroll: ScrollHandle::new(),
+            shelf_drag: None,
+            library_drag: None,
+            drag_ended: None,
+            text_scale,
             scrolled_to: None,
             progress: Arc::new(Mutex::new(Default::default())),
             picked_paths: Arc::new(Mutex::new(None)),
@@ -914,6 +926,15 @@ impl NanoShell {
                 }
                 crate::ui::components::busy::set_reduce_motion(on);
                 self.settings_state.status = format!("Reduce motion: {}", if on { "On" } else { "Off" });
+                cx.notify();
+            }
+            SettingsAction::ToggleLargeText => {
+                let on = self.settings_state.toggle_large_text();
+                if let Ok(mut cfg) = self.config.lock() {
+                    cfg.large_text = on;
+                }
+                self.text_scale = if on { 1.25 } else { 1.0 };
+                self.settings_state.status = format!("Large text: {}", if on { "On" } else { "Off" });
                 cx.notify();
             }
             SettingsAction::CycleCloudProvider => self.cycle_cloud_provider(),
@@ -2040,6 +2061,9 @@ impl NanoShell {
 
     /// Click on a cover tile: focus it, or open Game Hub if it already has focus.
     pub(crate) fn tile_clicked(&mut self, index: usize, cx: &mut Context<Self>) {
+        if components::swipe::click_is_guarded(self.drag_ended) {
+            return;
+        }
         if self.focused == index {
             if let Some(game) = self.games.get(index).cloned() {
                 self.launch_game_hub(game, cx);
@@ -2136,6 +2160,8 @@ impl Render for NanoShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         window.focus(&self.focus, cx);
         self.app_window = Some(window.window_handle());
+        // Every text size in the app is in rems, so one value scales all of them.
+        window.set_rem_size(px(16. * self.text_scale));
         let c = self.theme.colors.clone();
         // Cards are 180 wide with 16 gaps and 32 padding on each side.
         let width: f32 = window.viewport_size().width.into();
@@ -2688,7 +2714,26 @@ impl NanoShell {
                 .px(self.spx(8.))
                 .py(self.spx(6.))
                 .gap(self.spx(6.))
-                .track_scroll(&self.shelf_scroll);
+                .track_scroll(&self.shelf_scroll)
+                .on_mouse_down(gpui_kit::MouseButton::Left, cx.listener(|this, e: &gpui_kit::MouseDownEvent, _, _| {
+                    this.shelf_drag = Some(components::swipe::DragScroll::begin(
+                        &this.shelf_scroll, true, f32::from(e.position.x),
+                    ));
+                }))
+                .on_mouse_move(cx.listener(|this, e: &gpui_kit::MouseMoveEvent, _, _| {
+                    if e.pressed_button == Some(gpui_kit::MouseButton::Left) {
+                        if let Some(d) = this.shelf_drag.as_mut() {
+                            d.update(&this.shelf_scroll, f32::from(e.position.x));
+                        }
+                    }
+                }))
+                .on_mouse_up(gpui_kit::MouseButton::Left, cx.listener(|this, _, _, _| {
+                    if let Some(d) = this.shelf_drag.take() {
+                        if d.moved() {
+                            this.drag_ended = Some(std::time::Instant::now());
+                        }
+                    }
+                }));
             for i in 0..n {
                 let focused = i == self.focused;
                 shelf = shelf.child(components::game_card(
@@ -2825,7 +2870,26 @@ impl NanoShell {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .track_scroll(&self.library_scroll);
+            .track_scroll(&self.library_scroll)
+            .on_mouse_down(gpui_kit::MouseButton::Left, cx.listener(|this, e: &gpui_kit::MouseDownEvent, _, _| {
+                this.library_drag = Some(components::swipe::DragScroll::begin(
+                    &this.library_scroll, false, f32::from(e.position.y),
+                ));
+            }))
+            .on_mouse_move(cx.listener(|this, e: &gpui_kit::MouseMoveEvent, _, _| {
+                if e.pressed_button == Some(gpui_kit::MouseButton::Left) {
+                    if let Some(d) = this.library_drag.as_mut() {
+                        d.update(&this.library_scroll, f32::from(e.position.y));
+                    }
+                }
+            }))
+            .on_mouse_up(gpui_kit::MouseButton::Left, cx.listener(|this, _, _, _| {
+                if let Some(d) = this.library_drag.take() {
+                    if d.moved() {
+                        this.drag_ended = Some(std::time::Instant::now());
+                    }
+                }
+            }));
         for (i, game) in state.games.iter().enumerate() {
             let is_focused = i == focused;
             list = list.child(
@@ -2838,6 +2902,9 @@ impl NanoShell {
                     cx,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    if components::swipe::click_is_guarded(this.drag_ended) {
+                        return;
+                    }
                     if let Some(game) = this.library_state.games.get(i).cloned() {
                         this.library_state.focused = i;
                         this.launch_game_hub(game, cx);

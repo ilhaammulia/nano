@@ -22,6 +22,9 @@ pub struct NanoConfig {
     /// Turn off tweens and pulsing animations (accessibility).
     #[serde(default)]
     pub reduce_motion: bool,
+    /// Scale all text up by 25% (accessibility).
+    #[serde(default)]
+    pub large_text: bool,
 }
 
 impl NanoConfig {

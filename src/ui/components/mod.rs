@@ -14,6 +14,7 @@ pub mod notifications;
 pub mod launch_zoom;
 pub mod guide_overlay;
 pub mod game_menu;
+pub mod swipe;
 pub mod title_strip;
 
 pub use game_card::{game_card, GameCardProps};
