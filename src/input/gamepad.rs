@@ -24,6 +24,8 @@ pub struct GamepadState {
     pub dpad: (f32, f32),
     /// Exit chord (Mode+Start or L3+R3) held long enough this frame.
     pub exit_requested: bool,
+    /// Name of the connected controller as reported by the OS (e.g. "Xbox Wireless Controller").
+    pub controller_name: String,
 }
 
 impl GamepadState {
@@ -58,6 +60,11 @@ impl Gamepad {
             l3r3_since: None,
             last_poll: Instant::now(),
         }
+    }
+
+    /// Remember the connected controller's name so glyphs can match its brand.
+    pub fn set_controller_name(&mut self, name: String) {
+        self.state.controller_name = name;
     }
 
     /// Called by the foreground poll task once per frame.

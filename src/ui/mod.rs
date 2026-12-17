@@ -225,8 +225,18 @@ pub struct NanoShell {
     discord_state: crate::ui::views::discord_setup::DiscordState,
     /// A game waiting for the pre-launch sync to finish.
     pending_launch: Option<Game>,
-    /// Short-lived message bubble.
-    toast: Option<(String, std::time::Instant)>,
+    /// Notification cards in the top-right corner (newest last, max 3 shown).
+    notifications: Vec<components::Notification>,
+    /// Guide button overlay (controller legend) is open.
+    show_guide: bool,
+    /// In-game Guide menu is open while an emulator runs: highlighted row index.
+    in_game_menu: Option<usize>,
+    /// Handle of Nano's own window, used to bring it forward or minimize it.
+    app_window: Option<gpui_kit::AnyWindowHandle>,
+    /// Last result line shown in the in-game menu.
+    game_menu_status: String,
+    /// When the launch zoom started (ms since app start); zoom plays for 600ms.
+    launch_started: Option<u128>,
     /// Right-click menu on a game card: (game index, window position).
     context_menu: Option<(usize, gpui_kit::Point<gpui_kit::Pixels>)>,
     /// Cards per row, measured from the window width each frame.
@@ -294,6 +304,10 @@ impl NanoShell {
                 (s.just_pressed.clone(), s.exit_requested, s.left_stick)
             };
 
+            if !just_pressed.is_empty() {
+                // Error cards stay until the user presses a button.
+                this.dismiss_error_notices();
+            }
             let mut keys: Vec<&'static str> = Vec::new();
             for btn in &just_pressed {
                 match btn {
@@ -304,7 +318,8 @@ impl NanoShell {
                     Button::South | Button::Start => keys.push("enter"),
                     Button::East => keys.push("escape"),
                     Button::North => keys.push("y"),
-                    Button::Select | Button::Mode => keys.push("menu"),
+                    Button::Select => keys.push("menu"),
+                    Button::Mode => keys.push("guide"),
                     Button::LeftTrigger => keys.push("lb"),
                     Button::RightTrigger => keys.push("rb"),
                     _ => {}
@@ -384,7 +399,12 @@ impl NanoShell {
             watch_flag: None,
             presence: crate::discord::Presence::new(),
             discord_state: Default::default(),
-            toast: None,
+            notifications: Vec::new(),
+            show_guide: false,
+            in_game_menu: None,
+            app_window: None,
+            game_menu_status: String::new(),
+            launch_started: None,
             context_menu: None,
             grid_cols: 6,
             shelf_scroll: ScrollHandle::new(),
@@ -683,6 +703,7 @@ impl NanoShell {
                     self.watch_flag = Some(running);
                 }
                 self.launch_handle = Some(handle);
+                self.launch_started = Some(crate::ui::components::busy::anim_ms());
                 self.launching = Some(game);
             }
             Err(err) => {
@@ -971,7 +992,20 @@ impl NanoShell {
     /// True while something on screen moves (busy bar, dots, toast timeout). Only then
     /// does the shell repaint on its own; an idle Nano draws nothing and uses no CPU.
     fn is_animating(&self) -> bool {
-        self.is_busy() || self.toast.is_some()
+        self.is_busy()
+            || self.notifications.iter().any(|n| n.kind != components::NotificationKind::Error)
+            || self.launch_zoom_running()
+    }
+
+    /// True during the first 600ms after a launch, while the cover zooms in.
+    fn launch_zoom_running(&self) -> bool {
+        self.launch_started
+            .map_or(false, |s| crate::ui::components::busy::anim_ms().saturating_sub(s) < 600)
+    }
+
+    /// Error notifications stay until the user presses something.
+    fn dismiss_error_notices(&mut self) {
+        self.notifications.retain(|n| n.kind != components::NotificationKind::Error);
     }
 
     fn is_busy(&self) -> bool {
@@ -994,6 +1028,7 @@ impl NanoShell {
         if exited {
             self.launch_handle = None;
             self.launching = None;
+            self.in_game_menu = None;
             self.reload_games();
             self.end_play();
             self.start_cloud_sync(2, None);
@@ -1459,7 +1494,30 @@ impl NanoShell {
         self.notice = text.to_string();
         self.rom_manager_state.status = text.to_string();
         self.quick_menu_state.status = text.to_string();
-        self.toast = Some((text.to_string(), std::time::Instant::now()));
+        let lower = text.to_lowercase();
+        let kind = if lower.contains("could not") || lower.contains("failed") || lower.contains("error") {
+            components::NotificationKind::Error
+        } else if lower.contains("warn") || lower.contains("not installed") {
+            components::NotificationKind::Warning
+        } else {
+            components::NotificationKind::Info
+        };
+        let ttl = match kind {
+            components::NotificationKind::Error => std::time::Duration::from_secs(3600),
+            components::NotificationKind::Warning => std::time::Duration::from_secs(8),
+            _ => std::time::Duration::from_secs(4),
+        };
+        self.notifications.push(components::Notification {
+            id: self.notifications.len() as u64 + crate::ui::components::busy::anim_ms() as u64,
+            title: "Nano".to_string(),
+            body: Some(text.to_string()),
+            kind,
+            expires_at: std::time::Instant::now() + ttl,
+        });
+        if self.notifications.len() > 3 {
+            let extra = self.notifications.len() - 3;
+            self.notifications.drain(0..extra);
+        }
     }
 
     /// Fix Match button: re-read every game's disc serial, then refresh all info and covers.
@@ -1670,6 +1728,46 @@ impl NanoShell {
     // ----- input ---------------------------------------------------------
 
     fn handle_key(&mut self, key: &str, cx: &mut Context<Self>) {
+        // While a game runs, Guide opens the in-game menu over it.
+        if self.launch_handle.is_some() {
+            if key == "guide" {
+                if self.in_game_menu.is_some() {
+                    self.resume_game(cx);
+                } else {
+                    self.open_game_menu(cx);
+                }
+                return;
+            }
+            if let Some(index) = self.in_game_menu {
+                let last = components::game_menu::ROWS.len() - 1;
+                match key {
+                    "up" => self.in_game_menu = Some(index.saturating_sub(1)),
+                    "down" => self.in_game_menu = Some((index + 1).min(last)),
+                    "escape" => self.resume_game(cx),
+                    "enter" => match index {
+                        0 => self.resume_game(cx),
+                        1 => self.sync_from_game_menu(cx),
+                        _ => self.quit_from_game_menu(cx),
+                    },
+                    _ => {}
+                }
+                cx.notify();
+                return;
+            }
+        }
+        // Guide button toggles the controller legend from anywhere.
+        if key == "guide" {
+            self.show_guide = !self.show_guide;
+            cx.notify();
+            return;
+        }
+        if self.show_guide {
+            if matches!(key, "escape" | "enter") {
+                self.show_guide = false;
+                cx.notify();
+            }
+            return;
+        }
         // Dismiss the boot splash on any input.
         if self.boot_started.is_some() {
             self.boot_started = None;
@@ -1966,6 +2064,41 @@ impl NanoShell {
         self.handle_key("enter", cx);
     }
 
+    /// Guide pressed during play: bring Nano forward and show the menu on Resume.
+    fn open_game_menu(&mut self, cx: &mut Context<Self>) {
+        self.in_game_menu = Some(0);
+        self.game_menu_status.clear();
+        self.show_guide = false;
+        if let Some(handle) = self.app_window {
+            let _ = handle.update(cx, |_, window, _| window.activate_window());
+        }
+        cx.activate(true);
+    }
+
+    /// Close the menu and minimize Nano so the running emulator is visible again.
+    fn resume_game(&mut self, cx: &mut Context<Self>) {
+        self.in_game_menu = None;
+        if let Some(handle) = self.app_window {
+            let _ = handle.update(cx, |_, window, _| window.minimize_window());
+        }
+    }
+
+    fn sync_from_game_menu(&mut self, cx: &mut Context<Self>) {
+        if !self.cloud_cfg().is_set() {
+            self.game_menu_status = "Cloud saves are not set up yet.".to_string();
+            return;
+        }
+        self.game_menu_status = "Syncing saves...".to_string();
+        self.start_cloud_sync(0, None);
+        cx.notify();
+    }
+
+    fn quit_from_game_menu(&mut self, cx: &mut Context<Self>) {
+        self.in_game_menu = None;
+        self.stop_emulator();
+        cx.notify();
+    }
+
     /// Stop the running emulator and return to the shell (same as the exit chord).
     pub(crate) fn stop_emulator(&mut self) {
         if let Some(mut handle) = self.launch_handle.take() {
@@ -1990,6 +2123,7 @@ impl Focusable for NanoShell {
 impl Render for NanoShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         window.focus(&self.focus, cx);
+        self.app_window = Some(window.window_handle());
         let c = self.theme.colors.clone();
         // Cards are 180 wide with 16 gaps and 32 padding on each side.
         let width: f32 = window.viewport_size().width.into();
@@ -2098,18 +2232,28 @@ impl Render for NanoShell {
                 self.context_menu = None;
             }
         }
-        if self.toast.as_ref().map_or(false, |(_, at)| at.elapsed().as_secs() >= 6) {
-            self.toast = None;
-        }
-        if let Some((text, _)) = self.toast.clone() {
-            root = root.child(components::toast_panel(&text, &c));
+        let now = std::time::Instant::now();
+        self.notifications.retain(|n| n.expires_at > now);
+        if !self.notifications.is_empty() {
+            root = root.child(components::notification_stack(&self.notifications, &c));
         }
         let job = self.progress.lock().ok().map(|p| p.clone()).filter(|p| p.active);
         if let Some(job) = job {
             root = root.child(components::progress_panel(&job, &c));
         }
         if let Some(title) = self.launching.as_ref().map(|g| g.title.clone()) {
-            root = root.child(components::launch_veil(&title, &c, cx));
+            match self.launch_started.filter(|_| self.launch_zoom_running()) {
+                Some(started) => root = root.child(components::launch_zoom(&title, started, &c)),
+                None => root = root.child(components::launch_veil(&title, &c, cx)),
+            }
+        }
+        if let Some(index) = self.in_game_menu {
+            let title = self.launching.as_ref().map(|g| g.title.clone()).unwrap_or_default();
+            root = root.child(components::in_game_menu(index, &title, &self.game_menu_status, &c));
+        }
+        if self.show_guide {
+            let controller = components::glyphs::detect_controller_type(&cx.global::<Gamepad>().state().controller_name);
+            root = root.child(components::guide_overlay(controller, &c));
         }
 
         // Boot splash: centered logo that fades in over the first second, skippable by any button.
@@ -2754,8 +2898,19 @@ pub fn run() {
                             events.push(e);
                         }
                     }
+                    // On (re)connect, read the device name so glyphs match the brand.
+                    let connected_name = gilrs.as_ref().and_then(|g| {
+                        events
+                            .iter()
+                            .rev()
+                            .find(|e| matches!(e.event, gilrs::EventType::Connected))
+                            .map(|e| g.gamepad(e.id).name().to_string())
+                    });
                     if !events.is_empty() || chord {
                         chord = app.update_global::<Gamepad, bool>(|gp, _app| {
+                            if let Some(name) = connected_name {
+                                gp.set_controller_name(name);
+                            }
                             gp.tick(events);
                             gp.chord_pending()
                         });
