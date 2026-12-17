@@ -81,7 +81,7 @@ pub fn launch_zoom(
                     div()
                         .text_color(hex(&c.text_primary))
                         .font_weight(FontWeight::BOLD)
-                        .text_size(px(24.))
+                        .text_size(gpui_kit::rems(24. / 16.))
                         .child(SharedString::from(format!("Launching {title}"))),
                 ),
         )

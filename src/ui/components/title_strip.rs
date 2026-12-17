@@ -24,7 +24,8 @@ fn logo(size: f32) -> impl IntoElement {
     img(logo_image()).size(px(size)).flex_none().object_fit(ObjectFit::Contain)
 }
 
-pub fn title_strip(c: &crate::ui::theme::SemanticColorTokens) -> impl IntoElement {
+/// The top bar: logo, then the clock and sync status (no battery), then the window buttons.
+pub fn title_strip(clock: &str, sync: &str, c: &crate::ui::theme::SemanticColorTokens) -> impl IntoElement {
     let button = |id: &'static str, glyph: &'static str, area: WindowControlArea, danger: bool| {
         let hover = if danger { "#E81123".to_string() } else { c.bg_surface.clone() };
         div()
@@ -63,6 +64,18 @@ pub fn title_strip(c: &crate::ui::theme::SemanticColorTokens) -> impl IntoElemen
             div()
                 .h_full()
                 .flex()
+                .items_center()
+                .child(
+                    div()
+                        .px_3()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .text_xs()
+                        .text_color(hex(&c.text_secondary))
+                        .child(sync.to_string())
+                        .child(div().text_color(hex(&c.text_primary)).child(clock.to_string())),
+                )
                 .child(button("win-min", "—", WindowControlArea::Min, false))
                 .child(button("win-max", "☐", WindowControlArea::Max, false))
                 .child(button("win-close", "✕", WindowControlArea::Close, true)),

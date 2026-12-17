@@ -80,7 +80,7 @@ pub fn game_card(
             .child(
                 div()
                     .text_color(hex(&with_alpha(&c.accent_secondary, "88")))
-                    .text_size(spx(72.))
+                    .text_size(gpui_kit::rems(72. * scale / 16.))
                     .font_weight(FontWeight::BOLD)
                     .child(SharedString::from(monogram(&game.title))),
             )
@@ -117,7 +117,7 @@ pub fn game_card(
         .gap_0p5()
         .child(
             div()
-                .text_size(spx(14.))
+                .text_size(gpui_kit::rems(14. * scale / 16.))
                 .font_weight(FontWeight::BOLD)
                 .text_color(hex(&c.text_primary))
                 .overflow_hidden()

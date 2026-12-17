@@ -23,7 +23,7 @@ pub fn screen_header(title: &str, c: &Colors, cx: &mut Context<NanoShell>) -> im
         .child(
             div()
                 .font_family("Georgia")
-                .text_size(px(36.))
+                .text_size(gpui_kit::rems(36. / 16.))
                 .text_color(hex(&c.text_primary))
                 .child(SharedString::from(title.to_string())),
         )

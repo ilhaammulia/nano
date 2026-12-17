@@ -84,10 +84,6 @@ pub(crate) enum KeyboardTarget {
     CloudUsername,
     CloudPassword,
     DiscordId,
-    AddGameTitle,
-    AddGamePlatform,
-    AddGameSummary,
-    AddGameGenres,
 }
 
 /// What the keyboard is currently editing (view + field).
@@ -244,7 +240,7 @@ pub struct NanoShell {
     /// Scroll handle for the horizontal home shelf.
     shelf_scroll: ScrollHandle,
     /// Library list scroll position; keeps the focused row on screen.
-    library_scroll: ScrollHandle,
+    library_scroll: gpui_kit::UniformListScrollHandle,
     /// Active touch/mouse drag on the shelf or the Library list.
     shelf_drag: Option<components::swipe::DragScroll>,
     library_drag: Option<components::swipe::DragScroll>,
@@ -277,8 +273,8 @@ pub struct NanoShell {
     keyboard_state: Option<KeyboardState>,
     /// Which field the keyboard is currently editing.
     keyboard_edit: Option<KeyboardEdit>,
-    /// Add-game dialog state, Some when adding a game.
-    add_game_state: Option<crate::ui::views::add_game::AddGameState>,
+    /// Local minute last shown in the title bar clock; a change repaints the screen.
+    clock_minute: i64,
     /// When the boot splash started (anim ms), or None once dismissed.
     boot_started: Option<u128>,
     /// Previous game during a hero cross-fade, for the fade-out layer.
@@ -418,7 +414,7 @@ impl NanoShell {
             context_menu: None,
             grid_cols: 6,
             shelf_scroll: ScrollHandle::new(),
-            library_scroll: ScrollHandle::new(),
+            library_scroll: gpui_kit::UniformListScrollHandle::new(),
             shelf_drag: None,
             library_drag: None,
             drag_ended: None,
@@ -437,7 +433,7 @@ impl NanoShell {
             file_browser_state: FileBrowserState::default(),
             keyboard_state: None,
             keyboard_edit: None,
-            add_game_state: None,
+            clock_minute: chrono::Local::now().timestamp() / 60,
             boot_started: Some(crate::ui::components::busy::anim_ms()),
             hero_prev_game: None,
             hero_fade_start: None,
@@ -506,6 +502,25 @@ impl NanoShell {
             _ => {}
         }
         games
+    }
+
+    /// Take a game out of the library. Only the database entry goes; files stay on disk.
+    fn remove_game(&mut self, game: Game, cx: &mut Context<Self>) {
+        let result = match self.db.lock() {
+            Ok(conn) => database::delete_game(&conn, &game.id).map_err(|e| e.to_string()),
+            Err(_) => Err("database is busy".to_string()),
+        };
+        match result {
+            Ok(_) => {
+                self.after_library_change();
+                self.announce(&format!(
+                    "Removed {} from the library. Its files are still on disk.",
+                    game.title
+                ));
+            }
+            Err(e) => self.announce(&format!("Could not remove {}: {e}", game.title)),
+        }
+        cx.notify();
     }
 
     fn reload_games(&mut self) {
@@ -768,14 +783,6 @@ impl NanoShell {
             KeyboardTarget::DiscordId => {
                 self.discord_state.type_text(text);
             }
-            KeyboardTarget::AddGameTitle
-            | KeyboardTarget::AddGamePlatform
-            | KeyboardTarget::AddGameSummary
-            | KeyboardTarget::AddGameGenres => {
-                if let Some(ref mut add) = self.add_game_state {
-                    add.type_into_field(edit.field, text);
-                }
-            }
         }
     }
 
@@ -787,14 +794,6 @@ impl NanoShell {
             }
             KeyboardTarget::DiscordId => {
                 self.discord_state.backspace();
-            }
-            KeyboardTarget::AddGameTitle
-            | KeyboardTarget::AddGamePlatform
-            | KeyboardTarget::AddGameSummary
-            | KeyboardTarget::AddGameGenres => {
-                if let Some(ref mut add) = self.add_game_state {
-                    add.backspace_field(edit.field);
-                }
             }
         }
     }
@@ -1001,12 +1000,13 @@ impl NanoShell {
         let db = self.db.clone();
         let slot = self.add_report.clone();
         let progress = self.progress.clone();
+        let data_dir = self.data_dir.clone();
         set_progress(&progress, "Looking for games...", 0, 0, "Scanning folders");
         thread::spawn(move || {
             let report = match db.lock() {
                 Ok(conn) => {
                     let p = progress.clone();
-                    crate::rom::library::add_games_with(&paths, &conn, move |done, total, name| {
+                    crate::rom::library::add_games_with(&paths, &conn, &data_dir, move |done, total, name| {
                         set_progress(&p, "Adding games", done, total, name);
                     })
                 }
@@ -1053,6 +1053,12 @@ impl NanoShell {
     /// Returns true when the screen needs a repaint.
     fn tick_background(&mut self, cx: &mut Context<Self>) -> bool {
         let mut changed = self.poll_background(cx);
+        // The title bar clock shows minutes, so repaint once each minute turns over.
+        let minute = chrono::Local::now().timestamp() / 60;
+        if minute != self.clock_minute {
+            self.clock_minute = minute;
+            changed = true;
+        }
         let exited = self
             .launch_handle
             .as_mut()
@@ -1428,6 +1434,7 @@ impl NanoShell {
         let dir = self.data_dir.join("import");
         let _ = fs::create_dir_all(&dir);
         let db = self.db.clone();
+        let data_dir = self.data_dir.clone();
         let slot = self.job_result.clone();
         let progress = self.progress.clone();
         self.announce("Choose .nanopack files in the window that just opened...");
@@ -1450,7 +1457,7 @@ impl NanoShell {
                     let result = match db.lock() {
                         Ok(conn) => {
                             let _ = database::ensure_emulators(&conn);
-                            import_nanopack(file, &conn)
+                            import_nanopack(file, &conn, &data_dir)
                         }
                         Err(e) => Err(e.to_string()),
                     };
@@ -1756,6 +1763,11 @@ impl NanoShell {
     /// Scale a size by `ui_scale` (1.0 at 800p, ~1.2 at 1080p, 2.0 at 4K).
     fn spx(&self, v: f32) -> gpui_kit::Pixels {
         px(v * self.ui_scale)
+    }
+
+    /// The Library list's inner scroll position, shared with the drag-to-scroll helper.
+    fn library_base(&self) -> ScrollHandle {
+        self.library_scroll.0.borrow().base_handle.clone()
     }
 
     // ----- input ---------------------------------------------------------
@@ -2261,7 +2273,11 @@ impl Render for NanoShell {
                 this.add_paths(paths.paths().to_vec());
                 cx.notify();
             }))
-            .child(components::title_strip(&c))
+            .child(components::title_strip(
+                &chrono::Local::now().format("%H:%M").to_string(),
+                if self.syncing.load(std::sync::atomic::Ordering::Relaxed) { "Syncing…" } else { "Sync idle" },
+                &c,
+            ))
             .child(div().h(px(3.)).w_full().child(if working {
                 components::busy::global_busy_bar(width, &c).into_any_element()
             } else {
@@ -2335,14 +2351,14 @@ impl Render for NanoShell {
                         .child(
                             div()
                                 .font_family("Georgia")
-                                .text_size(px(64.))
+                                .text_size(gpui_kit::rems(64. / 16.))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(hex(&c.accent_secondary))
                                 .child("Nano"),
                         )
                         .child(
                             div()
-                                .text_size(px(18.))
+                                .text_size(gpui_kit::rems(18. / 16.))
                                 .text_color(hex(&c.text_secondary))
                                 .mt(px(8.))
                                 .child("Press any button to continue"),
@@ -2451,6 +2467,15 @@ impl NanoShell {
                         }
                         cx.notify();
                     })))
+                    .child(item("ctx-remove", "Remove from library").on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.context_menu = None;
+                            if let Some(game) = this.games.get(index).cloned() {
+                                this.remove_game(game, cx);
+                            }
+                            cx.notify();
+                        },
+                    )))
                     .child(item("ctx-fav", "Favorite / unfavorite").on_click(cx.listener(
                         move |this, _, _, cx| {
                             this.context_menu = None;
@@ -2507,7 +2532,7 @@ impl NanoShell {
             .child(
                 div()
                     .pb(self.spx(2.))
-                    .text_size(self.spx(12.))
+                    .text_size(gpui_kit::rems(12. * self.ui_scale / 16.))
                     .text_color(hex(&c.text_muted))
                     .child(format!("{} games", self.games.len())),
             );
@@ -2524,7 +2549,7 @@ impl NanoShell {
                 .child(
                     div()
                         .font_family("Georgia")
-                        .text_size(self.spx(36.))
+                        .text_size(gpui_kit::rems(36. * self.ui_scale / 16.))
                         .child(if self.ribbon == 2 {
                             "No favorites yet"
                         } else if self.ribbon == 1 {
@@ -2661,7 +2686,7 @@ impl NanoShell {
                     .child(
                         div()
                             .font_family("Georgia")
-                            .text_size(self.spx(32.))
+                            .text_size(gpui_kit::rems(32. * self.ui_scale / 16.))
                             .font_weight(FontWeight::BOLD)
                             .text_color(hex(&c.text_primary))
                             .child(SharedString::from(game.title.clone())),
@@ -2764,7 +2789,7 @@ impl NanoShell {
                     .justify_center()
                     .child(
                         div()
-                            .text_size(self.spx(20.))
+                            .text_size(gpui_kit::rems(20. * self.ui_scale / 16.))
                             .font_weight(FontWeight::BOLD)
                             .text_color(hex(&c.text_primary))
                             .child("All games")
@@ -2795,7 +2820,7 @@ impl NanoShell {
                 div()
                     .h(self.spx(32.))
                     .px(self.spx(8.))
-                    .text_size(self.spx(14.))
+                    .text_size(gpui_kit::rems(14. * self.ui_scale / 16.))
                     .text_color(hex(&c.accent_secondary))
                     .child(self.notice.clone()),
             )
@@ -2844,7 +2869,7 @@ impl NanoShell {
                             .rounded(px(8.))
                             .border_1()
                             .border_color(hex(&c.line()))
-                            .text_size(self.spx(14.))
+                            .text_size(gpui_kit::rems(14. * self.ui_scale / 16.))
                             .text_color(hex(&c.text_secondary))
                             .child(format!("Filter: {filter_label}")),
                     )
@@ -2855,64 +2880,73 @@ impl NanoShell {
                             .rounded(px(8.))
                             .border_1()
                             .border_color(hex(&c.line()))
-                            .text_size(self.spx(14.))
+                            .text_size(gpui_kit::rems(14. * self.ui_scale / 16.))
                             .text_color(hex(&c.text_secondary))
                             .child(format!("Sort: {sort_label}")),
                     ),
             );
 
         // Controller focus can move past the visible rows; scroll so it stays on screen.
-        self.library_scroll.scroll_to_item(focused);
-        let mut list = div()
-            .id("library-list")
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.library_scroll)
-            .on_mouse_down(gpui_kit::MouseButton::Left, cx.listener(|this, e: &gpui_kit::MouseDownEvent, _, _| {
-                this.library_drag = Some(components::swipe::DragScroll::begin(
-                    &this.library_scroll, false, f32::from(e.position.y),
-                ));
-            }))
-            .on_mouse_move(cx.listener(|this, e: &gpui_kit::MouseMoveEvent, _, _| {
-                if e.pressed_button == Some(gpui_kit::MouseButton::Left) {
-                    if let Some(d) = this.library_drag.as_mut() {
-                        d.update(&this.library_scroll, f32::from(e.position.y));
-                    }
+        self.library_scroll.scroll_to_item(focused, gpui_kit::ScrollStrategy::Nearest);
+        // Virtual list: only the rows on screen are built each frame. Rows are a fixed 56px
+        // (see row_button), which the list uses to size and scroll.
+        let row_count = state.games.len();
+        let list = gpui_kit::uniform_list(
+            "library-list",
+            row_count,
+            cx.processor(|this: &mut NanoShell, range: std::ops::Range<usize>, _window, cx| {
+                let focused = this.library_state.focused;
+                let visible: Vec<(usize, Game)> = range
+                    .filter_map(|i| this.library_state.games.get(i).map(|g| (i, g.clone())))
+                    .collect();
+                visible
+                    .into_iter()
+                    .map(|(i, game)| {
+                        row_button(
+                            format!("lib-row-{i}"),
+                            game.title.clone(),
+                            game.platform.clone(),
+                            i == focused,
+                            &this.theme.colors,
+                            cx,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if components::swipe::click_is_guarded(this.drag_ended) {
+                                return;
+                            }
+                            if let Some(game) = this.library_state.games.get(i).cloned() {
+                                this.library_state.focused = i;
+                                this.launch_game_hub(game, cx);
+                            }
+                            cx.notify();
+                        }))
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .flex_1()
+        .min_h_0()
+        .track_scroll(&self.library_scroll)
+        .on_mouse_down(gpui_kit::MouseButton::Left, cx.listener(|this, e: &gpui_kit::MouseDownEvent, _, _| {
+            this.library_drag = Some(components::swipe::DragScroll::begin(
+                &this.library_base(), false, f32::from(e.position.y),
+            ));
+        }))
+        .on_mouse_move(cx.listener(|this, e: &gpui_kit::MouseMoveEvent, _, _| {
+            if e.pressed_button == Some(gpui_kit::MouseButton::Left) {
+                let base = this.library_base();
+                if let Some(d) = this.library_drag.as_mut() {
+                    d.update(&base, f32::from(e.position.y));
                 }
-            }))
-            .on_mouse_up(gpui_kit::MouseButton::Left, cx.listener(|this, _, _, _| {
-                if let Some(d) = this.library_drag.take() {
-                    if d.moved() {
-                        this.drag_ended = Some(std::time::Instant::now());
-                    }
+            }
+        }))
+        .on_mouse_up(gpui_kit::MouseButton::Left, cx.listener(|this, _, _, _| {
+            if let Some(d) = this.library_drag.take() {
+                if d.moved() {
+                    this.drag_ended = Some(std::time::Instant::now());
                 }
-            }));
-        for (i, game) in state.games.iter().enumerate() {
-            let is_focused = i == focused;
-            list = list.child(
-                row_button(
-                    format!("lib-row-{i}"),
-                    game.title.clone(),
-                    game.platform.clone(),
-                    is_focused,
-                    c,
-                    cx,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if components::swipe::click_is_guarded(this.drag_ended) {
-                        return;
-                    }
-                    if let Some(game) = this.library_state.games.get(i).cloned() {
-                        this.library_state.focused = i;
-                        this.launch_game_hub(game, cx);
-                    }
-                    cx.notify();
-                })),
-            );
-        }
+            }
+        }));
 
         div()
             .size_full()

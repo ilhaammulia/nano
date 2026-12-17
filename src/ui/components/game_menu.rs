@@ -29,7 +29,7 @@ pub fn in_game_menu(focused: usize, title: &str, status: &str, c: &Colors) -> im
                 .bg(if is_focused { hex(&c.accent_primary) } else { hex(&c.bg_elevated) })
                 .text_color(hex(&c.text_primary))
                 .font_weight(FontWeight::BOLD)
-                .text_size(px(18.))
+                .text_size(gpui_kit::rems(18. / 16.))
                 .child(SharedString::from(label.to_string()))
         })
         .collect();

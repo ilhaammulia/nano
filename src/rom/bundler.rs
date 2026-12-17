@@ -209,7 +209,9 @@ impl NanopackBundle {
     }
 
     /// Import a .nanopack archive: extract files and register the game in nano.db.
-    pub fn import(archive_path: &Path, db: &rusqlite::Connection) -> io::Result<Self> {
+    /// ROMs and cover art go under `data_dir` (data/roms/<platform>/, data/cache/media/<id>/),
+    /// the same place the other import paths use. Save folders stay where sync and emulators expect them.
+    pub fn import(archive_path: &Path, db: &rusqlite::Connection, data_dir: &Path) -> io::Result<Self> {
         let file = fs::File::open(archive_path)?;
         let mut archive = ZipArchive::new(file).map_err(io_err)?;
 
@@ -222,8 +224,8 @@ impl NanopackBundle {
 
         let memcard_dir = PathBuf::from(format!("saves/{}/", manifest.platform));
         let states_dir = PathBuf::from(format!("saves/{}/states/", manifest.platform));
-        let rom_dir = PathBuf::from(format!("roms/{}/", manifest.platform));
-        let media_dir = PathBuf::from(format!("data/cache/media/{}/", manifest.game_id));
+        let rom_dir = data_dir.join("roms").join(&manifest.platform);
+        let media_dir = data_dir.join("cache").join("media").join(&manifest.game_id);
         fs::create_dir_all(&memcard_dir)?;
         fs::create_dir_all(&states_dir)?;
         fs::create_dir_all(&rom_dir)?;

@@ -11,10 +11,8 @@ use std::path::{Path, PathBuf};
 
 type Colors = crate::ui::theme::SemanticColorTokens;
 
-/// Extensions treated as game files.
-const GAME_EXTS: &[&str] = &[
-    "iso", "chd", "cso", "bin", "cue", "zip", "7z", "nanopack",
-];
+/// Extensions treated as game files. Shared with the importer so the picker and import never disagree.
+const GAME_EXTS: &[&str] = &crate::rom::library::ROM_EXTENSIONS;
 
 /// One entry in the file browser.
 #[derive(Debug, Clone)]
@@ -237,7 +235,7 @@ pub fn file_browser_view(
         .bg(hex(&c.bg_surface))
         .border_b_1()
         .border_color(hex(&c.line()))
-        .text_size(px(15.))
+        .text_size(gpui_kit::rems(15. / 16.))
         .text_color(hex(&c.text_primary))
         .child(state.current_dir.display().to_string());
 
@@ -324,7 +322,7 @@ pub fn file_browser_view(
                 .gap_4()
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(gpui_kit::rems(13. / 16.))
                         .text_color(hex(&c.text_muted))
                         .child(format!("Selected: {}", state.selected.len())),
                 )

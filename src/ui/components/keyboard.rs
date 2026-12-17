@@ -329,7 +329,7 @@ pub fn keyboard_view(
         .bg(hex(&c.bg_surface))
         .border_b_1()
         .border_color(hex(&c.line()))
-        .text_size(px(18.))
+        .text_size(gpui_kit::rems(18. / 16.))
         .text_color(hex(&c.text_primary))
         .child(format!(
             "{}{}",
@@ -408,7 +408,7 @@ pub fn keyboard_view(
         )
         .child(
             div()
-                .text_size(px(14.))
+                .text_size(gpui_kit::rems(14. / 16.))
                 .text_color(hex(&c.text_muted))
                 .px_4()
                 .child("A type · B back · Y space · X shift · Start done"),

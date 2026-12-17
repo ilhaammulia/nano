@@ -7,4 +7,3 @@ pub mod quick_menu;
 pub mod rom_manager;
 pub mod saves;
 pub mod settings;
-pub mod add_game;

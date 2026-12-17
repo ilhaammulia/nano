@@ -215,8 +215,8 @@ pub fn export_nanopack(game: &Game, db: &rusqlite::Connection, out_path: &std::p
 }
 
 /// Import a .nanopack archive into the library.
-pub fn import_nanopack(archive_path: &std::path::Path, db: &rusqlite::Connection) -> Result<Game, String> {
-    let bundle = NanopackBundle::import(archive_path, db).map_err(|e| format!("Import error: {}", e))?;
+pub fn import_nanopack(archive_path: &std::path::Path, db: &rusqlite::Connection, data_dir: &std::path::Path) -> Result<Game, String> {
+    let bundle = NanopackBundle::import(archive_path, db, data_dir).map_err(|e| format!("Import error: {}", e))?;
     Ok(Game {
         id: bundle.manifest.game_id.clone(),
         igdb_id: None,

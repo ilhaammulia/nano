@@ -284,7 +284,7 @@ pub fn settings_view(
         .bg(hex(&c.bg_surface))
         .child(
             div()
-                .text_size(px(18.))
+                .text_size(gpui_kit::rems(18. / 16.))
                 .font_weight(FontWeight::BOLD)
                 .text_color(hex(&c.text_primary))
                 .px_4()
@@ -312,7 +312,7 @@ pub fn settings_view(
                 .bg(hex(&c.bg_base))
                 .child(
                     div()
-                        .text_size(px(18.))
+                        .text_size(gpui_kit::rems(18. / 16.))
                         .font_weight(FontWeight::BOLD)
                         .text_color(hex(&c.text_primary))
                         .px_4()

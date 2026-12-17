@@ -128,6 +128,12 @@ pub fn insert_game(conn: &Connection, g: &Game) -> rusqlite::Result<()> {
 }
 
 /// Is a ROM path already registered?
+/// Remove a game from the library. Its ROM file, saves and cached art stay on disk.
+pub fn delete_game(conn: &Connection, id: &str) -> rusqlite::Result<usize> {
+    conn.execute("DELETE FROM sync_records WHERE game_id = ?1", [id])?;
+    conn.execute("DELETE FROM games WHERE id = ?1", [id])
+}
+
 pub fn rom_exists(conn: &Connection, rom_path: &str) -> bool {
     conn.query_row("SELECT 1 FROM games WHERE rom_path = ?1", [rom_path], |_| Ok(()))
         .is_ok()
@@ -136,4 +142,32 @@ pub fn rom_exists(conn: &Connection, rom_path: &str) -> bool {
 /// Is a game id already taken?
 pub fn id_exists(conn: &Connection, id: &str) -> bool {
     conn.query_row("SELECT 1 FROM games WHERE id = ?1", [id], |_| Ok(())).is_ok()
+}
+
+#[cfg(test)]
+mod delete_tests {
+    use super::*;
+
+    #[test]
+    fn delete_game_removes_game_and_its_sync_record() {
+        let conn = open(":memory:").unwrap();
+        ensure_emulators(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO games (id, title, platform, emulator_id, rom_path) VALUES ('SLUS-1', 'Test', 'PS2', 'pcsx2', '/x.iso')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO sync_records (game_id, local_memcard_hash, local_states_hash, last_synced_at, sync_status, remote_provider)
+             VALUES ('SLUS-1', 'm', 's', 0, 'synced', 'webdav')",
+            [],
+        )
+        .unwrap();
+
+        assert_eq!(delete_game(&conn, "SLUS-1").unwrap(), 1);
+        let games: i64 = conn.query_row("SELECT COUNT(*) FROM games", [], |r| r.get(0)).unwrap();
+        let syncs: i64 = conn.query_row("SELECT COUNT(*) FROM sync_records", [], |r| r.get(0)).unwrap();
+        assert_eq!(games, 0);
+        assert_eq!(syncs, 0);
+    }
 }

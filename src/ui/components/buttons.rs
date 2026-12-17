@@ -51,7 +51,7 @@ pub fn primary_button(
         .id(id)
         .h(px(48.))
         .px_6()
-        .text_size(px(16.))
+        .text_size(gpui_kit::rems(16. / 16.))
         .hover(move |s| s.bg(hex(&hover)))
         .child(label.into())
 }
@@ -70,7 +70,7 @@ pub fn pill_button(
             .id(id)
             .h(px(40.))
             .px_4()
-            .text_size(px(14.))
+            .text_size(gpui_kit::rems(14. / 16.))
             .hover(move |s| s.bg(hex(&hover)))
             .child(label.into());
     }
@@ -87,7 +87,7 @@ pub fn pill_button(
         .border_1()
         .border_color(hex(&c.line()))
         .text_color(hex(&c.text_primary))
-        .text_size(px(14.))
+        .text_size(gpui_kit::rems(14. / 16.))
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
         .hover(move |s| s.bg(hex(&hover_bg)).text_color(hex(&hover_fg)))
@@ -112,7 +112,7 @@ pub fn tab_button(
         .border_b_2()
         .border_color(if active { hex(&c.accent_secondary) } else { hex(&alpha(&c.bg_base, "00")) })
         .text_color(if active { hex(&c.text_primary) } else { hex(&c.text_muted) })
-        .text_size(px(15.))
+        .text_size(gpui_kit::rems(15. / 16.))
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
         .hover(move |s| s.text_color(hex(&hover)))
@@ -157,6 +157,6 @@ pub fn row_button(
         .text_color(hex(&c.text_primary))
         .cursor_pointer()
         .hover(move |s| s.bg(hex(&hover_bg)))
-        .child(div().text_size(px(16.)).font_weight(FontWeight::MEDIUM).child(title.into()))
+        .child(div().text_size(gpui_kit::rems(16. / 16.)).font_weight(FontWeight::MEDIUM).child(title.into()))
         .child(div().text_color(hex(&c.text_secondary)).child(SharedString::from(crate::ui::components::busy::dots(&detail.into().to_string()))))
 }
