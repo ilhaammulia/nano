@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-use gilrs::{Axis, EventType, Gilrs};
+use gilrs::{Axis, EventType};
 use gpui_kit::Global;
 
 pub use gilrs::Button;
@@ -61,11 +61,11 @@ impl Gamepad {
     }
 
     /// Called by the foreground poll task once per frame.
-    pub fn tick(&mut self, gilrs: &mut Option<Gilrs>) {
+    pub fn tick(&mut self, events: Vec<gilrs::Event>) {
         self.state.clear_edges();
 
-        if let Some(g) = gilrs.as_mut() {
-            while let Some(event) = g.next_event() {
+        {
+            for event in events {
                 match event.event {
                     EventType::ButtonPressed(btn, _) => {
                         self.state.buttons.insert(btn);
@@ -122,6 +122,11 @@ impl Gamepad {
         } else {
             self.l3r3_since = None;
         }
+    }
+
+    /// True while an exit chord is being timed and the poller must keep ticking.
+    pub fn chord_pending(&self) -> bool {
+        self.guide_start_since.is_some() || self.l3r3_since.is_some()
     }
 
     pub fn state(&self) -> &GamepadState {

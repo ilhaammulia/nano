@@ -31,6 +31,7 @@ pub enum QuickAction {
     CloudStatus,
     ScanLibrary,
     RomManager,
+    Library,
     Close,
 }
 
@@ -96,6 +97,11 @@ impl QuickMenuState {
                 label: "ROM manager".into(),
                 subtitle: "Import/export .nanopack".into(),
                 action: QuickAction::RomManager,
+            },
+            QuickMenuItem {
+                label: "Library".into(),
+                subtitle: "Browse & filter all games".into(),
+                action: QuickAction::Library,
             },
             QuickMenuItem {
                 label: "Close".into(),

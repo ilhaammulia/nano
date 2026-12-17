@@ -1,4 +1,5 @@
 //! Bottom bar: controller hints on the left, clickable shell actions on the right.
+//! Hints are passed in per-screen so they always match the current view.
 
 use crate::ui::components::buttons::{hex, pill_button};
 use crate::ui::components::steam::hint_row;
@@ -7,6 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{div, Context};
 
 pub fn action_bar(
+    hints: &[(&str, &str)],
     c: &crate::ui::theme::SemanticColorTokens,
     cx: &mut Context<NanoShell>,
 ) -> impl IntoElement {
@@ -21,17 +23,14 @@ pub fn action_bar(
         .bg(hex(&c.bg_surface))
         .border_t_1()
         .border_color(hex(&c.line()))
-        .child(hint_row(
-            &[("A", "Play"), ("Y", "Favorite"), ("LB RB", "Library"), ("≡", "Menu")],
-            c,
-        ))
+        .child(hint_row(hints, c))
         .child(
             div()
                 .flex()
                 .gap_3()
                 .child(pill_button("act-quick", "Quick Access", false, c, cx).on_click(
                     cx.listener(|this, _, _, cx| {
-                        this.view = View::QuickMenu;
+                        this.nav.push(View::QuickMenu);
                         cx.notify();
                     }),
                 ))
@@ -43,19 +42,19 @@ pub fn action_bar(
                 ))
                 .child(pill_button("act-emus", "Emulators", false, c, cx).on_click(
                     cx.listener(|this, _, _, cx| {
-                        this.view = View::Emulators;
+                        this.nav.push(View::Emulators);
                         cx.notify();
                     }),
                 ))
                 .child(pill_button("act-roms", "ROM Manager", false, c, cx).on_click(
                     cx.listener(|this, _, _, cx| {
-                        this.view = View::RomManager;
+                        this.nav.push(View::RomManager);
                         cx.notify();
                     }),
                 ))
                 .child(pill_button("act-settings", "Settings", false, c, cx).on_click(
                     cx.listener(|this, _, _, cx| {
-                        this.view = View::Settings;
+                        this.nav.push(View::Settings);
                         cx.notify();
                     }),
                 )),

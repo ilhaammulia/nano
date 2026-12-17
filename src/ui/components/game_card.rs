@@ -7,12 +7,12 @@ use crate::ui::components::buttons::hex;
 use crate::ui::NanoShell;
 use gpui_kit::prelude::*;
 use gpui_kit::{div, img, px, Context, FontWeight, MouseButton, MouseDownEvent, ObjectFit, SharedString};
-use std::path::PathBuf;
 
 pub struct GameCardProps {
     pub game: Game,
     pub focused: bool,
     pub index: usize,
+    pub scale: f32,
 }
 
 /// "God of War II" -> "GW", "Tekken" -> "TE".
@@ -50,13 +50,20 @@ pub fn game_card(
     let index = props.index;
     let focused = props.focused;
     let game = props.game;
-    let (w, h) = (180., 270.);
+    let scale = props.scale;
+    let spx = |v: f32| px(v * scale);
+    let (w, h) = (180. * scale, 270. * scale);
 
-    let cover = game
-        .cover_path
-        .as_ref()
-        .filter(|p| std::path::Path::new(p).exists())
-        .map(|p| PathBuf::from(p.clone()));
+    // Only the focused card decodes its cover, so at most one cover bitmap lives in memory
+    // at a time. Every other card shows its monogram until it gains focus.
+    let cover = if focused {
+        game.cover_path
+            .as_ref()
+            .filter(|p| std::path::Path::new(p).exists())
+            .map(|p| crate::rom::thumbs::card_image(p))
+    } else {
+        None
+    };
     let has_cover = cover.is_some();
 
     let face = match cover {
@@ -73,7 +80,7 @@ pub fn game_card(
             .child(
                 div()
                     .text_color(hex(&with_alpha(&c.accent_secondary, "88")))
-                    .text_size(px(72.))
+                    .text_size(spx(72.))
                     .font_weight(FontWeight::BOLD)
                     .child(SharedString::from(monogram(&game.title))),
             )
@@ -83,11 +90,11 @@ pub fn game_card(
     // Platform badge, top left.
     let badge = div()
         .absolute()
-        .top_2()
-        .left_2()
-        .px_2()
-        .py_0p5()
-        .rounded(px(9999.))
+        .top(spx(2.))
+        .left(spx(2.))
+        .px(spx(2.))
+        .py(spx(0.5))
+        .rounded(spx(9999.))
         .bg(hex(&with_alpha(&c.bg_base, "E6")))
         .border_1()
         .border_color(hex(&c.line()))
@@ -102,19 +109,19 @@ pub fn game_card(
         .bottom_0()
         .left_0()
         .right_0()
-        .px_3()
-        .py_2()
+        .px(spx(3.))
+        .py(spx(2.))
         .bg(hex(&with_alpha(&c.bg_base, if focused { "F2" } else { "D9" })))
         .flex()
         .flex_col()
         .gap_0p5()
         .child(
             div()
-                .text_size(px(14.))
+                .text_size(spx(14.))
                 .font_weight(FontWeight::BOLD)
                 .text_color(hex(&c.text_primary))
                 .overflow_hidden()
-                .max_h(px(40.))
+                .max_h(spx(40.))
                 .child(SharedString::from(game.title.clone())),
         )
         .when(focused, |d| {
@@ -140,8 +147,8 @@ pub fn game_card(
         card = card.child(
             div()
                 .absolute()
-                .top_2()
-                .right_2()
+                .top(spx(2.))
+                .right(spx(2.))
                 .text_color(hex(&c.accent_secondary))
                 .child("★"),
         );
@@ -153,7 +160,7 @@ pub fn game_card(
         .w(px(w))
         .h(px(h))
         .flex_none()
-        .rounded(px(12.))
+        .rounded(spx(12.))
         .overflow_hidden()
         .cursor_pointer()
         .bg(hex(&c.bg_surface))

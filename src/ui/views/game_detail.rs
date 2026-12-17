@@ -3,9 +3,10 @@
 
 use crate::core::models::Game;
 use crate::ui::components::buttons::{hex, nano_button};
+use crate::ui::NanoShell;
 use gpui_kit::component::label::Label;
 use gpui_kit::prelude::*;
-use gpui_kit::{div, px, App, FontWeight, SharedString};
+use gpui_kit::{div, px, App, Context, FontWeight, SharedString};
 
 /// Props for the game detail view.
 pub struct GameDetailProps {
@@ -16,9 +17,9 @@ pub struct GameDetailProps {
 pub fn game_detail_view(
     props: &GameDetailProps,
     c: &crate::ui::theme::SemanticColorTokens,
-    cx: &App,
+    cx: &mut Context<NanoShell>,
 ) -> impl IntoElement {
-    let game = &props.game;
+    let game = props.game.clone();
 
     div()
         .size_full()
@@ -39,15 +40,26 @@ pub fn game_detail_view(
             div()
                 .flex()
                 .gap_4()
-                .child(hero_panel(game, c))
-                .child(info_panel(game, c)),
+                .child(hero_panel(&game, c))
+                .child(info_panel(&game, c)),
         )
         .child(
             div()
                 .flex()
                 .gap_4()
-                .child(nano_button("detail-play", "Play", true, c, cx).w(px(200.)).h(px(64.)))
-                .child(engine_switcher(game, c)),
+                .child(
+                    nano_button("detail-play", "Play", true, c, cx).w(px(200.)).h(px(64.)).on_click(
+                        cx.listener({
+                            let game_click = game.clone();
+                            move |this, _, _, cx| {
+                                this.current_game = Some(game_click.clone());
+                                this.launch_game_hub(game_click.clone(), cx);
+                                cx.notify();
+                            }
+                        }),
+                    ),
+                )
+                .child(engine_switcher(&game, c)),
         )
         .child(save_slots(c, cx))
         .child(Label::new("A/cross: play · B/circle: back · D-pad: navigate"))

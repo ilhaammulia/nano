@@ -293,6 +293,8 @@ pub async fn download_cover_art(
         .map_err(|e| RawgError::Io(e.to_string()))?;
     file.write_all(&bytes)
         .map_err(|e| RawgError::Io(e.to_string()))?;
+    drop(file);
+    crate::rom::thumbs::make_thumb(&out_path);
 
     Ok(out_path)
 }

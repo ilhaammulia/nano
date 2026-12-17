@@ -3,3 +3,4 @@ pub mod bundler;
 pub mod rawg;
 pub mod library;
 pub mod scanner;
+pub mod thumbs;

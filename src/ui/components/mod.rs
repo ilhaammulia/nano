@@ -4,6 +4,7 @@ pub mod conflict_modal;
 pub mod action_bar;
 pub mod game_card;
 pub mod launch_veil;
+pub mod motion;
 pub mod progress_panel;
 pub mod steam;
 pub mod title_strip;

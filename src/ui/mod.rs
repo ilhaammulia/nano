@@ -1,4 +1,6 @@
 pub mod theme;
+pub mod nav;
+pub mod focus;
 pub mod views;
 pub mod components;
 
@@ -9,9 +11,11 @@ use crate::emulator::installer;
 use crate::emulator::{registry, runner};
 use crate::input::audio::AudioPlayer;
 use crate::input::gamepad::{Button, Gamepad};
+use crate::ui::focus::{FocusItem, FocusNav, MoveDir};
+use crate::ui::nav::NavStack;
 use crate::rom::bundler::NanopackBundle;
 use crate::rom::rawg::RawgClient;
-use crate::ui::components::buttons::{hex, pill_button, tab_button, primary_button};
+use crate::ui::components::buttons::{hex, alpha, pill_button, tab_button, primary_button, row_button};
 use crate::ui::views::cloud_login::{cloud_login_view, CloudLoginState};
 use crate::ui::views::emulators::{emulators_view, EmuAction, EmulatorsState};
 use crate::ui::views::saves::{saves_view, SaveAction, SavesState};
@@ -23,7 +27,7 @@ use crate::ui::views::settings::{SettingsAction, SettingsState, settings_view};
 use gpui_kit::{
     AnyElement, App, AsyncApp, Bounds, Context, Entity, FocusHandle, Focusable,
     ExternalPaths, KeyDownEvent, ScrollHandle, Subscription, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowOptions, div,
-    prelude::*, px, size,
+    prelude::*, px, size, img, ObjectFit, FontWeight, SharedString,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -56,9 +60,11 @@ enum StickDir {
     Right,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum View {
     Home,
+    GameHub,
+    Library,
     Settings,
     QuickMenu,
     RomManager,
@@ -66,6 +72,97 @@ pub(crate) enum View {
     Saves,
     CloudLogin,
     Discord,
+}
+
+/// Filter applied to the library list.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(crate) enum LibraryFilter {
+    #[default]
+    All,
+    PlayStation2,
+    PSP,
+    Favorites,
+    RecentlyPlayed,
+}
+
+/// Sort order for the library list.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(crate) enum LibrarySort {
+    #[default]
+    TitleAZ,
+    LastPlayed,
+    Rating,
+    ReleaseYear,
+}
+
+/// State for the library view: filters + sorts the full game list.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct LibraryState {
+    pub filter: LibraryFilter,
+    pub sort: LibrarySort,
+    /// Index of the focused game in the filtered list.
+    pub focused: usize,
+    pub games: Vec<Game>,
+}
+
+impl LibraryState {
+    /// Rebuild the filtered + sorted game list from the full library.
+    pub fn refresh(&mut self, all: &[Game]) {
+        let mut out: Vec<Game> = all.iter().cloned().collect();
+        match self.filter {
+            LibraryFilter::PlayStation2 => out.retain(|g| g.platform == "PS2"),
+            LibraryFilter::PSP => out.retain(|g| g.platform == "PSP"),
+            LibraryFilter::Favorites => out.retain(|g| g.is_favorite),
+            LibraryFilter::RecentlyPlayed => {
+                out.retain(|g| g.last_played_at.is_some());
+            }
+            LibraryFilter::All => {}
+        }
+        match self.sort {
+            LibrarySort::TitleAZ => out.sort_by(|a, b| a.title.cmp(&b.title)),
+            LibrarySort::LastPlayed => {
+                out.sort_by(|a, b| b.last_played_at.cmp(&a.last_played_at));
+            }
+            LibrarySort::Rating => out.sort_by(|a, b| b.rating.partial_cmp(&a.rating).unwrap_or(std::cmp::Ordering::Equal)),
+            LibrarySort::ReleaseYear => {
+                out.sort_by(|a, b| b.release_year.cmp(&a.release_year));
+            }
+        }
+        self.games = out;
+        if self.focused >= self.games.len() {
+            self.focused = self.games.len().saturating_sub(1);
+        }
+    }
+
+    /// Move focus in the filtered list (wraps around).
+    pub fn move_focus(&mut self, delta: isize) {
+        if self.games.is_empty() {
+            return;
+        }
+        let n = self.games.len() as isize;
+        self.focused = (self.focused as isize + delta).rem_euclid(n) as usize;
+    }
+
+    /// Cycle to the next filter. The caller must call `refresh` with the full list after.
+    pub fn next_filter(&mut self) {
+        self.filter = match self.filter {
+            LibraryFilter::All => LibraryFilter::PlayStation2,
+            LibraryFilter::PlayStation2 => LibraryFilter::PSP,
+            LibraryFilter::PSP => LibraryFilter::Favorites,
+            LibraryFilter::Favorites => LibraryFilter::RecentlyPlayed,
+            LibraryFilter::RecentlyPlayed => LibraryFilter::All,
+        };
+    }
+
+    /// Cycle to the next sort order.
+    pub fn next_sort(&mut self) {
+        self.sort = match self.sort {
+            LibrarySort::TitleAZ => LibrarySort::LastPlayed,
+            LibrarySort::LastPlayed => LibrarySort::Rating,
+            LibrarySort::Rating => LibrarySort::ReleaseYear,
+            LibrarySort::ReleaseYear => LibrarySort::TitleAZ,
+        };
+    }
 }
 
 /// Root view of the console shell.
@@ -78,8 +175,11 @@ pub struct NanoShell {
     focus: FocusHandle,
     games: Vec<Game>,
     focused: usize,
+    /// Focus model for the home grid (2D D-pad navigation).
+    home_focus: FocusNav,
     ribbon: usize,
-    pub(crate) view: View,
+    /// Navigation stack: last element is the screen currently on screen.
+    nav: NavStack,
     settings_state: SettingsState,
     quick_menu_state: QuickMenuState,
     rom_manager_state: RomManagerState,
@@ -107,6 +207,8 @@ pub struct NanoShell {
     context_menu: Option<(usize, gpui_kit::Point<gpui_kit::Pixels>)>,
     /// Cards per row, measured from the window width each frame.
     grid_cols: usize,
+    /// Scroll handle for the horizontal home shelf.
+    shelf_scroll: ScrollHandle,
     /// Last focused card the grid was scrolled to.
     scrolled_to: Option<usize>,
     /// Progress panel for long jobs (adding games, fetching covers).
@@ -119,7 +221,19 @@ pub struct NanoShell {
     notice: String,
     launching: Option<Game>,
     launch_handle: Option<runner::LaunchHandle>,
+    /// The game currently shown in the Game Hub view.
+    current_game: Option<Game>,
     stick_dir: Option<StickDir>,
+    /// UI scale derived from window height: 800p handheld = 1.0, 1080p = 1.2, 4K = 2.0.
+    ui_scale: f32,
+    /// Library view state: current filter + sort over the game list.
+    library_state: LibraryState,
+    /// When the boot splash started (anim ms), or None once dismissed.
+    boot_started: Option<u128>,
+    /// Previous game during a hero cross-fade, for the fade-out layer.
+    hero_prev_game: Option<Game>,
+    /// When the hero cross-fade started (anim ms), or None when idle.
+    hero_fade_start: Option<u128>,
     #[allow(dead_code)]
     subscription: Subscription,
 }
@@ -208,21 +322,6 @@ impl NanoShell {
                 }
             }
 
-            this.poll_background(cx);
-
-            // Reap an emulator that exited on its own.
-            let exited = this
-                .launch_handle
-                .as_mut()
-                .map(|h| h.try_wait().is_some())
-                .unwrap_or(false);
-            if exited {
-                this.launch_handle = None;
-                this.launching = None;
-                this.reload_games();
-                this.end_play();
-                this.start_cloud_sync(2, None);
-            }
             cx.notify();
         });
 
@@ -233,10 +332,11 @@ impl NanoShell {
             db,
             data_dir,
             focus: cx.focus_handle(),
-            games,
+            games: games.clone(),
             focused: 0,
+            home_focus: FocusNav::new(Vec::new()),
             ribbon: 0,
-            view: View::Home,
+            nav: NavStack::from(View::Home),
             settings_state,
             quick_menu_state,
             rom_manager_state,
@@ -255,6 +355,7 @@ impl NanoShell {
             toast: None,
             context_menu: None,
             grid_cols: 6,
+            shelf_scroll: ScrollHandle::new(),
             scrolled_to: None,
             progress: Arc::new(Mutex::new(Default::default())),
             picked_paths: Arc::new(Mutex::new(None)),
@@ -262,7 +363,13 @@ impl NanoShell {
             notice: String::new(),
             launching: None,
             launch_handle: None,
+            current_game: None,
             stick_dir: None,
+            ui_scale: 1.0,
+            library_state: LibraryState::default(),
+            boot_started: Some(crate::ui::components::busy::anim_ms()),
+            hero_prev_game: None,
+            hero_fade_start: None,
             subscription,
         };
         let initial = if THEMES.contains(&config_ref.theme.as_str()) {
@@ -274,6 +381,40 @@ impl NanoShell {
         shell.settings_state.status.clear();
         let discord_id = shell.cfg().discord.client_id;
         shell.presence.set_client_id(&discord_id);
+        // Boot chime, played once at startup.
+        let audio = cx.global::<AudioPlayer>();
+        audio.play_boot();
+        // Seed the library view with all games (its own filter/sort applies on top).
+        shell.library_state.refresh(&games);
+        // Covers saved by older versions get a small card-sized copy, off the UI thread.
+        let covers: Vec<String> = shell.games.iter().filter_map(|g| g.cover_path.clone()).collect();
+        if !covers.is_empty() {
+            thread::spawn(move || crate::rom::thumbs::backfill(covers));
+        }
+        // Background results are checked 10 times a second, or 60 while something animates.
+        cx.spawn(move |this: WeakEntity<NanoShell>, cx: &mut AsyncApp| {
+            let mut app = (&*cx).clone();
+            async move {
+                let mut was_animating = false;
+                loop {
+                    let wait = if was_animating { 16 } else { 100 };
+                    app.background_executor().timer(Duration::from_millis(wait)).await;
+                    let step = this.update(&mut app, |this, cx| {
+                        let changed = this.tick_background(cx);
+                        let animating = this.is_animating();
+                        if changed || animating || was_animating {
+                            cx.notify();
+                        }
+                        animating
+                    });
+                    match step {
+                        Ok(a) => was_animating = a,
+                        Err(_) => break,
+                    }
+                }
+            }
+        })
+        .detach();
         shell
     }
 
@@ -301,6 +442,17 @@ impl NanoShell {
         if self.focused >= self.games.len() {
             self.focused = self.games.len().saturating_sub(1);
         }
+        // Library view shows all games with its own filter/sort.
+        self.refresh_library();
+    }
+
+    /// Re-load the full game list and re-apply the library filter/sort.
+    fn refresh_library(&mut self) {
+        if let Ok(conn) = self.db.lock() {
+            if let Ok(all) = database::load_games(&conn, None) {
+                self.library_state.refresh(&all);
+            }
+        }
     }
 
     /// Refresh every list that shows the library after the database changed.
@@ -316,33 +468,31 @@ impl NanoShell {
         self.focused = 0;
         self.notice.clear();
         self.games = Self::load_games(&self.db, self.ribbon);
+        self.home_focus.set_items(Vec::new());
+        self.refresh_library();
     }
 
-    /// Left / right: previous or next card (wraps around the whole list).
-    fn move_game(&mut self, delta: isize) {
-        let n = self.games.len();
-        if n > 0 {
-            self.focused = (self.focused as isize + delta).rem_euclid(n as isize) as usize;
-        }
-    }
-
-    /// Up / down: one row in the grid. Stays put at the first and last row.
-    fn move_row(&mut self, rows: isize) {
-        let n = self.games.len();
-        let cols = self.grid_cols.max(1) as isize;
-        if n == 0 {
-            return;
-        }
-        let target = self.focused as isize + rows * cols;
-        if (0..n as isize).contains(&target) {
-            self.focused = target as usize;
-        } else if rows > 0 {
-            // Last row may be shorter: jump to the final card.
-            let last_row_start = ((n as isize - 1) / cols) * cols;
-            if (self.focused as isize) < last_row_start {
-                self.focused = n - 1;
+    /// Move home focus in a direction and start a hero cross-fade when the
+    /// focused game changes. Returns the new focused index.
+    fn move_home_focus(&mut self, dir: MoveDir, _cx: &mut Context<Self>) -> usize {
+        let prev = self.focused;
+        self.home_focus.move_dir(dir);
+        let focused = self.home_focus.focused();
+        self.focused = focused;
+        if focused != prev {
+            if let Some(game) = self.games.get(prev).cloned() {
+                self.hero_prev_game = Some(game);
             }
+            self.hero_fade_start = Some(crate::ui::components::busy::anim_ms());
         }
+        // Keep the focused card at the 2nd shelf slot (index 1) so upcoming titles
+        // stay visible while navigating. `scroll_to_top_of_item(focused - 1)` places
+        // the previous card at the left edge, leaving focus in slot 2.
+        if !self.games.is_empty() {
+            let target = focused.saturating_sub(1);
+            self.shelf_scroll.scroll_to_top_of_item(target);
+        }
+        focused
     }
 
     fn toggle_favorite(&mut self) {
@@ -389,6 +539,14 @@ impl NanoShell {
         } else {
             self.launch_game(game);
         }
+    }
+
+    /// Open the Game Hub for the given game: push GameHub onto the nav stack
+    /// and remember the game so the view can render it.
+    fn launch_game_hub(&mut self, game: Game, cx: &mut Context<Self>) {
+        self.current_game = Some(game);
+        self.nav.push(View::GameHub);
+        cx.notify();
     }
 
     fn cloud_cfg(&self) -> crate::sync::cloud::CloudCfg {
@@ -458,7 +616,7 @@ impl NanoShell {
                 engine.name, game.title
             );
             self.notice = format!("Install {} to play this game", engine.name);
-            self.view = View::Emulators;
+            self.nav.push(View::Emulators);
             return;
         }
         match runner::launch(&engine, &game.rom_path) {
@@ -601,7 +759,7 @@ impl NanoShell {
 
     fn run_quick_action(&mut self, action: QuickAction, cx: &mut Context<Self>) {
         match action {
-            QuickAction::Close => self.view = View::Home,
+            QuickAction::Close => self.nav.clear_to_home(),
             QuickAction::ToggleSounds => {
                 let on = !self.cfg().ui_sounds;
                 self.set_sounds(on, cx);
@@ -617,13 +775,14 @@ impl NanoShell {
                 self.quick_menu_state.status = "Cloud status refreshed".into();
             }
             QuickAction::ScanLibrary => self.scan_library(cx),
-            QuickAction::RomManager => self.view = View::RomManager,
+            QuickAction::RomManager => { self.nav.push(View::RomManager); }
+            QuickAction::Library => { self.nav.push(View::Library); }
         }
     }
 
     fn run_settings_action(&mut self, action: SettingsAction, cx: &mut Context<Self>) {
         match action {
-            SettingsAction::Back => self.view = View::Home,
+            SettingsAction::Back => self.nav.clear_to_home(),
             SettingsAction::SaveConfig => {
                 let path = self.data_dir.join("nano.toml");
                 let result = match self.config.lock() {
@@ -645,7 +804,7 @@ impl NanoShell {
                 self.apply_theme(THEMES[next], cx);
             }
             SettingsAction::CloudProvider => self.cycle_cloud_provider(),
-            SettingsAction::EmulatorPath => self.view = View::Emulators,
+            SettingsAction::EmulatorPath => { self.nav.push(View::Emulators); }
             SettingsAction::Discord => self.open_discord_setup(),
             SettingsAction::ToggleSounds => {
                 let on = !self.settings_state.ui_sounds;
@@ -669,7 +828,7 @@ impl NanoShell {
             2 => self.import_nanopacks(),
             3 => self.export_selected(),
             4 => self.fix_match_all(cx),
-            _ => self.view = View::Home,
+            _ => self.nav.clear_to_home(),
         }
     }
 
@@ -733,27 +892,66 @@ impl NanoShell {
     }
 
     /// Called every frame: collect finished pickers and finished batch adds.
-    fn poll_background(&mut self, cx: &mut Context<Self>) {
+    /// True while something on screen moves (busy bar, dots, toast timeout). Only then
+    /// does the shell repaint on its own; an idle Nano draws nothing and uses no CPU.
+    fn is_animating(&self) -> bool {
+        self.is_busy() || self.toast.is_some()
+    }
+
+    fn is_busy(&self) -> bool {
+        self.syncing.load(std::sync::atomic::Ordering::Relaxed)
+            || self.cloud_login_state.busy
+            || self.pending_launch.is_some()
+            || self.progress.lock().map(|p| p.active).unwrap_or(false)
+            || ["pcsx2", "ppsspp"].iter().any(|id| installer::state(id).is_busy())
+    }
+
+    /// Runs on a timer: collects results of background jobs and reaps a finished emulator.
+    /// Returns true when the screen needs a repaint.
+    fn tick_background(&mut self, cx: &mut Context<Self>) -> bool {
+        let mut changed = self.poll_background(cx);
+        let exited = self
+            .launch_handle
+            .as_mut()
+            .map(|h| h.try_wait().is_some())
+            .unwrap_or(false);
+        if exited {
+            self.launch_handle = None;
+            self.launching = None;
+            self.reload_games();
+            self.end_play();
+            self.start_cloud_sync(2, None);
+            changed = true;
+        }
+        changed
+    }
+
+    fn poll_background(&mut self, cx: &mut Context<Self>) -> bool {
+        let mut changed = false;
         let picked = self.picked_paths.lock().ok().and_then(|mut s| s.take());
         if let Some(paths) = picked {
+            changed = true;
             self.add_paths(paths);
         }
         let finished = self.job_result.lock().ok().and_then(|mut s| s.take());
         if let Some(text) = finished {
+            changed = true;
             self.announce(&text);
             self.after_library_change();
         }
         let login = self.login_result.lock().ok().and_then(|mut s| s.take());
         if let Some(result) = login {
+            changed = true;
             self.finish_cloud_login(result, cx);
         }
         let synced = self.sync_result.lock().ok().and_then(|mut s| s.take());
         if let Some(text) = synced {
+            changed = true;
             // Stay quiet when nothing changed, unless the user asked for the sync.
-            if !text.starts_with("Saves are up to date") || self.view == View::Saves {
+            if !text.starts_with("Saves are up to date") || self.nav.current() == Some(&View::Saves) {
                 self.announce(&text);
             }
-            if self.view == View::Saves {
+            if self.nav.current() == Some(&View::Saves) {
                 self.saves_state.status = text;
                 self.refresh_saves();
             }
@@ -763,6 +961,7 @@ impl NanoShell {
         }
         let report = self.add_report.lock().ok().and_then(|mut s| s.take());
         if let Some(report) = report {
+            changed = true;
             if let Ok(mut p) = self.progress.lock() {
                 p.active = false;
             }
@@ -773,6 +972,7 @@ impl NanoShell {
                 self.fetch_metadata(report.added_ids.clone(), cx);
             }
         }
+        changed
     }
 
     // ----- emulators -----------------------------------------------------
@@ -792,7 +992,7 @@ impl NanoShell {
             EmuAction::Busy => "Still working, please wait".into(),
             EmuAction::Unsupported => "This emulator has no build for your computer".into(),
             EmuAction::Back => {
-                self.view = View::Home;
+                self.nav.clear_to_home();
                 String::new()
             }
         };
@@ -820,7 +1020,7 @@ impl NanoShell {
         st.focused = if st.server.is_empty() { 0 } else if st.username.is_empty() { 1 } else { 2 };
         st.status.clear();
         st.busy = false;
-        self.view = View::CloudLogin;
+        self.nav.push(View::CloudLogin);
     }
 
     pub(crate) fn submit_cloud_login(&mut self, cx: &mut Context<Self>) {
@@ -925,7 +1125,7 @@ impl NanoShell {
     fn open_discord_setup(&mut self) {
         let id = self.cfg().discord.client_id;
         self.discord_state = crate::ui::views::discord_setup::DiscordState { id, focused: 0, status: String::new() };
-        self.view = View::Discord;
+        self.nav.push(View::Discord);
     }
 
     fn save_discord(&mut self, cx: &mut Context<Self>) {
@@ -945,7 +1145,7 @@ impl NanoShell {
         self.settings_state.rows[4].value = if id.is_empty() { "Off" } else { "On" }.into();
         self.settings_state.status =
             if id.is_empty() { "Discord status turned off".into() } else { "Discord status is on. It shows when you play a game".into() };
-        self.view = View::Settings;
+        self.nav.push(View::Settings);
         cx.notify();
     }
 
@@ -958,7 +1158,7 @@ impl NanoShell {
     }
 
     pub(crate) fn discord_back(&mut self) {
-        self.view = View::Settings;
+        self.nav.push(View::Settings);
     }
 
     fn discord_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
@@ -966,11 +1166,11 @@ impl NanoShell {
         let m = &ev.keystroke.modifiers;
         let st = &mut self.discord_state;
         match key {
-            "escape" => self.view = View::Settings,
+            "escape" => { self.nav.push(View::Settings); }
             "tab" | "down" => st.focused = (st.focused + 1) % 3,
             "up" => st.focused = (st.focused + 2) % 3,
             "enter" => match st.focused {
-                2 => self.view = View::Settings,
+                2 => { self.nav.push(View::Settings); }
                 _ => self.save_discord(cx),
             },
             "backspace" if st.focused == 0 => {
@@ -996,7 +1196,7 @@ impl NanoShell {
     pub(crate) fn open_saves(&mut self) {
         self.saves_state.status.clear();
         self.refresh_saves();
-        self.view = View::Saves;
+        self.nav.push(View::Saves);
     }
 
     fn run_save_action(&mut self) {
@@ -1041,7 +1241,7 @@ impl NanoShell {
                 }
             }
             SaveAction::Back => {
-                self.view = View::Home;
+                self.nav.clear_to_home();
                 String::new()
             }
         };
@@ -1365,23 +1565,46 @@ impl NanoShell {
         .detach();
     }
 
+    /// Scale a size by `ui_scale` (1.0 at 800p, ~1.2 at 1080p, 2.0 at 4K).
+    fn spx(&self, v: f32) -> gpui_kit::Pixels {
+        px(v * self.ui_scale)
+    }
+
     // ----- input ---------------------------------------------------------
 
     fn handle_key(&mut self, key: &str, cx: &mut Context<Self>) {
-        match self.view {
-            View::Home => match key {
-                "right" => self.move_game(1),
-                "left" => self.move_game(-1),
-                "down" => self.move_row(1),
-                "up" => self.move_row(-1),
+        // Dismiss the boot splash on any input.
+        if self.boot_started.is_some() {
+            self.boot_started = None;
+            cx.notify();
+            return;
+        }
+        match self.nav.current() {
+            Some(View::Home) => match key {
+                "right" => {
+                    self.move_home_focus(MoveDir::Right, cx);
+                }
+                "left" => {
+                    self.move_home_focus(MoveDir::Left, cx);
+                }
+                "down" => {
+                    self.move_home_focus(MoveDir::Down, cx);
+                }
+                "up" => {
+                    self.move_home_focus(MoveDir::Up, cx);
+                }
                 "rb" | "pagedown" => self.set_ribbon(self.ribbon + 1),
                 "lb" | "pageup" => self.set_ribbon(self.ribbon + RIBBONS.len() - 1),
-                "enter" => self.launch_focused(),
+                "enter" => {
+                    if let Some(game) = self.games.get(self.focused).cloned() {
+                        self.launch_game_hub(game, cx);
+                    }
+                }
                 "y" | "f" => self.toggle_favorite(),
-                "menu" | "tab" => self.view = View::QuickMenu,
+                "menu" | "tab" => { self.nav.push(View::QuickMenu); }
                 _ => return,
             },
-            View::QuickMenu => match key {
+            Some(View::QuickMenu) => match key {
                 "up" | "left" => self.quick_menu_state.move_focus(-1),
                 "down" | "right" => self.quick_menu_state.move_focus(1),
                 "enter" => {
@@ -1389,10 +1612,44 @@ impl NanoShell {
                         self.run_quick_action(action, cx);
                     }
                 }
-                "escape" | "menu" | "tab" => self.view = View::Home,
+                "escape" | "menu" | "tab" => self.nav.clear_to_home(),
                 _ => return,
             },
-            View::Settings => match key {
+            Some(View::GameHub) => match key {
+                "escape" | "menu" => {
+                    self.nav.pop();
+                    self.current_game = None;
+                }
+                "enter" => {
+                    if let Some(ref game) = self.current_game {
+                        self.launch_game(game.clone());
+                    }
+                }
+                _ => return,
+            },
+            Some(View::Library) => match key {
+                "up" => self.library_state.move_focus(-1),
+                "down" => self.library_state.move_focus(1),
+                "left" | "right" => {
+                    self.library_state.next_sort();
+                    self.refresh_library();
+                }
+                "enter" => {
+                    if let Some(game) = self.library_state.games.get(self.library_state.focused).cloned()
+                    {
+                        self.launch_game_hub(game, cx);
+                    }
+                }
+                "a" => {
+                    self.library_state.next_filter();
+                    self.refresh_library();
+                }
+                "escape" | "menu" => {
+                    self.nav.pop();
+                }
+                _ => return,
+            },
+            Some(View::Settings) => match key {
                 "up" | "left" => self.settings_state.move_focus(-1),
                 "down" | "right" => self.settings_state.move_focus(1),
                 "enter" => {
@@ -1400,36 +1657,43 @@ impl NanoShell {
                         self.run_settings_action(action, cx);
                     }
                 }
-                "escape" | "menu" => self.view = View::Home,
+                "escape" | "menu" => self.nav.clear_to_home(),
                 _ => return,
             },
-            View::Emulators => match key {
+            Some(View::Emulators) => match key {
                 "up" | "left" => self.emulators_state.move_focus(-1),
                 "down" | "right" => self.emulators_state.move_focus(1),
                 "enter" => self.run_emulator_action(),
-                "escape" | "menu" => self.view = View::Home,
+                "escape" | "menu" => self.nav.clear_to_home(),
                 _ => return,
             },
-            View::CloudLogin | View::Discord => return,
-            View::Saves => match key {
+            Some(View::CloudLogin) | Some(View::Discord) => return,
+            Some(View::Saves) => match key {
                 "up" | "left" => self.saves_state.move_focus(-1),
                 "down" | "right" => self.saves_state.move_focus(1),
                 "enter" => self.run_save_action(),
-                "escape" | "menu" => self.view = View::Home,
+                "escape" | "menu" => self.nav.clear_to_home(),
                 _ => return,
             },
-            View::RomManager => match key {
+            Some(View::RomManager) => match key {
                 "up" | "left" => self.rom_manager_state.move_focus(-1),
                 "down" | "right" => self.rom_manager_state.move_focus(1),
                 "enter" => self.run_rom_action(cx),
-                "escape" | "menu" => self.view = View::Home,
+                "escape" | "menu" => self.nav.clear_to_home(),
                 _ => return,
             },
+            None => return,
         }
         cx.notify();
     }
 
     fn on_key(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        // Dismiss the boot splash on any input.
+        if self.boot_started.is_some() {
+            self.boot_started = None;
+            cx.notify();
+            return;
+        }
         let key = ev.keystroke.key.as_str();
         if self.launching.is_some() {
             if key == "escape" {
@@ -1445,11 +1709,11 @@ impl NanoShell {
                 return;
             }
         }
-        if self.view == View::CloudLogin {
+        if self.nav.current() == Some(&View::CloudLogin) {
             self.login_key(ev, cx);
             return;
         }
-        if self.view == View::Discord {
+        if self.nav.current() == Some(&View::Discord) {
             self.discord_key(ev, cx);
             return;
         }
@@ -1464,22 +1728,26 @@ impl NanoShell {
         cx: &mut Context<Self>,
     ) {
         self.focused = index;
+        self.home_focus.set_focused(index);
         self.context_menu = Some((index, position));
         cx.notify();
     }
 
     /// Back to the home screen (Back buttons, closing overlays).
     pub(crate) fn go_home(&mut self, cx: &mut Context<Self>) {
-        self.view = View::Home;
+        self.nav.clear_to_home();
         cx.notify();
     }
 
-    /// Click on a cover tile: focus it, or launch if it already has focus.
+    /// Click on a cover tile: focus it, or open Game Hub if it already has focus.
     pub(crate) fn tile_clicked(&mut self, index: usize, cx: &mut Context<Self>) {
         if self.focused == index {
-            self.launch_focused();
+            if let Some(game) = self.games.get(index).cloned() {
+                self.launch_game_hub(game, cx);
+            }
         } else {
             self.focused = index;
+            self.home_focus.set_focused(index);
         }
         cx.notify();
     }
@@ -1529,27 +1797,75 @@ impl Render for NanoShell {
         let c = self.theme.colors.clone();
         // Cards are 180 wide with 16 gaps and 32 padding on each side.
         let width: f32 = window.viewport_size().width.into();
-        self.grid_cols = (((width - 64. + 16.) / (180. + 16.)).floor() as usize).max(1);
-        if self.view == View::Home && self.scrolled_to != Some(self.focused) {
+        let height: f32 = window.viewport_size().height.into();
+        // UI scale: 1.0 at 800p handheld, rising to 2.0 at 4K.
+        self.ui_scale = (height / 800.0).clamp(1.0, 2.0);
+        self.grid_cols = (((width - 64. + 16.) / (180. * self.ui_scale + 16.)).floor() as usize).max(1);
+        if self.nav.current() == Some(&View::Home) && !self.games.is_empty() {
+            let cols = self.grid_cols.max(1) as i32;
+            let n = self.games.len() as i32;
+            if self.home_focus.len() != n as usize || self.home_focus.focused() >= n as usize {
+                let items: Vec<FocusItem> = (0..n)
+                    .map(|i| FocusItem {
+                        id: i as usize,
+                        col: i % cols,
+                        row: i / cols,
+                    })
+                    .collect();
+                self.home_focus.set_items(items);
+                self.home_focus.set_focused(0);
+            } else {
+                let positions: Vec<(i32, i32)> = (0..n)
+                    .map(|i| (i % cols, i / cols))
+                    .collect();
+                self.home_focus.set_positions(&positions);
+            }
+            self.focused = self.home_focus.focused();
+        }
+        if self.nav.current() == Some(&View::Home) && self.scrolled_to != Some(self.focused) {
             self.grid_scroll.scroll_to_item(self.focused);
             self.scrolled_to = Some(self.focused);
         }
 
-        let body: AnyElement = match self.view {
-            View::Home | View::QuickMenu => self.render_home(cx, &c),
-            View::Settings => settings_view(&self.settings_state, &c, cx).into_any_element(),
-            View::RomManager => rom_manager_view(&self.rom_manager_state, &c, cx).into_any_element(),
-            View::Emulators => emulators_view(&self.emulators_state, &c, cx).into_any_element(),
-            View::Saves => saves_view(&self.saves_state, &c, cx).into_any_element(),
-            View::CloudLogin => cloud_login_view(&self.cloud_login_state, &c, cx).into_any_element(),
-            View::Discord => crate::ui::views::discord_setup::discord_view(&self.discord_state, &c, cx).into_any_element(),
+        let body: AnyElement = match self.nav.current() {
+            Some(View::Home) | Some(View::QuickMenu) => self.render_home(cx, &c),
+            Some(View::GameHub) => {
+                if let Some(ref game) = self.current_game {
+                    crate::ui::views::game_detail::game_detail_view(
+                        &crate::ui::views::game_detail::GameDetailProps { game: game.clone() },
+                        &c,
+                        cx,
+                    )
+                    .into_any_element()
+                } else {
+                    div().into_any_element()
+                }
+            }
+            Some(View::Library) => self.library_view(&c, cx).into_any_element(),
+            Some(View::Settings) => settings_view(&self.settings_state, &c, cx).into_any_element(),
+            Some(View::RomManager) => rom_manager_view(&self.rom_manager_state, &c, cx).into_any_element(),
+            Some(View::Emulators) => emulators_view(&self.emulators_state, &c, cx).into_any_element(),
+            Some(View::Saves) => saves_view(&self.saves_state, &c, cx).into_any_element(),
+            Some(View::CloudLogin) => cloud_login_view(&self.cloud_login_state, &c, cx).into_any_element(),
+            Some(View::Discord) => crate::ui::views::discord_setup::discord_view(&self.discord_state, &c, cx).into_any_element(),
+            None => div().into_any_element(),
         };
 
-        let working = self.syncing.load(std::sync::atomic::Ordering::Relaxed)
-            || self.cloud_login_state.busy
-            || self.pending_launch.is_some()
-            || self.progress.lock().map(|p| p.active).unwrap_or(false)
-            || ["pcsx2", "ppsspp"].iter().any(|id| installer::state(id).is_busy());
+        // Per-screen controller hints shown in the bottom action bar.
+        let hints: &[(&str, &str)] = match self.nav.current() {
+            Some(View::Home) => &[("A", "Play"), ("X", "Resume"), ("Y", "Favorite"), ("LB RB", "Library"), ("≡", "Menu")],
+            Some(View::GameHub) => &[("A", "Play"), ("B", "Back")],
+            Some(View::Library) => &[("↑ ↓", "Move"), ("← →", "Sort"), ("A", "Filter"), ("B", "Back")],
+            Some(View::QuickMenu) => &[("↑ ↓", "Move"), ("A", "Select"), ("B", "Back")],
+            Some(View::Settings) => &[("↑ ↓", "Move"), ("← →", "Toggle"), ("A", "Select"), ("B", "Back")],
+            Some(View::Emulators) => &[("↑ ↓", "Move"), ("A", "Select"), ("B", "Back")],
+            Some(View::Saves) => &[("↑ ↓", "Move"), ("A", "Select"), ("B", "Back")],
+            Some(View::RomManager) => &[("↑ ↓", "Move"), ("A", "Select"), ("B", "Back")],
+            Some(View::CloudLogin) | Some(View::Discord) => &[("B", "Back")],
+            None => &[],
+        };
+
+        let working = self.is_busy();
         let width: f32 = window.viewport_size().width.into();
         let mut root = div()
             .id("nano-shell")
@@ -1571,13 +1887,14 @@ impl Render for NanoShell {
             } else {
                 div().into_any_element()
             }))
-            .child(div().flex_1().w_full().overflow_hidden().child(body));
+            .child(div().flex_1().w_full().overflow_hidden().child(body))
+            .child(components::action_bar(hints, &c, cx));
 
-        if self.view == View::QuickMenu {
+        if self.nav.current() == Some(&View::QuickMenu) {
             root = root.child(quick_menu_view(&self.quick_menu_state, &c, cx));
         }
         if let Some((index, pos)) = self.context_menu {
-            if self.games.get(index).is_some() && self.view == View::Home {
+            if self.games.get(index).is_some() && self.nav.current() == Some(&View::Home) {
                 root = root.child(self.card_menu(index, pos, &c, cx));
             } else {
                 self.context_menu = None;
@@ -1596,6 +1913,48 @@ impl Render for NanoShell {
         if let Some(title) = self.launching.as_ref().map(|g| g.title.clone()) {
             root = root.child(components::launch_veil(&title, &c, cx));
         }
+
+        // Boot splash: centered logo that fades in over the first second, skippable by any button.
+        if let Some(started) = self.boot_started {
+            let now = crate::ui::components::busy::anim_ms();
+            let elapsed = now.saturating_sub(started);
+            if elapsed < 1100 {
+                // Overlay fades from opaque (bg_base) to transparent over 1s.
+                let t = (elapsed as f32 / 1000.0).clamp(0.0, 1.0);
+                let alpha = ((1.0 - t) * 255.0) as u8;
+                root = root.child(
+                    div()
+                        .id("boot-splash")
+                        .size_full()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .bg(hex(&format!("{}{:02X}", &c.bg_base[1..7], alpha)))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .flex_col()
+                        .child(
+                            div()
+                                .font_family("Georgia")
+                                .text_size(px(64.))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(hex(&c.accent_secondary))
+                                .child("Nano"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(18.))
+                                .text_color(hex(&c.text_secondary))
+                                .mt(px(8.))
+                                .child("Press any button to continue"),
+                        ),
+                );
+            } else {
+                self.boot_started = None;
+            }
+        }
+
         root
     }
 }
@@ -1684,7 +2043,9 @@ impl NanoShell {
                     .child(item("ctx-play", "Play").on_click(cx.listener(move |this, _, _, cx| {
                         this.context_menu = None;
                         this.focused = index;
-                        this.launch_focused();
+                        if let Some(game) = this.games.get(index).cloned() {
+                            this.launch_game_hub(game, cx);
+                        }
                         cx.notify();
                     })))
                     .child(item("ctx-fav", "Favorite / unfavorite").on_click(cx.listener(
@@ -1718,7 +2079,7 @@ impl NanoShell {
         ribbons = ribbons.child(
             tab_button(("ribbon", RIBBONS.len()), "Emulators", false, c, cx).on_click(
                 cx.listener(|this, _, _, cx| {
-                    this.view = View::Emulators;
+                    this.nav.push(View::Emulators);
                     cx.notify();
                 }),
             ),
@@ -1735,15 +2096,15 @@ impl NanoShell {
             .flex()
             .items_center()
             .justify_between()
-            .px_8()
-            .pt_4()
+            .px(self.spx(8.))
+            .pt(self.spx(4.))
             .border_b_1()
             .border_color(hex(&c.line()))
             .child(ribbons)
             .child(
                 div()
-                    .pb_2()
-                    .text_size(px(12.))
+                    .pb(self.spx(2.))
+                    .text_size(self.spx(12.))
                     .text_color(hex(&c.text_muted))
                     .child(format!("{} games", self.games.len())),
             );
@@ -1756,11 +2117,11 @@ impl NanoShell {
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .gap_4()
+                .gap(self.spx(4.))
                 .child(
                     div()
                         .font_family("Georgia")
-                        .text_size(px(36.))
+                        .text_size(self.spx(36.))
                         .child(if self.ribbon == 2 {
                             "No favorites yet"
                         } else if self.ribbon == 1 {
@@ -1777,14 +2138,14 @@ impl NanoShell {
                 .child(
                     div()
                         .flex()
-                        .gap_3()
+                        .gap(self.spx(3.))
                         .child(primary_button("empty-add", "Add Games", c, cx).on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.pick_games(false);
                                 cx.notify();
                             }),
                         ))
-                        .child(pill_button("empty-folder", "Add Folder", false, c, cx).h(px(52.)).on_click(
+                        .child(pill_button("empty-folder", "Add Folder", false, c, cx).h(self.spx(52.)).on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.pick_games(true);
                                 cx.notify();
@@ -1793,33 +2154,6 @@ impl NanoShell {
                 )
                 .into_any_element()
         } else {
-            // Fixed-size cards in a wrapping grid; the grid scrolls vertically and the
-            // scroll follows the focused card.
-            let mut grid = div()
-                .id("game-grid")
-                .track_scroll(&self.grid_scroll)
-                .overflow_y_scroll()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .flex()
-                .flex_wrap()
-                .gap_6()
-                .px_8()
-                .py_6()
-                .content_start();
-            for i in 0..n {
-                grid = grid.child(components::game_card(
-                    components::GameCardProps {
-                        game: self.games[i].clone(),
-                        focused: i == self.focused,
-                        index: i,
-                    },
-                    c,
-                    cx,
-                ));
-            }
-
             let game = self.games[self.focused].clone();
             let mut meta: Vec<String> = vec![game.platform.clone()];
             if let Some(year) = game.release_year {
@@ -1832,58 +2166,200 @@ impl NanoShell {
                 meta.push(format!("{} min played", game.playtime_seconds / 60));
             }
             let fav_label = if game.is_favorite { "★  Favorited" } else { "☆  Favorite" };
+            let has_cover = game.cover_path
+                .as_ref()
+                .map_or(false, |p| std::path::Path::new(p).exists());
+
+            // Hero cross-fade: when focus changes, the previous cover fades out while the
+            // new one fades in over 200 ms, driven by motion::ease_out.
+            let mut fade_alpha: Option<String> = None;
+            if let Some(started) = self.hero_fade_start {
+                let now = crate::ui::components::busy::anim_ms();
+            let elapsed = now.saturating_sub(started);
+                if elapsed >= 200 {
+                    self.hero_prev_game = None;
+                    self.hero_fade_start = None;
+                } else {
+                    let t = elapsed as f32 / 200.0;
+                    let a = (t * 255.0).round() as u8;
+                    fade_alpha = Some(format!("{:02X}", a));
+                }
+            }
+
+            let cover_child = |cover: &str| {
+                img(crate::rom::thumbs::card_image(cover))
+                    .size_full()
+                    .object_fit(ObjectFit::Cover)
+                    .into_any_element()
+            };
+            let empty_cover = |c: &crate::ui::theme::SemanticColorTokens| {
+                div().size_full().bg(hex(&c.bg_surface)).into_any_element()
+            };
+
+            // Hero: previous cover (fading out) underneath, current cover on top with an
+            // animated overlay that reveals it. When not fading, just the current cover.
+            let cover: AnyElement = if has_cover {
+                cover_child(game.cover_path.as_ref().unwrap())
+            } else {
+                empty_cover(c)
+            };
+            // Hero: previous cover (fading out) underneath, current cover on top with an
+            // animated overlay that reveals it. When not fading, just the current cover.
+            let mut hero = div()
+                .id("home-hero")
+                .w_full()
+                .h(self.spx(400.))
+                .relative()
+                .bg(if has_cover { hex(&c.bg_surface) } else { hex(&c.bg_elevated) })
+                .overflow_hidden()
+                .child(cover);
+
+            if let (Some(ref prev_game), Some(ref alpha)) = (&self.hero_prev_game, &fade_alpha) {
+                let prev_has_cover = prev_game.cover_path
+                    .as_ref()
+                    .map_or(false, |p| std::path::Path::new(p).exists());
+                let prev_cover: AnyElement = if prev_has_cover {
+                    cover_child(prev_game.cover_path.as_ref().unwrap())
+                } else {
+                    empty_cover(c)
+                };
+                hero.extend(vec![
+                    prev_cover, // previous cover on top
+                    div() // animated overlay: reveals current over previous
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .bg(hex(&format!("{}{}", &c.bg_base[1..7], alpha)))
+                        .into_any_element(),
+                ]);
+            }
+
+            hero.extend(vec![
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .bg(hex(&alpha(&c.bg_base, "88")))
+                    .into_any_element(),
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .right_0()
+                    .px(self.spx(8.))
+                    .py(self.spx(6.))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .font_family("Georgia")
+                            .text_size(self.spx(32.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(hex(&c.text_primary))
+                            .child(SharedString::from(game.title.clone())),
+                    )
+                    .child(
+                        div()
+                            .text_color(hex(&c.text_secondary))
+                            .child(meta.join("  ·  ")),
+                    )
+                    .into_any_element(),
+                div()
+                    .absolute()
+                    .bottom(self.spx(8.))
+                    .right(self.spx(8.))
+                    .child(
+                        primary_button("play", "▶  Play", c, cx).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                if let Some(game) = this.games.get(this.focused).cloned() {
+                                    this.launch_game_hub(game, cx);
+                                }
+                                cx.notify();
+                            },
+                        ))
+                    )
+                    .into_any_element(),
+                div()
+                    .absolute()
+                    .bottom(self.spx(8.))
+                    .left(self.spx(8.))
+                    .child(
+                        pill_button("fav", fav_label, game.is_favorite, c, cx).h(self.spx(52.)).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.toggle_favorite();
+                                cx.notify();
+                            }),
+                        )
+                    )
+                    .into_any_element(),
+            ]);
+
+            let hero = hero.into_any_element();
+
+            // Shelf: horizontal row of covers; focused scales up 1.12x.
+            let mut shelf = div()
+                .id("home-shelf")
+                .w_full()
+                .h(self.spx(300.))
+                .flex()
+                .overflow_x_scroll()
+                .px(self.spx(8.))
+                .py(self.spx(6.))
+                .gap(self.spx(6.))
+                .track_scroll(&self.shelf_scroll);
+            for i in 0..n {
+                let focused = i == self.focused;
+                shelf = shelf.child(components::game_card(
+                    components::GameCardProps {
+                        game: self.games[i].clone(),
+                        focused,
+                        index: i,
+                        scale: if focused { self.ui_scale * 1.12 } else { self.ui_scale },
+                    },
+                    c,
+                    cx,
+                ));
+            }
+            // "All games" tile at the end → All Games ribbon.
+            shelf = shelf.child(
+                div()
+                    .w(self.spx(180. * self.ui_scale))
+                    .h(self.spx(270. * self.ui_scale))
+                    .flex_none()
+                    .rounded(self.spx(12.))
+                    .overflow_hidden()
+                    .cursor_pointer()
+                    .bg(hex(&c.bg_surface))
+                    .border_1()
+                    .border_color(hex(&c.line()))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .text_size(self.spx(20.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(hex(&c.text_primary))
+                            .child("All games")
+                    )
+                    .on_mouse_up(gpui_kit::MouseButton::Left, cx.listener(|this, _, _, cx| {
+                        this.set_ribbon(0);
+                        cx.notify();
+                    }))
+            );
 
             div()
                 .flex_1()
                 .min_h_0()
                 .flex()
                 .flex_col()
-                .child(grid)
-                .child(
-                    div()
-                        .px_8()
-                        .py_3()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .bg(hex(&c.bg_surface))
-                        .border_t_1()
-                        .border_color(hex(&c.line()))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .font_family("Georgia")
-                                        .text_size(px(24.))
-                                        .child(game.title.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .text_color(hex(&c.text_secondary))
-                                        .child(meta.join("  ·  ")),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .gap_3()
-                                .child(primary_button("play", "▶  Play", c, cx).on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.launch_focused();
-                                        cx.notify();
-                                    },
-                                )))
-                                .child(pill_button("fav", fav_label, game.is_favorite, c, cx).h(px(52.)).on_click(
-                                    cx.listener(|this, _, _, cx| {
-                                        this.toggle_favorite();
-                                        cx.notify();
-                                    }),
-                                )),
-                        ),
-                )
+                .child(hero)
+                .child(shelf)
                 .into_any_element()
         };
 
@@ -1895,13 +2371,108 @@ impl NanoShell {
             .child(stage)
             .child(
                 div()
-                    .h(px(32.))
-                    .px_8()
-                    .text_size(px(14.))
+                    .h(self.spx(32.))
+                    .px(self.spx(8.))
+                    .text_size(self.spx(14.))
                     .text_color(hex(&c.accent_secondary))
                     .child(self.notice.clone()),
             )
-            .child(components::action_bar(c, cx))
+            .into_any_element()
+    }
+
+    /// Library view: filter + sort all games, shown as a vertical list.
+    fn library_view(
+        &mut self,
+        c: &crate::ui::theme::SemanticColorTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let state = &self.library_state;
+        let focused = state.focused;
+        let filter_label = match state.filter {
+            LibraryFilter::All => "All",
+            LibraryFilter::PlayStation2 => "PS2",
+            LibraryFilter::PSP => "PSP",
+            LibraryFilter::Favorites => "Favorites",
+            LibraryFilter::RecentlyPlayed => "Recently Played",
+        };
+        let sort_label = match state.sort {
+            LibrarySort::TitleAZ => "A–Z",
+            LibrarySort::LastPlayed => "Last Played",
+            LibrarySort::Rating => "Rating",
+            LibrarySort::ReleaseYear => "Year",
+        };
+
+        let header = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .px(self.spx(8.))
+            .py(self.spx(4.))
+            .border_b_1()
+            .border_color(hex(&c.line()))
+            .bg(hex(&c.bg_surface))
+            .child(
+                div()
+                    .flex()
+                    .gap(self.spx(6.))
+                    .child(
+                        div()
+                            .px(self.spx(4.))
+                            .py(self.spx(2.))
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(hex(&c.line()))
+                            .text_size(self.spx(14.))
+                            .text_color(hex(&c.text_secondary))
+                            .child(format!("Filter: {filter_label}")),
+                    )
+                    .child(
+                        div()
+                            .px(self.spx(4.))
+                            .py(self.spx(2.))
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(hex(&c.line()))
+                            .text_size(self.spx(14.))
+                            .text_color(hex(&c.text_secondary))
+                            .child(format!("Sort: {sort_label}")),
+                    ),
+            );
+
+        let mut list = div()
+            .id("library-list")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll();
+        for (i, game) in state.games.iter().enumerate() {
+            let is_focused = i == focused;
+            list = list.child(
+                row_button(
+                    format!("lib-row-{i}"),
+                    game.title.clone(),
+                    game.platform.clone(),
+                    is_focused,
+                    c,
+                    cx,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(game) = this.library_state.games.get(i).cloned() {
+                        this.library_state.focused = i;
+                        this.launch_game_hub(game, cx);
+                    }
+                    cx.notify();
+                })),
+            );
+        }
+
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(header)
+            .child(list)
             .into_any_element()
     }
 }
@@ -1970,13 +2541,24 @@ pub fn run() {
             let app = (&*cx).clone();
             async move {
                 let mut gilrs = gilrs::Gilrs::new().ok();
+                let mut chord = false;
                 loop {
-                    app.update_global::<Gamepad, ()>(|gp, _app| gp.tick(&mut gilrs));
-                    // Yield to GPUI's executor instead of blocking the main thread,
-                    // which would stall the window event loop (nothing draws).
-                    app.background_executor()
-                        .timer(Duration::from_millis(16))
-                        .await;
+                    // Only wake the window when the controller did something. Updating the
+                    // global on every poll would repaint the whole UI 60 times a second.
+                    let mut events = Vec::new();
+                    if let Some(g) = gilrs.as_mut() {
+                        while let Some(e) = g.next_event() {
+                            events.push(e);
+                        }
+                    }
+                    if !events.is_empty() || chord {
+                        chord = app.update_global::<Gamepad, bool>(|gp, _app| {
+                            gp.tick(events);
+                            gp.chord_pending()
+                        });
+                    }
+                    let wait = if chord { 16 } else { 25 };
+                    app.background_executor().timer(Duration::from_millis(wait)).await;
                 }
             }
         })

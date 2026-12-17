@@ -134,6 +134,22 @@ impl AudioPlayer {
         };
         let _ = self.sink.as_ref().unwrap().append(tone);
     }
+
+    /// Play the boot chime: a short ascending two-note arpeggio.
+    pub fn play_boot(&self) {
+        if !self.enabled.load(Ordering::Relaxed) || self.sink.is_none() {
+            return;
+        }
+        for freq in [600.0, 900.0] {
+            let tone = Tone {
+                sample_rate: 44100,
+                frequency: freq,
+                duration_secs: 0.12,
+                position: 0.0,
+            };
+            let _ = self.sink.as_ref().unwrap().append(tone);
+        }
+    }
 }
 
 impl Default for AudioPlayer {
