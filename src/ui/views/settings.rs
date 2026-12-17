@@ -64,6 +64,9 @@ pub enum SettingsAction {
     ToggleSounds,
     ToggleReduceMotion,
     ToggleLargeText,
+    ToggleVibration,
+    ToggleAutoScan,
+    ToggleDownloadCovers,
     /// Open the Nano server sign-in screen, optionally focusing a field (0 host, 1 user, 2 password).
     OpenCloudLogin(Option<usize>),
     SignOutCloud,
@@ -85,6 +88,9 @@ pub struct SettingsState {
     pub ui_sounds: bool,
     pub reduce_motion: bool,
     pub large_text: bool,
+    pub vibration: bool,
+    pub auto_scan: bool,
+    pub download_covers: bool,
     /// Nano server address, username and whether a sign-in token is stored.
     pub cloud_server: String,
     pub cloud_username: String,
@@ -115,6 +121,9 @@ impl SettingsState {
             ui_sounds: config.ui_sounds,
             reduce_motion: config.reduce_motion,
             large_text: config.large_text,
+            vibration: false,
+            auto_scan: false,
+            download_covers: true,
             cloud_server: config.cloud.server_url.clone(),
             cloud_username: config.cloud.username.clone(),
             cloud_signed_in: !config.cloud.server_url.trim().is_empty()
@@ -139,13 +148,21 @@ impl SettingsState {
                 SettingsOption { label: "Large text".into(), value: if self.large_text { "On" } else { "Off" }.into() },
             ],
             SettingsCategory::Controllers => vec![
-                SettingsOption { label: "Vibration".into(), value: "Off".into() },
+                SettingsOption { label: "Vibration".into(), value: if self.vibration { "On" } else { "Off" }.into() },
                 SettingsOption { label: "Button mapping".into(), value: "Default".into() },
             ],
-            SettingsCategory::Emulators => vec![
-                SettingsOption { label: "PCSX2 path".into(), value: "Not set".into() },
-                SettingsOption { label: "PPSSPP path".into(), value: "Not set".into() },
-            ],
+            SettingsCategory::Emulators => {
+                let pcsx2 = crate::emulator::installer::installed_exe("pcsx2")
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| "Not set".into());
+                let ppsspp = crate::emulator::installer::installed_exe("ppsspp")
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| "Not set".into());
+                vec![
+                    SettingsOption { label: "PCSX2 path".into(), value: pcsx2 },
+                    SettingsOption { label: "PPSSPP path".into(), value: ppsspp },
+                ]
+            }
             SettingsCategory::Cloud => {
                 let signed_in = self.cloud_signed_in;
                 let server = if self.cloud_server.trim().is_empty() {
@@ -181,8 +198,8 @@ impl SettingsState {
                 SettingsOption { label: "Rich presence".into(), value: if self.discord_enabled { "On" } else { "Off" }.into() },
             ],
             SettingsCategory::Library => vec![
-                SettingsOption { label: "Auto-scan on start".into(), value: "Off".into() },
-                SettingsOption { label: "Download covers".into(), value: "On".into() },
+                SettingsOption { label: "Auto-scan on start".into(), value: if self.auto_scan { "On" } else { "Off" }.into() },
+                SettingsOption { label: "Download covers".into(), value: if self.download_covers { "On" } else { "Off" }.into() },
             ],
             SettingsCategory::About => vec![
                 SettingsOption { label: "Version".into(), value: env!("CARGO_PKG_VERSION").into() },
@@ -212,6 +229,9 @@ impl SettingsState {
             "UI sounds" => Some(SettingsAction::ToggleSounds),
             "Reduce motion" => Some(SettingsAction::ToggleReduceMotion),
             "Large text" => Some(SettingsAction::ToggleLargeText),
+            "Vibration" => Some(SettingsAction::ToggleVibration),
+            "Auto-scan on start" => Some(SettingsAction::ToggleAutoScan),
+            "Download covers" => Some(SettingsAction::ToggleDownloadCovers),
             "Server address" => Some(SettingsAction::OpenCloudLogin(Some(0))),
             "Username" => Some(SettingsAction::OpenCloudLogin(Some(1))),
             "Password" => Some(SettingsAction::OpenCloudLogin(Some(2))),

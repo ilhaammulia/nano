@@ -363,7 +363,7 @@ pub fn keyboard_view(
                 .gap_4()
                 .child(
                     div()
-                        .text_size(gpui_kit::rems(16. / 16.))
+                        .text_size(gpui_kit::rems(1.))
                         .text_color(hex(&c.text_muted))
                         .child("Type on your keyboard or pick keys below. Esc closes."),
                 )

@@ -43,6 +43,29 @@ pub fn action_bar(
             this.open_quick_menu(cx);
             cx.notify();
         }));
+    let library = div()
+        .id("act-library")
+        .h(px(40.))
+        .px_4()
+        .rounded(px(20.))
+        .flex()
+        .items_center()
+        .cursor_pointer()
+        .bg(hex(&crate::ui::components::buttons::alpha(&c.text_primary, "1a")))
+        .border_1()
+        .border_color(hex(&c.line()))
+        .text_color(hex(&c.text_primary))
+        .text_size(gpui_kit::rems(16. / 16.))
+        .font_weight(FontWeight::BOLD)
+        .hover({
+            let bg = c.accent_primary.clone();
+            let fg = c.on_fill(&c.accent_primary);
+            move |s| s.bg(hex(&bg)).border_color(hex(&bg)).text_color(hex(&fg))
+        })
+        .child("LIBRARY")
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.open_library(cx);
+        }));
     div()
         .id("action-bar")
         .w_full()
@@ -52,7 +75,7 @@ pub fn action_bar(
         .items_center()
         .justify_between()
         .bg(hex(&bar_bg(c)))
-        .child(menu)
+        .child(div().flex().items_center().gap_4().child(menu).child(library))
         .child(if compact {
             crate::ui::components::steam::hint_row_tight(hints, c).into_any_element()
         } else {

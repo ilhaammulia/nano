@@ -263,6 +263,8 @@ pub struct NanoShell {
     /// Message from a finished cloud sync, picked up by `poll_background`.
     sync_result: Arc<Mutex<Option<String>>>,
     syncing: Arc<std::sync::atomic::AtomicBool>,
+    /// Unix timestamp of the most recent completed cloud sync.
+    last_sync_at: Option<i64>,
     /// Set to false to stop the save-file watcher of the running game.
     watch_flag: Option<Arc<std::sync::atomic::AtomicBool>>,
     presence: crate::discord::Presence,
@@ -458,6 +460,7 @@ impl NanoShell {
             job_result: Arc::new(Mutex::new(None)),
             sync_result: Arc::new(Mutex::new(None)),
             syncing: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            last_sync_at: None,
             pending_launch: None,
             watch_flag: None,
             presence: crate::discord::Presence::new(),
@@ -722,6 +725,15 @@ impl NanoShell {
     }
 
     /// The search button in the Library header: open the search modal with the on-screen keyboard.
+    pub(crate) fn open_library(&mut self, cx: &mut Context<Self>) {
+        if self.nav.current() != Some(&View::Library) {
+            self.refresh_library();
+            self.nav.push(View::Library);
+            cx.global::<AudioPlayer>().play_tab();
+        }
+        cx.notify();
+    }
+
     pub(crate) fn open_search(&mut self, cx: &mut Context<Self>) {
         cx.global::<AudioPlayer>().play_modal(true);
         if self.nav.current() != Some(&View::Library) {
@@ -1098,8 +1110,10 @@ impl NanoShell {
             }
             SettingsAction::ToggleReduceMotion => {
                 let on = self.settings_state.toggle_reduce_motion();
+                let path = self.data_dir.join("nano.toml");
                 if let Ok(mut cfg) = self.config.lock() {
                     cfg.reduce_motion = on;
+                    let _ = cfg.save(&path);
                 }
                 crate::ui::components::busy::set_reduce_motion(on);
                 self.settings_state.status = format!("Reduce motion: {}", if on { "On" } else { "Off" });
@@ -1107,11 +1121,31 @@ impl NanoShell {
             }
             SettingsAction::ToggleLargeText => {
                 let on = self.settings_state.toggle_large_text();
+                let path = self.data_dir.join("nano.toml");
                 if let Ok(mut cfg) = self.config.lock() {
                     cfg.large_text = on;
+                    let _ = cfg.save(&path);
                 }
                 self.text_scale = if on { 1.25 } else { 1.0 };
                 self.settings_state.status = format!("Large text: {}", if on { "On" } else { "Off" });
+                cx.notify();
+            }
+            SettingsAction::ToggleVibration => {
+                self.settings_state.vibration = !self.settings_state.vibration;
+                let on = self.settings_state.vibration;
+                self.settings_state.status = format!("Vibration: {}", if on { "On" } else { "Off" });
+                cx.notify();
+            }
+            SettingsAction::ToggleAutoScan => {
+                self.settings_state.auto_scan = !self.settings_state.auto_scan;
+                let on = self.settings_state.auto_scan;
+                self.settings_state.status = format!("Auto-scan on start: {}", if on { "On" } else { "Off" });
+                cx.notify();
+            }
+            SettingsAction::ToggleDownloadCovers => {
+                self.settings_state.download_covers = !self.settings_state.download_covers;
+                let on = self.settings_state.download_covers;
+                self.settings_state.status = format!("Download covers: {}", if on { "On" } else { "Off" });
                 cx.notify();
             }
             SettingsAction::OpenCloudLogin(field) => self.open_cloud_login_at(field),
@@ -1319,6 +1353,9 @@ impl NanoShell {
         let synced = self.sync_result.lock().ok().and_then(|mut s| s.take());
         if let Some(text) = synced {
             changed = true;
+            if !text.to_lowercase().contains("fail") && !text.to_lowercase().contains("could not") {
+                self.last_sync_at = Some(chrono::Utc::now().timestamp());
+            }
             // Stay quiet when nothing changed, unless the user asked for the sync.
             if !text.starts_with("Saves are up to date") || self.nav.current() == Some(&View::Saves) {
                 self.announce(&text);
@@ -2788,6 +2825,15 @@ impl Render for NanoShell {
             hint_pairs_all
         };
 
+        let sync_label = if self.syncing.load(std::sync::atomic::Ordering::Relaxed) {
+            "Syncing…".to_string()
+        } else if let Some(ts) = self.last_sync_at {
+            chrono::DateTime::from_timestamp(ts, 0)
+                .map(|dt| format!("Last sync {}", dt.with_timezone(&chrono::Local).format("%b %-d, %-I:%M %p")))
+                .unwrap_or_else(|| "Last sync: Never".to_string())
+        } else {
+            "Last sync: Never".to_string()
+        };
         let working = self.is_busy();
         let width: f32 = window.viewport_size().width.into();
         let mut root = div()
@@ -2806,7 +2852,7 @@ impl Render for NanoShell {
             }))
             .child(components::title_strip(
                 &chrono::Local::now().format("%-I:%M %p").to_string(),
-                if self.syncing.load(std::sync::atomic::Ordering::Relaxed) { "Syncing…" } else { "Sync idle" },
+                &sync_label,
                 &self.library_state.query.clone(),
                 &c,
                 cx,
@@ -2842,7 +2888,13 @@ impl Render for NanoShell {
             .map(|(_, at)| now.duration_since(*at) < std::time::Duration::from_secs(6))
             .unwrap_or(false)
             || self.is_busy();
-        let shown_notice = if notice_fresh { self.notice.as_str() } else { "" };
+        let shown_notice = if notice_fresh
+            && !self.notifications.iter().any(|n| n.body.as_deref() == Some(self.notice.as_str()) || n.title == self.notice)
+        {
+            self.notice.as_str()
+        } else {
+            ""
+        };
         if !self.notifications.is_empty() || !shown_notice.is_empty() {
             root = root.child(components::notification_stack(&self.notifications, shown_notice, &c));
         }

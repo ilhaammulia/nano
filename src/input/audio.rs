@@ -2,37 +2,38 @@
 //! The WAV clips are embedded in the binary, so the portable exe needs no loose files.
 
 use gpui_kit::Global;
-use rodio::{Decoder, OutputStream, Sink, Source};
+use rodio::{Decoder, OutputStream, OutputStreamHandle, Source};
 use std::io::Cursor;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
-/// Current sound: its name, gain and minimum gap between repeats (ms, 0 = no limit).
+/// Current sound: its id (for per-clip rate limiting), bytes, gain and minimum gap (ms, 0 = no limit).
 macro_rules! clip {
-    ($name:literal, $gain:expr, $gap:expr) => {
-        (include_bytes!(concat!("../../assets/sounds/", $name, ".wav")) as &'static [u8], $gain, $gap)
+    ($id:expr, $name:literal, $gain:expr, $gap:expr) => {
+        ($id, include_bytes!(concat!("../../assets/sounds/", $name, ".wav")) as &'static [u8], $gain, $gap)
     };
 }
 
 /// Every UI clip, mapped to the action that plays it.
-const NAVIGATE: (&[u8], f32, u64) = clip!("navigate", 2.2, 45);
-const SELECT: (&[u8], f32, u64) = clip!("select", 1.2, 0);
-const BACK: (&[u8], f32, u64) = clip!("back", 1.0, 0);
-const TOGGLE_ON: (&[u8], f32, u64) = clip!("toggle_on", 1.2, 0);
-const TOGGLE_OFF: (&[u8], f32, u64) = clip!("toggle_off", 1.2, 0);
-const MODAL_OPEN: (&[u8], f32, u64) = clip!("modal_open", 1.5, 0);
-const MODAL_CLOSE: (&[u8], f32, u64) = clip!("modal_close", 1.6, 0);
-const SIDE_MENU_OPEN: (&[u8], f32, u64) = clip!("side_menu_open", 1.5, 0);
-const SIDE_MENU_CLOSE: (&[u8], f32, u64) = clip!("side_menu_close", 1.4, 0);
-const LAUNCH: (&[u8], f32, u64) = clip!("launch", 1.5, 0);
-const TAB: (&[u8], f32, u64) = clip!("tab", 2.2, 60);
-const TYPING: (&[u8], f32, u64) = clip!("typing", 1.6, 35);
-const BOOT: (&[u8], f32, u64) = clip!("boot", 1.0, 0);
+const NAVIGATE: (usize, &[u8], f32, u64) = clip!(0, "navigate", 2.2, 40);
+const SELECT: (usize, &[u8], f32, u64) = clip!(1, "select", 1.2, 0);
+const BACK: (usize, &[u8], f32, u64) = clip!(2, "back", 1.0, 0);
+const TOGGLE_ON: (usize, &[u8], f32, u64) = clip!(3, "toggle_on", 1.2, 0);
+const TOGGLE_OFF: (usize, &[u8], f32, u64) = clip!(4, "toggle_off", 1.2, 0);
+const MODAL_OPEN: (usize, &[u8], f32, u64) = clip!(5, "modal_open", 1.5, 0);
+const MODAL_CLOSE: (usize, &[u8], f32, u64) = clip!(6, "modal_close", 1.6, 0);
+const SIDE_MENU_OPEN: (usize, &[u8], f32, u64) = clip!(7, "side_menu_open", 1.5, 0);
+const SIDE_MENU_CLOSE: (usize, &[u8], f32, u64) = clip!(8, "side_menu_close", 1.4, 0);
+const LAUNCH: (usize, &[u8], f32, u64) = clip!(9, "launch", 1.5, 0);
+const TAB: (usize, &[u8], f32, u64) = clip!(10, "tab", 2.2, 50);
+const TYPING: (usize, &[u8], f32, u64) = clip!(11, "typing", 1.6, 30);
+const BOOT: (usize, &[u8], f32, u64) = clip!(12, "boot", 1.0, 0);
 
-/// Global UI audio player. Plays short clips for navigation and actions.
+/// Global UI audio player. Plays short clips immediately on the mixer thread
+/// so rapid D-pad navigation never queues up or lags behind.
 pub struct AudioPlayer {
-    stream: Option<OutputStream>,
-    sink: Option<Arc<Sink>>,
+    _stream: Option<OutputStream>,
+    handle: Option<OutputStreamHandle>,
     enabled: Arc<AtomicBool>,
     /// True when an output device was opened and clips can actually be heard.
     available: bool,
@@ -47,26 +48,23 @@ impl AudioPlayer {
         let mut opened = None;
         for attempt in 0..4 {
             if let Ok((stream, handle)) = OutputStream::try_default() {
-                if let Ok(sink) = Sink::try_new(&handle) {
-                    sink.set_volume(1.0);
-                    opened = Some((stream, sink));
-                    break;
-                }
+                opened = Some((stream, handle));
+                break;
             }
             if attempt < 3 {
                 std::thread::sleep(std::time::Duration::from_millis(60));
             }
         }
         match opened {
-            Some((stream, sink)) => Self {
-                stream: Some(stream),
-                sink: Some(Arc::new(sink)),
+            Some((stream, handle)) => Self {
+                _stream: Some(stream),
+                handle: Some(handle),
                 enabled: Arc::new(AtomicBool::new(true)),
                 available: true,
             },
             None => Self {
-                stream: None,
-                sink: None,
+                _stream: None,
+                handle: None,
                 enabled: Arc::new(AtomicBool::new(true)),
                 available: false,
             },
@@ -83,27 +81,28 @@ impl AudioPlayer {
         self.enabled.store(enabled, Ordering::Relaxed);
     }
 
-    /// Decode and queue one embedded clip. `gap_ms` rate-limits repeats so held D-pad
-    /// or fast typing does not pile up overlapping copies.
-    fn play(&self, clip: (&'static [u8], f32, u64)) {
+    /// Decode and play one embedded clip immediately on the mixer thread (no queuing).
+    /// `gap_ms` rate-limits repeats per clip so held D-pad or fast typing stays crisp.
+    fn play(&self, clip: (usize, &'static [u8], f32, u64)) {
         if !self.enabled.load(Ordering::Relaxed) {
             return;
         }
-        let Some(sink) = self.sink.as_ref() else { return };
-        let (bytes, gain, gap_ms) = clip;
+        let Some(handle) = self.handle.as_ref() else { return };
+        let (id, bytes, gain, gap_ms) = clip;
         if gap_ms > 0 {
             static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-            // Stored as ms since START plus one, so 0 means "never played".
-            static LAST_MS: AtomicU64 = AtomicU64::new(0);
+            // Per-clip timestamp stored as ms since START plus one (0 = never played).
+            static LAST_MS: [AtomicU64; 13] = [const { AtomicU64::new(0) }; 13];
             let now = START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 + 1;
-            let last = LAST_MS.load(Ordering::Relaxed);
+            let slot = &LAST_MS[id];
+            let last = slot.load(Ordering::Relaxed);
             if last != 0 && now.saturating_sub(last) < gap_ms {
                 return;
             }
-            LAST_MS.store(now, Ordering::Relaxed);
+            slot.store(now, Ordering::Relaxed);
         }
         if let Ok(decoder) = Decoder::new(Cursor::new(bytes)) {
-            let _ = sink.append(decoder.amplify(gain));
+            let _ = handle.play_raw(decoder.amplify(gain).convert_samples());
         }
     }
 

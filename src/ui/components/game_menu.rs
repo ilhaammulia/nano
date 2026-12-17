@@ -89,7 +89,7 @@ pub fn in_game_menu(
                 .child(
                     div()
                         .mt_2()
-                        .text_size(gpui_kit::rems(16. / 16.))
+                        .text_size(gpui_kit::rems(1.))
                         .text_color(hex(&c.text_secondary))
                         .child(SharedString::from(status.to_string())),
                 )

@@ -29,12 +29,50 @@ pub fn screen_header(title: &str, c: &Colors, cx: &mut Context<NanoShell>) -> im
         )
 }
 
-/// One line of feedback text (empty text keeps the height so layout never jumps).
+/// Compact modern alert pill for inline feedback (empty text keeps height so layout never jumps).
 pub fn status_line(text: &str, c: &Colors) -> impl IntoElement {
+    if text.trim().is_empty() {
+        return div().h(px(28.));
+    }
+    let msg = crate::ui::components::busy::dots(text);
+    let kind = crate::ui::components::notifications::infer_kind(&msg);
+    let (glyph, tone) = match kind {
+        crate::ui::components::notifications::NotificationKind::Info => ("i", &c.accent_primary),
+        crate::ui::components::notifications::NotificationKind::Success => ("✓", &c.status_success),
+        crate::ui::components::notifications::NotificationKind::Warning => ("!", &c.status_warning),
+        crate::ui::components::notifications::NotificationKind::Error => ("×", &c.status_danger),
+    };
     div()
-        .h(px(28.))
-        .text_color(hex(&c.accent_secondary))
-        .child(SharedString::from(crate::ui::components::busy::dots(text)))
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .py(px(5.))
+        .rounded(px(8.))
+        .bg(hex(&crate::ui::components::buttons::alpha(tone, "1f")))
+        .border_1()
+        .border_color(hex(&crate::ui::components::buttons::alpha(tone, "4d")))
+        .child(
+            div()
+                .size(px(18.))
+                .flex_none()
+                .rounded(px(9.))
+                .bg(hex(&crate::ui::components::buttons::alpha(tone, "33")))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(gpui_kit::rems(11. / 16.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(hex(tone))
+                .child(glyph),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .text_size(gpui_kit::rems(13. / 16.))
+                .text_color(hex(&c.text_primary))
+                .child(SharedString::from(msg)),
+        )
 }
 
 /// A controller glyph in a solid circle plus its meaning in capitals, e.g. (A) SELECT.
@@ -81,7 +119,7 @@ pub fn hint_compact(glyph: &str, text: &str, c: &Colors) -> Div {
                 .rounded(px(15.))
                 .bg(hex(&c.text_primary))
                 .text_color(hex(&c.on_fill(&c.text_primary)))
-                .text_size(gpui_kit::rems(16. / 16.))
+                .text_size(gpui_kit::rems(1.))
                 .font_weight(FontWeight::BOLD)
                 .flex()
                 .items_center()
@@ -90,7 +128,7 @@ pub fn hint_compact(glyph: &str, text: &str, c: &Colors) -> Div {
         )
         .child(
             div()
-                .text_size(gpui_kit::rems(16. / 16.))
+                .text_size(gpui_kit::rems(1.))
                 .font_weight(FontWeight::BOLD)
                 .text_color(hex(&c.text_primary))
                 .child(SharedString::from(text.to_uppercase())),
@@ -126,8 +164,8 @@ pub fn footer(hints: &[(&str, &str)], c: &Colors) -> impl IntoElement {
 }
 
 /// Console page frame shared by Settings, Emulators, Saves and the other full screens:
-/// a lighter band with the big title (and a Back button for the mouse), then the dark body
-/// with the content and one status line. Controller hints live in the global bottom bar.
+/// a lighter band with the big title (and a Back button for the mouse), then the dark body.
+/// Status messages float as a modern notification badge in the bottom right.
 pub fn page(
     title: &str,
     status: &str,
@@ -135,7 +173,8 @@ pub fn page(
     c: &Colors,
     cx: &mut Context<NanoShell>,
 ) -> Div {
-    div()
+    let mut root = div()
+        .relative()
         .size_full()
         .flex()
         .flex_col()
@@ -167,9 +206,23 @@ pub fn page(
                 .w_full()
                 .px_8()
                 .pt_5()
+                .pb_4()
                 .flex()
                 .flex_col()
-                .child(div().flex_1().min_h_0().flex().flex_col().child(body))
-                .child(status_line(status, c)),
-        )
+                .child(div().flex_1().min_h_0().flex().flex_col().child(body)),
+        );
+
+    if !status.trim().is_empty() {
+        let msg = crate::ui::components::busy::dots(status);
+        let kind = crate::ui::components::notifications::infer_kind(&msg);
+        root = root.child(
+            div()
+                .absolute()
+                .bottom(px(18.))
+                .right(px(24.))
+                .child(crate::ui::components::notifications::toast(kind, &msg, None, c)),
+        );
+    }
+
+    root
 }

@@ -124,7 +124,7 @@ pub fn game_detail_view(
             .py_1()
             .rounded(px(4.))
             .bg(hex(&crate::ui::components::buttons::alpha(&c.bg_base, "99")))
-            .text_size(gpui_kit::rems(16. / 16.))
+            .text_size(gpui_kit::rems(1.))
             .text_color(hex(&c.text_primary))
             .child(SharedString::from(game.platform.to_uppercase())),
     );
@@ -218,16 +218,6 @@ pub fn game_detail_view(
                     .child(SharedString::from(value)),
             )
     };
-    let ink = hex(&c.text_secondary);
-    let clock_icon = div()
-        .relative()
-        .size(px(36.))
-        .flex_none()
-        .rounded(px(18.))
-        .border_2()
-        .border_color(ink)
-        .child(div().absolute().left(px(15.)).top(px(6.)).w(px(3.)).h(px(11.)).bg(ink))
-        .child(div().absolute().left(px(15.)).top(px(15.)).w(px(10.)).h(px(3.)).bg(ink));
 
     // Size of the game files on disk (a cue sheet counts its tracks too).
     let game_size = crate::rom::library::rom_size_bytes(&game.rom_path)
@@ -285,14 +275,7 @@ pub fn game_detail_view(
                 .items_center()
                 .gap_10()
                 .child(stat("LAST PLAYED", last_played_text(game.last_played_at)))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .child(clock_icon)
-                        .child(stat("PLAY TIME", playtime_text(game.playtime_seconds))),
-                )
+                .child(stat("PLAY TIME", playtime_text(game.playtime_seconds)))
                 .child(stat("GAME SIZE", game_size)),
         )
         .child(div().h(px(1.)).w_full().bg(hex(&c.line())))

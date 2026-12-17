@@ -116,7 +116,7 @@ pub fn cover_tile(
                     .justify_center()
                     .bg(hex(&c.accent_primary))
                     .text_color(hex(&c.on_fill(&c.accent_primary)))
-                    .text_size(gpui_kit::rems(16. / 16.))
+                    .text_size(gpui_kit::rems(1.))
                     .font_weight(FontWeight::BOLD)
                     .child("NEW TO LIBRARY"),
             )

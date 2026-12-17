@@ -256,32 +256,27 @@ pub fn quick_menu_view(
 ) -> impl IntoElement {
     let panel_w = (560. * scale).clamp(460., 620.);
 
-    // Build rows, inserting a heading whenever the section changes.
-    let mut list = div()
-        .id("quick-menu-list")
-        .track_scroll(&crate::ui::components::motion::follow_scroll("quick-menu", state.focused))
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .px_6()
-        .pt_5()
-        .pb_4()
-        .flex()
-        .flex_col();
+    // Build rows, inserting a heading whenever the section changes, and track the
+    // real child index of the focused row so D-pad scrolling reaches the very bottom.
+    let mut children = Vec::new();
+    let mut focused_child_idx = 0usize;
     let mut last_section = "";
     let mut first_row_in_section = true;
     for (i, item) in state.items.iter().enumerate() {
         if item.section != last_section {
-            list = list.child(section_heading(item.section, last_section.is_empty(), c));
+            children.push(section_heading(item.section, last_section.is_empty(), c).into_any_element());
             last_section = item.section;
             first_row_in_section = true;
         }
         if !first_row_in_section {
-            list = list.child(div().h(px(10.)));
+            children.push(div().h(px(10.)).into_any_element());
         }
         first_row_in_section = false;
 
         let focused = i == state.focused;
+        if focused {
+            focused_child_idx = children.len();
+        }
         let pop = if focused {
             crate::ui::components::motion::focus_pop("quick-menu", i, 150)
         } else {
@@ -292,7 +287,7 @@ pub fn quick_menu_view(
 
         if is_theme {
             let colors = crate::ui::theme::builtin_swatch(&item.label);
-            list = list.child(
+            children.push(
                 menu_row(
                     ("qm", i),
                     item.label.clone().into(),
@@ -303,7 +298,8 @@ pub fn quick_menu_view(
                     active_theme,
                     c,
                 )
-                .on_click(cx.listener(move |this, _, _, cx| this.quick_menu_click(i, cx))),
+                .on_click(cx.listener(move |this, _, _, cx| this.quick_menu_click(i, cx)))
+                .into_any_element(),
             );
         } else {
             let on = item.label.ends_with("On");
@@ -313,12 +309,26 @@ pub fn quick_menu_view(
             } else {
                 item.subtitle.clone().into()
             };
-            list = list.child(
+            children.push(
                 menu_row(("qm", i), item.label.clone().into(), detail, focused, pop, None, badge, c)
-                    .on_click(cx.listener(move |this, _, _, cx| this.quick_menu_click(i, cx))),
+                    .on_click(cx.listener(move |this, _, _, cx| this.quick_menu_click(i, cx)))
+                    .into_any_element(),
             );
         }
     }
+
+    let list = div()
+        .id("quick-menu-list")
+        .track_scroll(&crate::ui::components::motion::follow_scroll("quick-menu", focused_child_idx))
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .px_6()
+        .pt_5()
+        .pb_4()
+        .flex()
+        .flex_col()
+        .children(children);
 
     // Header: kicker, big title, cloud line.
     let header = div()
