@@ -2196,6 +2196,16 @@ impl Render for NanoShell {
             Some(View::CloudLogin) | Some(View::Discord) => &[("B", "Back")],
             None => &[],
         };
+        // Show the glyphs of the connected controller (PlayStation, Nintendo, Xbox).
+        let pad_type = components::glyphs::detect_controller_type(
+            &cx.global::<Gamepad>().state().controller_name,
+        );
+        let hint_glyphs: Vec<(String, &str)> = hints
+            .iter()
+            .map(|(key, text)| (components::glyphs::hint_key_glyph(key, pad_type), *text))
+            .collect();
+        let hint_pairs: Vec<(&str, &str)> =
+            hint_glyphs.iter().map(|(g, t)| (g.as_str(), *t)).collect();
 
         let working = self.is_busy();
         let width: f32 = window.viewport_size().width.into();
@@ -2220,7 +2230,7 @@ impl Render for NanoShell {
                 div().into_any_element()
             }))
             .child(div().flex_1().w_full().overflow_hidden().child(body))
-            .child(components::action_bar(hints, &c, cx));
+            .child(components::action_bar(&hint_pairs, &c, cx));
 
         if self.nav.current() == Some(&View::QuickMenu) {
             root = root.child(quick_menu_view(&self.quick_menu_state, &c, cx));
@@ -2243,7 +2253,15 @@ impl Render for NanoShell {
         }
         if let Some(title) = self.launching.as_ref().map(|g| g.title.clone()) {
             match self.launch_started.filter(|_| self.launch_zoom_running()) {
-                Some(started) => root = root.child(components::launch_zoom(&title, started, &c)),
+                Some(started) => {
+                    let cover = self
+                        .launching
+                        .as_ref()
+                        .and_then(|g| g.cover_path.clone())
+                        .filter(|p| std::path::Path::new(p).exists())
+                        .map(|p| crate::rom::thumbs::card_image(&p));
+                    root = root.child(components::launch_zoom(&title, started, cover, &c));
+                }
                 None => root = root.child(components::launch_veil(&title, &c, cx)),
             }
         }

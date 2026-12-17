@@ -36,10 +36,10 @@ pub fn detect_controller_type(name: &str) -> ControllerType {
 pub fn glyph_for(button: Button, ty: ControllerType) -> &'static str {
     match ty {
         ControllerType::PlayStation => match button {
-            Button::South => "×",   // Cross = A
-            Button::East => "□",    // Square = X
-            Button::West => "○",    // Circle = B
-            Button::North => "△",   // Triangle = Y
+            Button::South => "×",   // Cross (bottom)
+            Button::East => "○",    // Circle (right)
+            Button::West => "□",    // Square (left)
+            Button::North => "△",   // Triangle (top)
             Button::LeftTrigger => "L1",
             Button::RightTrigger => "R1",
             Button::LeftTrigger2 => "L2",
@@ -52,10 +52,11 @@ pub fn glyph_for(button: Button, ty: ControllerType) -> &'static str {
             _ => "?",
         },
         ControllerType::Nintendo => match button {
-            Button::South => "A",
-            Button::East => "X",
-            Button::West => "B",
-            Button::North => "Y",
+            // Nintendo face buttons are positional: bottom is B, right is A.
+            Button::South => "B",
+            Button::East => "A",
+            Button::West => "Y",
+            Button::North => "X",
             Button::LeftTrigger => "L",
             Button::RightTrigger => "R",
             Button::LeftTrigger2 => "ZL",
@@ -91,9 +92,23 @@ pub fn accept_glyph(ty: ControllerType) -> &'static str {
     glyph_for(Button::South, ty)
 }
 
-/// Glyph for the "back / cancel" action (B / Circle / B).
+/// Glyph for the "back / cancel" action (B / Circle / East button).
 pub fn back_glyph(ty: ControllerType) -> &'static str {
-    glyph_for(Button::West, ty)
+    glyph_for(Button::East, ty)
+}
+
+/// Turn a hint key written for Xbox ("A", "B", "X", "Y", "LB RB", "≡") into the
+/// glyph the connected controller shows. Unknown keys are returned unchanged.
+pub fn hint_key_glyph(key: &str, ty: ControllerType) -> String {
+    match key {
+        "A" => accept_glyph(ty).to_string(),
+        "B" => back_glyph(ty).to_string(),
+        "X" => glyph_for(Button::West, ty).to_string(),
+        "Y" => glyph_for(Button::North, ty).to_string(),
+        "LB RB" => format!("{} {}", lb_glyph(ty), rb_glyph(ty)),
+        "≡" => start_glyph(ty).to_string(),
+        other => other.to_string(),
+    }
 }
 
 /// Glyph for the "guide / home" action.
@@ -114,4 +129,37 @@ pub fn lb_glyph(ty: ControllerType) -> &'static str {
 /// Glyph for the shoulder "next tab" (RB / R1 / R).
 pub fn rb_glyph(ty: ControllerType) -> &'static str {
     glyph_for(Button::RightTrigger, ty)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_controller_brand_from_name() {
+        assert_eq!(detect_controller_type("Xbox Wireless Controller"), ControllerType::Xbox);
+        assert_eq!(detect_controller_type("DualSense Wireless Controller"), ControllerType::PlayStation);
+        assert_eq!(detect_controller_type("Nintendo Switch Pro Controller"), ControllerType::Nintendo);
+        assert_eq!(detect_controller_type("Some Pad"), ControllerType::Unknown);
+    }
+
+    #[test]
+    fn playstation_back_is_circle_and_accept_is_cross() {
+        assert_eq!(back_glyph(ControllerType::PlayStation), "○");
+        assert_eq!(accept_glyph(ControllerType::PlayStation), "×");
+    }
+
+    #[test]
+    fn nintendo_bottom_button_is_b() {
+        assert_eq!(accept_glyph(ControllerType::Nintendo), "B");
+        assert_eq!(back_glyph(ControllerType::Nintendo), "A");
+    }
+
+    #[test]
+    fn hint_keys_follow_the_connected_controller() {
+        assert_eq!(hint_key_glyph("A", ControllerType::Xbox), "A");
+        assert_eq!(hint_key_glyph("A", ControllerType::PlayStation), "×");
+        assert_eq!(hint_key_glyph("LB RB", ControllerType::PlayStation), "L1 R1");
+        assert_eq!(hint_key_glyph("↑ ↓", ControllerType::PlayStation), "↑ ↓");
+    }
 }

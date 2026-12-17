@@ -3,7 +3,7 @@
 //! launching" feel.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{div, px, SharedString};
+use gpui_kit::{div, img, px, ObjectFit, SharedString};
 
 use crate::ui::components::buttons::hex;
 use crate::ui::theme::SemanticColorTokens;
@@ -12,7 +12,12 @@ type Colors = SemanticColorTokens;
 
 /// Fullscreen launch zoom overlay shown for a few hundred ms when a game boots.
 /// `title` is the game name; `started` is the animation start time (ms).
-pub fn launch_zoom(title: &str, started: u128, c: &Colors) -> impl IntoElement {
+pub fn launch_zoom(
+    title: &str,
+    started: u128,
+    cover: Option<std::path::PathBuf>,
+    c: &Colors,
+) -> impl IntoElement {
     let now = crate::ui::components::busy::anim_ms();
     let elapsed = now.saturating_sub(started);
     // Zoom lasts 600ms; scale the cover from 0.55 to 1.0 while fading alpha 0->1.
@@ -46,8 +51,12 @@ pub fn launch_zoom(title: &str, started: u128, c: &Colors) -> impl IntoElement {
                         .overflow_hidden()
                         .border_1()
                         .border_color(hex(&c.line()))
-                        .child(
-                            div()
+                        .child(match cover {
+                            Some(path) => div()
+                                .size_full()
+                                .child(img(path).size_full().object_fit(ObjectFit::Cover))
+                                .into_any_element(),
+                            None => div()
                                 .size_full()
                                 .bg(hex(&c.bg_surface))
                                 .flex()
@@ -55,8 +64,9 @@ pub fn launch_zoom(title: &str, started: u128, c: &Colors) -> impl IntoElement {
                                 .justify_center()
                                 .text_color(hex(&c.text_secondary))
                                 .text_sm()
-                                .child(SharedString::from("Cover art")),
-                        ),
+                                .child(SharedString::from(title.to_string()))
+                                .into_any_element(),
+                        }),
                 ),
         )
         .child(
