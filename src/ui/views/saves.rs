@@ -1,6 +1,9 @@
 //! Saves: PS2 memory cards, PS2 save states, PSP memory stick saves and PSP save states.
-//! Lists what the emulators have written, opens their folders and makes backups.
+//! Grouped per game: each registered game shows its memory cards, save states and
+//! backups together. Unregistered saves fall under "Other saves".
 
+use crate::core::database;
+use crate::core::models::Game;
 use crate::emulator::installer;
 use crate::ui::components::buttons::{hex, row_button};
 use crate::ui::components::steam::{footer, screen_header, status_line};
@@ -8,6 +11,7 @@ use crate::ui::NanoShell;
 use gpui_kit::prelude::*;
 use gpui_kit::Context;
 use gpui_kit::{div, px};
+use rusqlite::Connection;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -38,6 +42,7 @@ pub struct SavesState {
     pub focused: usize,
     pub status: String,
     pub rows: Vec<SaveRow>,
+    pub games: Vec<Game>,
 }
 
 impl std::fmt::Debug for SaveRow {
@@ -58,8 +63,11 @@ impl SavesState {
             self.focused = (self.focused as isize + delta).rem_euclid(n) as usize;
         }
     }
-    pub fn refresh(&mut self, backups: &Path, account: Option<&str>) {
-        self.rows = scan(backups, account);
+
+    /// Load games from the db and rebuild the save rows grouped per game.
+    pub fn refresh(&mut self, db: &Connection, backups: &Path, account: Option<&str>) {
+        self.games = database::load_games(db, None).unwrap_or_default();
+        self.rows = scan_grouped(db, backups, account);
         if self.focused >= self.rows.len() {
             self.focused = 0;
         }
@@ -133,7 +141,7 @@ pub fn human_size(bytes: u64) -> String {
     if b >= KB * KB * KB {
         format!("{:.1} GB", b / (KB * KB * KB))
     } else if b >= KB * KB {
-        format!("{:.1} MB", b / (KB * KB))
+        format!("{:.1} MB", b / (KB * KB * KB))
     } else if b >= KB {
         format!("{:.0} KB", b / KB)
     } else {
@@ -170,6 +178,22 @@ fn entries(dir: &Path, keep: impl Fn(&Path) -> bool) -> Vec<(PathBuf, Option<Sys
 
 fn ext_is(p: &Path, exts: &[&str]) -> bool {
     p.extension().and_then(|e| e.to_str()).map(|e| exts.iter().any(|x| e.eq_ignore_ascii_case(x))).unwrap_or(false)
+}
+
+/// Normalize a name for matching: lowercase, strip dashes and underscores.
+fn norm(name: &str) -> String {
+    name.chars()
+        .filter(|c| *c != '-' && *c != '_' && *c != ' ')
+        .flat_map(|c| c.to_lowercase())
+        .collect()
+}
+
+/// Whether a save name matches a game's disc serial / id.
+fn matches_game(save_name: &str, game: &Game) -> bool {
+    let s = norm(save_name);
+    let id = norm(&game.id);
+    let title = norm(&game.title);
+    !id.is_empty() && (s.contains(&id) || id.contains(&s) || (!title.is_empty() && (s.contains(&title) || title.contains(&s))))
 }
 
 /// One kind of save: where it lives and which entries in that folder count.
@@ -212,16 +236,18 @@ pub struct SaveItem {
     pub name: String,
     pub path: PathBuf,
     pub is_dir: bool,
+    /// Game id this save belongs to, if matched.
+    pub game_id: Option<String>,
 }
 
-/// Every save found on this computer.
+/// Every save found on this computer, optionally matched to games.
 pub fn items() -> Vec<SaveItem> {
     let mut out = Vec::new();
     for g in groups() {
         let Some(d) = &g.dir else { continue };
         for (p, _) in entries(d, g.keep) {
             let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            out.push(SaveItem { kind: g.kind, name, is_dir: p.is_dir(), path: p });
+            out.push(SaveItem { kind: g.kind, name, is_dir: p.is_dir(), path: p, game_id: None });
         }
     }
     out
@@ -245,10 +271,19 @@ pub fn target_dir(kind: &str) -> Option<PathBuf> {
     Some(exe_dir.join(sub))
 }
 
-/// Every save Nano can find, with folder shortcuts first. `account` is the signed-in
+/// One game plus its saves, or "Other saves" for unmatched saves.
+#[derive(Debug, Clone)]
+pub struct SaveGroup {
+    pub game: Option<Game>,
+    pub saves: Vec<SaveItem>,
+}
+
+/// Every save Nano can find, grouped per game. `account` is the signed-in
 /// username (empty string when signed in without a name), or None when not connected.
-pub fn scan(backups: &Path, account: Option<&str>) -> Vec<SaveRow> {
+pub fn scan_grouped(db: &Connection, backups: &Path, account: Option<&str>) -> Vec<SaveRow> {
     let mut rows = Vec::new();
+
+    // Cloud account rows.
     match account {
         Some(name) => {
             rows.push(SaveRow {
@@ -273,7 +308,56 @@ pub fn scan(backups: &Path, account: Option<&str>) -> Vec<SaveRow> {
             detail: "Use your Nano server to keep saves in sync between devices".into(),
         }),
     }
+
     let gs = groups();
+    // Collect all save items and match them to games.
+    let mut all_items: Vec<SaveItem> = Vec::new();
+    for g in &gs {
+        if let Some(d) = &g.dir {
+            for (p, _) in entries(d, g.keep) {
+                let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                let mut item = SaveItem { kind: g.kind, name, is_dir: p.is_dir(), path: p, game_id: None };
+                // Match against games loaded from db.
+                if let Ok(games) = database::load_games(db, None) {
+                    for game in &games {
+                        if matches_game(&item.name, game) {
+                            item.game_id = Some(game.id.clone());
+                            break;
+                        }
+                    }
+                }
+                all_items.push(item);
+            }
+        }
+    }
+
+    // Group items by game.
+    let mut game_groups: Vec<(Game, Vec<SaveItem>)> = Vec::new();
+    let mut other: Vec<SaveItem> = Vec::new();
+    if let Ok(games) = database::load_games(db, None) {
+        for game in &games {
+            let game_saves: Vec<SaveItem> = all_items.iter()
+                .filter(|i| i.game_id.as_deref() == Some(&game.id))
+                .cloned()
+                .collect();
+            if !game_saves.is_empty() {
+                game_groups.push((game.clone(), game_saves));
+            }
+        }
+    }
+    // Items not matched to any game go to "other".
+    if let Ok(games) = database::load_games(db, None) {
+        let game_ids: Vec<String> = games.iter().map(|g| g.id.clone()).collect();
+        for item in &all_items {
+            if item.game_id.is_none() || !game_ids.iter().any(|id| id == item.game_id.as_ref().unwrap()) {
+                other.push(item.clone());
+            }
+        }
+    } else {
+        other = all_items;
+    }
+
+    // Folder shortcuts (one per group dir).
     for g in &gs {
         if let Some(d) = &g.dir {
             rows.push(SaveRow {
@@ -283,22 +367,44 @@ pub fn scan(backups: &Path, account: Option<&str>) -> Vec<SaveRow> {
             });
         }
     }
+
+    // Per-game groups.
+    for (game, saves) in &game_groups {
+        rows.push(SaveRow {
+            action: SaveAction::Open(game.id.clone().into()),
+            label: format!("{} ({})", game.title, game.platform),
+            detail: format!("{} save file{}", saves.len(), if saves.len() == 1 { "" } else { "s" }),
+        });
+        for save in saves {
+            rows.push(SaveRow {
+                action: SaveAction::Backup(save.path.clone()),
+                label: format!("  {}", save.name),
+                detail: format!("{}  -  changed {}  -  press to back up", human_size(size_of(&save.path)), ago(newest(&save.path))),
+            });
+        }
+    }
+
+    // Other saves (unmatched).
+    if !other.is_empty() {
+        rows.push(SaveRow {
+            action: SaveAction::Open(PathBuf::from("")),
+            label: "Other saves".into(),
+            detail: format!("{} save file{} not matched to a registered game", other.len(), if other.len() == 1 { "" } else { "s" }),
+        });
+        for save in &other {
+            rows.push(SaveRow {
+                action: SaveAction::Backup(save.path.clone()),
+                label: format!("  {}", save.name),
+                detail: format!("{}  -  changed {}  -  press to back up", human_size(size_of(&save.path)), ago(newest(&save.path))),
+            });
+        }
+    }
+
     rows.push(SaveRow {
         action: SaveAction::Open(backups.to_path_buf()),
         label: "Open backups folder".into(),
         detail: backups.display().to_string(),
     });
-    for g in &gs {
-        let Some(d) = &g.dir else { continue };
-        for (p, t) in entries(d, g.keep) {
-            let file = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            rows.push(SaveRow {
-                action: SaveAction::Backup(p.clone()),
-                label: format!("{}: {file}", g.label),
-                detail: format!("{}  -  changed {}  -  press to back up", human_size(size_of(&p)), ago(t)),
-            });
-        }
-    }
     rows.push(SaveRow { action: SaveAction::Back, label: "Back".into(), detail: String::new() });
     rows
 }
@@ -375,7 +481,7 @@ pub fn saves_view(
                     div()
                         .pb_2()
                         .text_color(hex(&c.text_secondary))
-                        .child("PS2 memory cards and save states, PSP memory stick saves and save states."),
+                        .child("Saves grouped per game. Open a folder to manage files, or press A to back up a save."),
                 )
                 .child(
                     div()
@@ -397,4 +503,5 @@ pub fn saves_view(
                 .child(status_line(&state.status, c)),
         )
         .child(footer(&[("A", "Open / back up"), ("B", "Back"), ("↑↓", "Navigate")], c))
+        .into_any_element()
 }

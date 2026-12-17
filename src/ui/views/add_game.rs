@@ -57,6 +57,29 @@ impl AddGameState {
         }
     }
 
+    /// Type into a specific field by index: 0=title, 1=platform, 2=summary, 3=genres.
+    pub fn type_into_field(&mut self, field: usize, text: &str) {
+        let clean: String = text.chars().filter(|c| !c.is_control()).collect();
+        match field {
+            0 => self.title.push_str(&clean),
+            1 => self.platform.push_str(&clean),
+            2 => self.summary.push_str(&clean),
+            3 => self.genres.push_str(&clean),
+            _ => {}
+        }
+    }
+
+    /// Backspace into a specific field by index.
+    pub fn backspace_field(&mut self, field: usize) {
+        match field {
+            0 => { self.title.pop(); }
+            1 => { self.platform.pop(); }
+            2 => { self.summary.pop(); }
+            3 => { self.genres.pop(); }
+            _ => {}
+        }
+    }
+
     /// Detect game info from filename using disc serial patterns
     fn detect_from_filename(path: &str) -> (String, String, String) {
         let file_name = std::path::Path::new(path)

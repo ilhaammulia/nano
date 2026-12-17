@@ -35,6 +35,27 @@ impl CloudLoginState {
         }
     }
 
+    /// Type into a specific field by index (0=server, 1=username, 2=password).
+    pub fn type_into_field(&mut self, field: usize, text: &str) {
+        let clean: String = text.chars().filter(|c| !c.is_control()).collect();
+        match field {
+            0 => self.server.push_str(&clean),
+            1 => self.username.push_str(&clean),
+            2 => self.password.push_str(&clean),
+            _ => {}
+        }
+    }
+
+    /// Backspace into a specific field by index.
+    pub fn backspace_field(&mut self, field: usize) {
+        match field {
+            0 => { self.server.pop(); }
+            1 => { self.username.pop(); }
+            2 => { self.password.pop(); }
+            _ => {}
+        }
+    }
+
     pub fn type_text(&mut self, text: &str) {
         let clean: String = text.chars().filter(|c| !c.is_control()).collect();
         if let Some(f) = self.field_mut() {

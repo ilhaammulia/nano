@@ -77,6 +77,27 @@ pub(crate) enum View {
     FileBrowser,
 }
 
+/// Which text field the on-screen keyboard is editing.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum KeyboardTarget {
+    CloudServer,
+    CloudUsername,
+    CloudPassword,
+    DiscordId,
+    AddGameTitle,
+    AddGamePlatform,
+    AddGameSummary,
+    AddGameGenres,
+}
+
+/// What the keyboard is currently editing (view + field).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct KeyboardEdit {
+    pub target: KeyboardTarget,
+    /// Field index within the target view (used by views with multiple fields).
+    pub field: usize,
+}
+
 /// Filter applied to the library list.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) enum LibraryFilter {
@@ -235,6 +256,10 @@ pub struct NanoShell {
     file_browser_state: FileBrowserState,
     /// On-screen keyboard state, Some when a text field is active.
     keyboard_state: Option<KeyboardState>,
+    /// Which field the keyboard is currently editing.
+    keyboard_edit: Option<KeyboardEdit>,
+    /// Add-game dialog state, Some when adding a game.
+    add_game_state: Option<crate::ui::views::add_game::AddGameState>,
     /// When the boot splash started (anim ms), or None once dismissed.
     boot_started: Option<u128>,
     /// Previous game during a hero cross-fade, for the fade-out layer.
@@ -376,6 +401,8 @@ impl NanoShell {
             library_state: LibraryState::default(),
             file_browser_state: FileBrowserState::default(),
             keyboard_state: None,
+            keyboard_edit: None,
+            add_game_state: None,
             boot_started: Some(crate::ui::components::busy::anim_ms()),
             hero_prev_game: None,
             hero_fade_start: None,
@@ -688,6 +715,52 @@ impl NanoShell {
         self.settings_state.set_theme(name);
         self.refresh_quick_menu(None);
         self.sync_component_theme(cx);
+    }
+
+    /// Route keyboard input to the field identified by `edit`.
+    fn type_into_keyboard_target(&mut self, edit: KeyboardEdit, text: &str) {
+        match edit.target {
+            KeyboardTarget::CloudServer => {
+                self.cloud_login_state.type_into_field(edit.field, text);
+            }
+            KeyboardTarget::CloudUsername => {
+                self.cloud_login_state.type_into_field(edit.field, text);
+            }
+            KeyboardTarget::CloudPassword => {
+                self.cloud_login_state.type_into_field(edit.field, text);
+            }
+            KeyboardTarget::DiscordId => {
+                self.discord_state.type_text(text);
+            }
+            KeyboardTarget::AddGameTitle
+            | KeyboardTarget::AddGamePlatform
+            | KeyboardTarget::AddGameSummary
+            | KeyboardTarget::AddGameGenres => {
+                if let Some(ref mut add) = self.add_game_state {
+                    add.type_into_field(edit.field, text);
+                }
+            }
+        }
+    }
+
+    /// Backspace into the field identified by `edit`.
+    fn backspace_keyboard_target(&mut self, edit: KeyboardEdit) {
+        match edit.target {
+            KeyboardTarget::CloudServer | KeyboardTarget::CloudUsername | KeyboardTarget::CloudPassword => {
+                self.cloud_login_state.backspace_field(edit.field);
+            }
+            KeyboardTarget::DiscordId => {
+                self.discord_state.backspace();
+            }
+            KeyboardTarget::AddGameTitle
+            | KeyboardTarget::AddGamePlatform
+            | KeyboardTarget::AddGameSummary
+            | KeyboardTarget::AddGameGenres => {
+                if let Some(ref mut add) = self.add_game_state {
+                    add.backspace_field(edit.field);
+                }
+            }
+        }
     }
 
     /// Push the active Nano colors into GPUI Component's global theme so every
@@ -1010,7 +1083,9 @@ impl NanoShell {
         let cloud = self.cloud_cfg();
         let name = self.cfg().cloud.username;
         let account = if cloud.is_set() { Some(name.as_str()) } else { None };
-        self.saves_state.refresh(&backups, account);
+        if let Ok(db) = self.db.lock() {
+            self.saves_state.refresh(&db, &backups, account);
+        }
     }
 
     /// Open the sign-in screen, prefilled with the current server and username.
@@ -1054,6 +1129,18 @@ impl NanoShell {
     fn login_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
         let key = ev.keystroke.key.as_str();
         let m = &ev.keystroke.modifiers;
+        // X opens the on-screen keyboard for the focused text field.
+        if key == "x" && self.cloud_login_state.focused < 3 {
+            let target = match self.cloud_login_state.focused {
+                0 => KeyboardTarget::CloudServer,
+                1 => KeyboardTarget::CloudUsername,
+                _ => KeyboardTarget::CloudPassword,
+            };
+            self.keyboard_state = Some(KeyboardState::default());
+            self.keyboard_edit = Some(KeyboardEdit { target, field: self.cloud_login_state.focused });
+            cx.notify();
+            return;
+        }
         match key {
             "escape" => {
                 self.open_saves();
@@ -1168,6 +1255,13 @@ impl NanoShell {
         let key = ev.keystroke.key.as_str();
         let m = &ev.keystroke.modifiers;
         let st = &mut self.discord_state;
+        // X opens the on-screen keyboard for the Discord ID field.
+        if key == "x" && st.focused == 0 {
+            self.keyboard_state = Some(KeyboardState::default());
+            self.keyboard_edit = Some(KeyboardEdit { target: KeyboardTarget::DiscordId, field: 0 });
+            cx.notify();
+            return;
+        }
         match key {
             "escape" => { self.nav.push(View::Settings); }
             "tab" | "down" => st.focused = (st.focused + 1) % 3,
@@ -1596,10 +1690,23 @@ impl NanoShell {
                 "enter" => {
                     if let Some(action) = kb.activate() {
                         match action {
-                            KeyboardAction::Done => self.keyboard_state = None,
-                            KeyboardAction::Backspace => {}
+                            KeyboardAction::Done => {
+                                self.keyboard_state = None;
+                                self.keyboard_edit = None;
+                            }
+                            KeyboardAction::Backspace => {
+                                if let Some(edit) = self.keyboard_edit {
+                                    self.backspace_keyboard_target(edit);
+                                    cx.notify();
+                                }
+                            }
                             KeyboardAction::ShiftToggled => {}
-                            KeyboardAction::Typed(_) => {}
+                            KeyboardAction::Typed(ch) => {
+                                if let Some(edit) = self.keyboard_edit {
+                                    self.type_into_keyboard_target(edit, &ch.to_string());
+                                    cx.notify();
+                                }
+                            }
                         }
                     }
                 }
@@ -1724,7 +1831,8 @@ impl NanoShell {
                 "escape" | "menu" => self.nav.clear_to_home(),
                 _ => return,
             },
-            Some(View::CloudLogin) | Some(View::Discord) => return,
+            Some(View::CloudLogin) => return,
+            Some(View::Discord) => return,
             Some(View::Saves) => match key {
                 "up" | "left" => self.saves_state.move_focus(-1),
                 "down" | "right" => self.saves_state.move_focus(1),

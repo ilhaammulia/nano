@@ -14,6 +14,18 @@ pub struct DiscordState {
     pub status: String,
 }
 
+impl DiscordState {
+    /// Type into the Discord ID field.
+    pub fn type_text(&mut self, text: &str) {
+        let clean: String = text.chars().filter(|c| !c.is_control()).collect();
+        self.id.push_str(&clean);
+    }
+
+    pub fn backspace(&mut self) {
+        self.id.pop();
+    }
+}
+
 pub fn discord_view(
     state: &DiscordState,
     c: &crate::ui::theme::SemanticColorTokens,

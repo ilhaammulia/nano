@@ -464,7 +464,7 @@ mod tests {
         fs::create_dir_all(dir.join("sub")).unwrap();
         fs::write(dir.join("a.bin"), b"one").unwrap();
         fs::write(dir.join("sub/b.bin"), b"two").unwrap();
-        let item = SaveItem { kind: "psp-saves", name: "GAME".into(), path: dir.clone(), is_dir: true };
+        let item = SaveItem { kind: "psp-saves", name: "GAME".into(), path: dir.clone(), is_dir: true, game_id: None };
         let (bytes, h1) = pack(&item).unwrap();
         std::thread::sleep(Duration::from_millis(1100));
         let (_, h2) = pack(&item).unwrap();
