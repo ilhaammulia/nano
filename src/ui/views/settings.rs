@@ -62,6 +62,7 @@ pub enum SettingsAction {
     SaveConfig,
     CycleTheme,
     ToggleSounds,
+    ToggleReduceMotion,
     CycleCloudProvider,
     OpenEmulators,
     OpenDiscord,
@@ -78,6 +79,7 @@ pub struct SettingsState {
     pub theme_names: Vec<String>,
     pub current_theme: String,
     pub ui_sounds: bool,
+    pub reduce_motion: bool,
     pub cloud_provider: String,
     pub discord_enabled: bool,
     pub status: String,
@@ -103,6 +105,7 @@ impl SettingsState {
             theme_names,
             current_theme,
             ui_sounds: config.ui_sounds,
+            reduce_motion: config.reduce_motion,
             cloud_provider: config.cloud.provider.clone(),
             discord_enabled: !config.discord.client_id.trim().is_empty(),
             status: String::new(),
@@ -120,6 +123,7 @@ impl SettingsState {
             SettingsCategory::Appearance => vec![
                 SettingsOption { label: "Theme".into(), value: self.current_theme.clone() },
                 SettingsOption { label: "UI sounds".into(), value: if self.ui_sounds { "On" } else { "Off" }.into() },
+                SettingsOption { label: "Reduce motion".into(), value: if self.reduce_motion { "On" } else { "Off" }.into() },
             ],
             SettingsCategory::Controllers => vec![
                 SettingsOption { label: "Vibration".into(), value: "Off".into() },
@@ -166,6 +170,7 @@ impl SettingsState {
         match opt.label.as_str() {
             "Theme" => Some(SettingsAction::CycleTheme),
             "UI sounds" => Some(SettingsAction::ToggleSounds),
+            "Reduce motion" => Some(SettingsAction::ToggleReduceMotion),
             "Provider" => Some(SettingsAction::CycleCloudProvider),
             "PCSX2 path" | "PPSSPP path" => Some(SettingsAction::OpenEmulators),
             "Rich presence" => Some(SettingsAction::OpenDiscord),
@@ -181,6 +186,11 @@ impl SettingsState {
             .unwrap_or(0);
         self.current_theme = self.theme_names[next].clone();
         self.current_theme.clone()
+    }
+
+    pub fn toggle_reduce_motion(&mut self) -> bool {
+        self.reduce_motion = !self.reduce_motion;
+        self.reduce_motion
     }
 
     pub fn toggle_sounds(&mut self) -> bool {

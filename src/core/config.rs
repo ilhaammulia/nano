@@ -19,6 +19,9 @@ pub struct NanoConfig {
     pub discord: DiscordConfig,
     #[serde(default)]
     pub ui_sounds: bool,
+    /// Turn off tweens and pulsing animations (accessibility).
+    #[serde(default)]
+    pub reduce_motion: bool,
 }
 
 impl NanoConfig {

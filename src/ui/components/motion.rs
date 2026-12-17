@@ -14,6 +14,9 @@ fn ease_out_quad(t: f32) -> f32 {
 /// `started` is the `anim_ms()` when the animation began; `duration_ms` is its length.
 /// Returns a value in [from, to] (clamped), or `to` if the animation is done.
 pub fn ease_out(from: f32, to: f32, started: u128, duration_ms: u128) -> f32 {
+    if crate::ui::components::busy::reduce_motion() {
+        return to;
+    }
     let now = anim_ms();
     if now < started {
         return from;
@@ -29,6 +32,9 @@ pub fn ease_out(from: f32, to: f32, started: u128, duration_ms: u128) -> f32 {
 
 /// Whether an animation started at `started` with length `duration_ms` is still running.
 pub fn is_animating(started: u128, duration_ms: u128) -> bool {
+    if crate::ui::components::busy::reduce_motion() {
+        return false;
+    }
     let now = anim_ms();
     now >= started && now - started < duration_ms
 }
@@ -62,5 +68,21 @@ mod tests {
     fn is_animating_false_before_start() {
         let start = anim_ms().saturating_add(1000);
         assert!(!is_animating(start, 100));
+    }
+}
+
+#[cfg(test)]
+mod reduce_motion_tests {
+    use super::*;
+    use crate::ui::components::busy::set_reduce_motion;
+
+    #[test]
+    fn reduce_motion_jumps_straight_to_target() {
+        set_reduce_motion(true);
+        let v = ease_out(0.0, 1.0, anim_ms(), 10_000);
+        let running = is_animating(anim_ms(), 10_000);
+        set_reduce_motion(false);
+        assert_eq!(v, 1.0);
+        assert!(!running);
     }
 }

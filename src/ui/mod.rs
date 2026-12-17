@@ -243,6 +243,8 @@ pub struct NanoShell {
     grid_cols: usize,
     /// Scroll handle for the horizontal home shelf.
     shelf_scroll: ScrollHandle,
+    /// Library list scroll position; keeps the focused row on screen.
+    library_scroll: ScrollHandle,
     /// Last focused card the grid was scrolled to.
     scrolled_to: Option<usize>,
     /// Progress panel for long jobs (adding games, fetching covers).
@@ -408,6 +410,7 @@ impl NanoShell {
             context_menu: None,
             grid_cols: 6,
             shelf_scroll: ScrollHandle::new(),
+            library_scroll: ScrollHandle::new(),
             scrolled_to: None,
             progress: Arc::new(Mutex::new(Default::default())),
             picked_paths: Arc::new(Mutex::new(None)),
@@ -903,6 +906,15 @@ impl NanoShell {
             SettingsAction::ToggleSounds => {
                 let on = self.settings_state.toggle_sounds();
                 self.set_sounds(on, cx);
+            }
+            SettingsAction::ToggleReduceMotion => {
+                let on = self.settings_state.toggle_reduce_motion();
+                if let Ok(mut cfg) = self.config.lock() {
+                    cfg.reduce_motion = on;
+                }
+                crate::ui::components::busy::set_reduce_motion(on);
+                self.settings_state.status = format!("Reduce motion: {}", if on { "On" } else { "Off" });
+                cx.notify();
             }
             SettingsAction::CycleCloudProvider => self.cycle_cloud_provider(),
             SettingsAction::OpenEmulators => { self.nav.push(View::Emulators); }
@@ -2804,13 +2816,16 @@ impl NanoShell {
                     ),
             );
 
+        // Controller focus can move past the visible rows; scroll so it stays on screen.
+        self.library_scroll.scroll_to_item(focused);
         let mut list = div()
             .id("library-list")
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll();
+            .overflow_y_scroll()
+            .track_scroll(&self.library_scroll);
         for (i, game) in state.games.iter().enumerate() {
             let is_focused = i == focused;
             list = list.child(
@@ -2893,6 +2908,9 @@ pub fn run() {
         cx.set_global(Gamepad::new());
         let audio = AudioPlayer::new();
         audio.set_enabled(config.lock().map(|c| c.ui_sounds).unwrap_or(false));
+        crate::ui::components::busy::set_reduce_motion(
+            config.lock().map(|c| c.reduce_motion).unwrap_or(false),
+        );
         cx.set_global(audio);
         let rawg_cfg = {
             let lock = config.lock().ok();
