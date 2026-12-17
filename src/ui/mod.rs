@@ -16,6 +16,8 @@ use crate::ui::nav::NavStack;
 use crate::rom::bundler::NanopackBundle;
 use crate::rom::rawg::RawgClient;
 use crate::ui::components::buttons::{hex, alpha, pill_button, tab_button, primary_button, row_button};
+use crate::ui::components::file_browser::{FileBrowserState, file_browser_view};
+use crate::ui::components::keyboard::{KeyboardState, keyboard_view, KeyboardAction};
 use crate::ui::views::cloud_login::{cloud_login_view, CloudLoginState};
 use crate::ui::views::emulators::{emulators_view, EmuAction, EmulatorsState};
 use crate::ui::views::saves::{saves_view, SaveAction, SavesState};
@@ -72,6 +74,7 @@ pub(crate) enum View {
     Saves,
     CloudLogin,
     Discord,
+    FileBrowser,
 }
 
 /// Filter applied to the library list.
@@ -228,6 +231,10 @@ pub struct NanoShell {
     ui_scale: f32,
     /// Library view state: current filter + sort over the game list.
     library_state: LibraryState,
+    /// File browser state for the Add Games flow.
+    file_browser_state: FileBrowserState,
+    /// On-screen keyboard state, Some when a text field is active.
+    keyboard_state: Option<KeyboardState>,
     /// When the boot splash started (anim ms), or None once dismissed.
     boot_started: Option<u128>,
     /// Previous game during a hero cross-fade, for the fade-out layer.
@@ -367,6 +374,8 @@ impl NanoShell {
             stick_dir: None,
             ui_scale: 1.0,
             library_state: LibraryState::default(),
+            file_browser_state: FileBrowserState::default(),
+            keyboard_state: None,
             boot_started: Some(crate::ui::components::busy::anim_ms()),
             hero_prev_game: None,
             hero_fade_start: None,
@@ -710,7 +719,6 @@ impl NanoShell {
         }
         cx.global::<AudioPlayer>().set_enabled(on);
         self.settings_state.ui_sounds = on;
-        self.settings_state.rows[3].value = if on { "On" } else { "Off" }.into();
         self.settings_state.status = format!("UI sounds: {}", if on { "On" } else { "Off" });
         self.refresh_quick_menu(Some(format!("UI sounds: {}", if on { "On" } else { "Off" })));
     }
@@ -726,8 +734,7 @@ impl NanoShell {
         if let Ok(mut cfg) = self.config.lock() {
             cfg.cloud.provider = next.to_string();
         }
-        self.settings_state.cloud_config.provider = next.to_string();
-        self.settings_state.rows[1].value = next.to_string();
+        self.settings_state.cloud_provider = next.to_string();
         self.settings_state.status = format!("Cloud provider: {next} (press Save config to keep it)");
         self.update_cloud_status();
     }
@@ -777,6 +784,7 @@ impl NanoShell {
             QuickAction::ScanLibrary => self.scan_library(cx),
             QuickAction::RomManager => { self.nav.push(View::RomManager); }
             QuickAction::Library => { self.nav.push(View::Library); }
+            QuickAction::AddGames => { self.nav.push(View::FileBrowser); }
         }
     }
 
@@ -794,22 +802,17 @@ impl NanoShell {
                     Err(e) => format!("Save failed: {e}"),
                 };
             }
-            SettingsAction::ToggleTheme => {
-                let current = self.cfg().theme;
-                let next = THEMES
-                    .iter()
-                    .position(|n| *n == current)
-                    .map(|i| (i + 1) % THEMES.len())
-                    .unwrap_or(0);
-                self.apply_theme(THEMES[next], cx);
+            SettingsAction::CycleTheme => {
+                let next_theme = self.settings_state.cycle_theme();
+                self.apply_theme(&next_theme, cx);
             }
-            SettingsAction::CloudProvider => self.cycle_cloud_provider(),
-            SettingsAction::EmulatorPath => { self.nav.push(View::Emulators); }
-            SettingsAction::Discord => self.open_discord_setup(),
             SettingsAction::ToggleSounds => {
-                let on = !self.settings_state.ui_sounds;
+                let on = self.settings_state.toggle_sounds();
                 self.set_sounds(on, cx);
             }
+            SettingsAction::CycleCloudProvider => self.cycle_cloud_provider(),
+            SettingsAction::OpenEmulators => { self.nav.push(View::Emulators); }
+            SettingsAction::OpenDiscord => self.open_discord_setup(),
         }
     }
 
@@ -1142,7 +1145,7 @@ impl NanoShell {
             let _ = cfg.save(&path);
         }
         self.presence.set_client_id(&id);
-        self.settings_state.rows[4].value = if id.is_empty() { "Off" } else { "On" }.into();
+        self.settings_state.discord_enabled = !id.is_empty();
         self.settings_state.status =
             if id.is_empty() { "Discord status turned off".into() } else { "Discord status is on. It shows when you play a game".into() };
         self.nav.push(View::Settings);
@@ -1579,6 +1582,33 @@ impl NanoShell {
             cx.notify();
             return;
         }
+        // When the on-screen keyboard is active, route all input to it.
+        if let Some(ref mut kb) = self.keyboard_state {
+            match key {
+                "up" | "down" | "left" | "right" => {
+                    kb.move_focus(match key {
+                        "up" => MoveDir::Up,
+                        "down" => MoveDir::Down,
+                        "left" => MoveDir::Left,
+                        _ => MoveDir::Right,
+                    });
+                }
+                "enter" => {
+                    if let Some(action) = kb.activate() {
+                        match action {
+                            KeyboardAction::Done => self.keyboard_state = None,
+                            KeyboardAction::Backspace => {}
+                            KeyboardAction::ShiftToggled => {}
+                            KeyboardAction::Typed(_) => {}
+                        }
+                    }
+                }
+                "escape" | "menu" => self.keyboard_state = None,
+                _ => return,
+            }
+            cx.notify();
+            return;
+        }
         match self.nav.current() {
             Some(View::Home) => match key {
                 "right" => {
@@ -1650,14 +1680,41 @@ impl NanoShell {
                 _ => return,
             },
             Some(View::Settings) => match key {
-                "up" | "left" => self.settings_state.move_focus(-1),
-                "down" | "right" => self.settings_state.move_focus(1),
-                "enter" => {
-                    if let Some(action) = self.settings_state.activate() {
-                        self.run_settings_action(action, cx);
+                "up" | "down" => {
+                    if self.settings_state.in_category {
+                        self.settings_state.move_option_focus(if key == "up" { -1 } else { 1 });
+                    } else {
+                        self.settings_state.move_category_focus(if key == "up" { -1 } else { 1 });
                     }
                 }
-                "escape" | "menu" => self.nav.clear_to_home(),
+                "left" => {
+                    if self.settings_state.in_category {
+                        self.settings_state.in_category = false;
+                    }
+                }
+                "right" => {
+                    if !self.settings_state.in_category {
+                        self.settings_state.in_category = true;
+                        self.settings_state.option_focused = 0;
+                    }
+                }
+                "enter" => {
+                    if self.settings_state.in_category {
+                        if let Some(action) = self.settings_state.activate_option() {
+                            self.run_settings_action(action, cx);
+                        }
+                    } else {
+                        self.settings_state.in_category = true;
+                        self.settings_state.option_focused = 0;
+                    }
+                }
+                "escape" | "menu" => {
+                    if self.settings_state.in_category {
+                        self.settings_state.in_category = false;
+                    } else {
+                        self.nav.clear_to_home();
+                    }
+                }
                 _ => return,
             },
             Some(View::Emulators) => match key {
@@ -1680,6 +1737,25 @@ impl NanoShell {
                 "down" | "right" => self.rom_manager_state.move_focus(1),
                 "enter" => self.run_rom_action(cx),
                 "escape" | "menu" => self.nav.clear_to_home(),
+                _ => return,
+            },
+            Some(View::FileBrowser) => match key {
+                "up" | "left" => self.file_browser_state.move_focus(-1),
+                "down" | "right" => self.file_browser_state.move_focus(1),
+                "enter" => {
+                    if let Some(entry) = self.file_browser_state.focused_entry().cloned() {
+                        if entry.is_dir {
+                            self.file_browser_state.current_dir = entry.path;
+                            self.file_browser_state.refresh();
+                        } else if entry.is_game {
+                            self.file_browser_state.selected.push(entry.path);
+                        }
+                    }
+                    cx.notify();
+                }
+                "x" => self.file_browser_state.select_all_games(),
+                "y" => self.file_browser_state.toggle_select(),
+                "escape" | "menu" => { let _ = self.nav.pop(); }
                 _ => return,
             },
             None => return,
@@ -1708,6 +1784,11 @@ impl NanoShell {
             if key == "escape" {
                 return;
             }
+        }
+        // When the on-screen keyboard is active, route all input to it.
+        if self.keyboard_state.is_some() {
+            self.handle_key(key, cx);
+            return;
         }
         if self.nav.current() == Some(&View::CloudLogin) {
             self.login_key(ev, cx);
@@ -1760,8 +1841,15 @@ impl NanoShell {
 
     /// Click on a settings row: focus it and run it.
     pub(crate) fn settings_click(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.settings_state.focused = index;
-        self.handle_key("enter", cx);
+        if !self.settings_state.in_category {
+            self.settings_state.category_focused = index;
+            self.settings_state.in_category = true;
+            self.settings_state.option_focused = 0;
+        } else {
+            self.settings_state.option_focused = index;
+            self.handle_key("enter", cx);
+        }
+        cx.notify();
     }
 
     /// Click on a ROM manager row or action: focus it and run it.
@@ -1848,6 +1936,7 @@ impl Render for NanoShell {
             Some(View::Saves) => saves_view(&self.saves_state, &c, cx).into_any_element(),
             Some(View::CloudLogin) => cloud_login_view(&self.cloud_login_state, &c, cx).into_any_element(),
             Some(View::Discord) => crate::ui::views::discord_setup::discord_view(&self.discord_state, &c, cx).into_any_element(),
+            Some(View::FileBrowser) => file_browser_view(&self.file_browser_state, &c, cx).into_any_element(),
             None => div().into_any_element(),
         };
 
@@ -1857,10 +1946,11 @@ impl Render for NanoShell {
             Some(View::GameHub) => &[("A", "Play"), ("B", "Back")],
             Some(View::Library) => &[("↑ ↓", "Move"), ("← →", "Sort"), ("A", "Filter"), ("B", "Back")],
             Some(View::QuickMenu) => &[("↑ ↓", "Move"), ("A", "Select"), ("B", "Back")],
-            Some(View::Settings) => &[("↑ ↓", "Move"), ("← →", "Toggle"), ("A", "Select"), ("B", "Back")],
+            Some(View::Settings) => &[("↑ ↓", "Move"), ("← →", "In / Out"), ("A", "Select"), ("B", "Back")],
             Some(View::Emulators) => &[("↑ ↓", "Move"), ("A", "Select"), ("B", "Back")],
             Some(View::Saves) => &[("↑ ↓", "Move"), ("A", "Select"), ("B", "Back")],
             Some(View::RomManager) => &[("↑ ↓", "Move"), ("A", "Select"), ("B", "Back")],
+            Some(View::FileBrowser) => &[("↑ ↓", "Move"), ("A", "Pick"), ("X", "All"), ("Y", "Select"), ("B", "Back")],
             Some(View::CloudLogin) | Some(View::Discord) => &[("B", "Back")],
             None => &[],
         };
@@ -1953,6 +2043,11 @@ impl Render for NanoShell {
             } else {
                 self.boot_started = None;
             }
+        }
+
+        // On-screen keyboard overlay when a text field is active.
+        if let Some(ref kb) = self.keyboard_state {
+            root = root.child(keyboard_view(kb, &c, cx));
         }
 
         root
