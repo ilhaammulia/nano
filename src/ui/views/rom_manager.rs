@@ -161,8 +161,18 @@ pub fn rom_manager_view(
             .min_h_0()
             .flex()
             .gap_8()
-            .child(div().id("rom-list").flex_1().overflow_y_scroll().child(list))
-            .child(div().w(px(380.)).flex().flex_col().gap_2().children(actions)),
+            .child(
+                div()
+                    .id("rom-list")
+                    .track_scroll(&crate::ui::components::motion::follow_scroll(
+                        "rom-manager",
+                        state.focused.min(n_games.saturating_sub(1)),
+                    ))
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .child(list),
+            )
+            .child(div().w(px(380.)).flex_none().flex().flex_col().gap_2().children(actions)),
         c,
         cx,
     )

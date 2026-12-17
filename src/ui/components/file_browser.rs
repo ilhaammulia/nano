@@ -206,18 +206,17 @@ pub fn file_browser_view(
                 format!("{}  ·  file", entry.name)
             };
             let detail = entry.path.display().to_string();
-            let active = focused || selected;
+            let label = if selected { format!("[x]  {label}") } else { label };
             row_button(
                 ("fb", i),
                 label,
                 detail,
-                active,
+                focused,
                 c,
                 cx,
             )
             .on_click(cx.listener(move |this, _, _, cx| {
-                let _ = this;
-                let _ = cx;
+                this.file_browser_click(i, cx);
             }))
             .into_any_element()
         })
@@ -261,6 +260,7 @@ pub fn file_browser_view(
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .track_scroll(&crate::ui::components::motion::follow_scroll("file-browser", state.focused))
             .flex()
             .flex_col()
             .gap_2()
@@ -337,7 +337,16 @@ pub fn file_browser_view(
                         .text_color(hex(&c.text_primary))
                         .child(format!("SELECTED: {}", state.selected.len())),
                 )
-                .child(crate::ui::components::steam::hint_row(
+                .child(
+                    crate::ui::components::buttons::primary_button(
+                        "fb-add",
+                        format!("Add {} game{}", state.selected.len(), if state.selected.len() == 1 { "" } else { "s" }),
+                        c,
+                        cx,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.file_browser_add(cx))),
+                )
+                .child(crate::ui::components::steam::hint_row_tight(
                     &[("A", "Pick"), ("X", "All"), ("Y", "Select"), ("B", "Back")],
                     c,
                 )),

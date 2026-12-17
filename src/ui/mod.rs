@@ -298,6 +298,7 @@ pub struct NanoShell {
     grid_cols: usize,
     /// Scroll handle for the horizontal home shelf.
     shelf_scroll: ScrollHandle,
+    home_scroll: ScrollHandle,
     /// Library list scroll position; keeps the focused row on screen.
     library_scroll: gpui_kit::UniformListScrollHandle,
     /// Active touch/mouse drag on the shelf or the Library list.
@@ -317,6 +318,9 @@ pub struct NanoShell {
     add_report: Arc<Mutex<Option<crate::rom::library::AddReport>>>,
     /// One line of feedback on the home screen (launch errors, favorites).
     notice: String,
+    last_view: Option<View>,
+    view_shown_at: Option<u128>,
+    notice_seen: Option<(String, std::time::Instant)>,
     launching: Option<Game>,
     launch_handle: Option<runner::LaunchHandle>,
     /// The game currently shown in the Game Hub view.
@@ -477,6 +481,7 @@ impl NanoShell {
             context_menu: None,
             grid_cols: 6,
             shelf_scroll: ScrollHandle::new(),
+            home_scroll: ScrollHandle::new(),
             library_scroll: gpui_kit::UniformListScrollHandle::new(),
             shelf_drag: None,
             library_drag: None,
@@ -487,6 +492,9 @@ impl NanoShell {
             picked_paths: Arc::new(Mutex::new(None)),
             add_report: Arc::new(Mutex::new(None)),
             notice: String::new(),
+            last_view: None,
+            view_shown_at: None,
+            notice_seen: None,
             launching: None,
             launch_handle: None,
             current_game: None,
@@ -1166,6 +1174,13 @@ impl NanoShell {
             || self.notifications.iter().any(|n| n.kind != components::NotificationKind::Error)
             || self.launch_zoom_running()
             || self.quick_menu_running()
+            || self.view_fade_running()
+    }
+
+    /// True for the first 140 ms after the screen changes, while the new screen fades in.
+    fn view_fade_running(&self) -> bool {
+        self.view_shown_at
+            .map_or(false, |s| crate::ui::components::busy::anim_ms().saturating_sub(s) < 140)
     }
 
     /// True during the first 160ms after the quick menu opens, while its panel slides in.
@@ -1561,6 +1576,7 @@ impl NanoShell {
                     "Syncing with your Nano server...".into()
                 }
             }
+            SaveAction::None => String::new(),
             SaveAction::Back => {
                 self.nav.clear_to_home();
                 String::new()
@@ -2018,10 +2034,14 @@ impl NanoShell {
                     self.move_home_focus(MoveDir::Left, cx);
                 }
                 "down" => {
-                    self.move_home_focus(MoveDir::Down, cx);
+                    let mut o = self.home_scroll.offset();
+                    o.y = -self.home_scroll.max_offset().y;
+                    self.home_scroll.set_offset(o);
                 }
                 "up" => {
-                    self.move_home_focus(MoveDir::Up, cx);
+                    let mut o = self.home_scroll.offset();
+                    o.y = gpui_kit::px(0.);
+                    self.home_scroll.set_offset(o);
                 }
                 "rb" | "pagedown" => self.set_ribbon(self.ribbon + 1),
                 "lb" | "pageup" => self.set_ribbon(self.ribbon + RIBBONS.len() - 1),
@@ -2152,17 +2172,8 @@ impl NanoShell {
             Some(View::FileBrowser) => match key {
                 "up" | "left" => self.file_browser_state.move_focus(-1),
                 "down" | "right" => self.file_browser_state.move_focus(1),
-                "enter" => {
-                    if let Some(entry) = self.file_browser_state.focused_entry().cloned() {
-                        if entry.is_dir {
-                            self.file_browser_state.current_dir = entry.path;
-                            self.file_browser_state.refresh();
-                        } else if entry.is_game {
-                            self.file_browser_state.selected.push(entry.path);
-                        }
-                    }
-                    cx.notify();
-                }
+                "enter" => self.file_browser_pick(cx),
+                "start" => self.file_browser_add(cx),
                 "x" => self.file_browser_state.select_all_games(),
                 "y" => self.file_browser_state.toggle_select(),
                 "escape" | "menu" => { let _ = self.nav.pop(); }
@@ -2197,6 +2208,41 @@ impl NanoShell {
         }
         // When the on-screen keyboard is active, route all input to it.
         if self.keyboard_state.is_some() {
+            // A physical keyboard types and deletes directly into the active field.
+            if let Some(edit) = self.keyboard_edit {
+                let m = &ev.keystroke.modifiers;
+                match key {
+                    "backspace" => {
+                        self.backspace_keyboard_target(edit);
+                        cx.notify();
+                        return;
+                    }
+                    "delete" if edit.target == KeyboardTarget::LibrarySearch => {
+                        self.library_state.query.clear();
+                        self.library_state.focused = 0;
+                        self.refresh_library();
+                        cx.notify();
+                        return;
+                    }
+                    "v" if m.control || m.platform => {
+                        if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                            self.type_into_keyboard_target(edit, &text);
+                            cx.notify();
+                        }
+                        return;
+                    }
+                    "up" | "down" | "left" | "right" | "enter" | "escape" | "menu" | "tab" => {}
+                    _ => {
+                        if !(m.control || m.platform || m.alt) {
+                            if let Some(text) = ev.keystroke.key_char.clone().filter(|t| !t.is_empty()) {
+                                self.type_into_keyboard_target(edit, &text);
+                                cx.notify();
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
             self.handle_key(key, cx);
             return;
         }
@@ -2209,6 +2255,16 @@ impl NanoShell {
             return;
         }
         self.handle_key(key, cx);
+    }
+
+    /// Click an in-game menu row: focus it and run it (Resume, Sync now, Quit).
+    pub(crate) fn game_menu_click(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.in_game_menu.is_none() || index >= components::game_menu::ROWS.len() {
+            return;
+        }
+        self.in_game_menu = Some(index);
+        self.handle_key("enter", cx);
+        cx.notify();
     }
 
     /// Right click on a game card: focus it and open its menu.
@@ -2252,20 +2308,69 @@ impl NanoShell {
         self.handle_key("enter", cx);
     }
 
-    /// Click on a settings row: focus it and run it.
-    pub(crate) fn settings_click(&mut self, index: usize, cx: &mut Context<Self>) {
-        if !self.settings_state.in_category {
+    /// Click a category in the left pane: focus it and show its options.
+    pub(crate) fn settings_category_click(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index < self.settings_state.categories.len() {
             self.settings_state.category_focused = index;
             self.settings_state.in_category = true;
             self.settings_state.option_focused = 0;
-        } else {
-            self.settings_state.option_focused = index;
-            self.handle_key("enter", cx);
         }
         cx.notify();
     }
 
-    /// Click on a ROM manager row or action: focus it and run it.
+    /// Click an option row in the right pane: focus it and run it.
+    pub(crate) fn settings_option_click(&mut self, index: usize, cx: &mut Context<Self>) {
+        if !self.settings_state.in_category || index >= self.settings_state.options().len() {
+            return;
+        }
+        self.settings_state.option_focused = index;
+        self.handle_key("enter", cx);
+        cx.notify();
+    }
+
+    /// Click a file browser row: focus it, then open a folder or tick a game file.
+    pub(crate) fn file_browser_click(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.file_browser_state.focused = index;
+        self.file_browser_pick(cx);
+    }
+
+    fn file_browser_pick(&mut self, cx: &mut Context<Self>) {
+        if let Some(entry) = self.file_browser_state.focused_entry().cloned() {
+            if entry.is_dir {
+                self.file_browser_state.current_dir = entry.path;
+                self.file_browser_state.refresh();
+            } else if entry.is_game && !self.file_browser_state.selected.contains(&entry.path) {
+                self.file_browser_state.selected.push(entry.path);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Add the ticked files from the browser to the library and leave the browser.
+    pub(crate) fn file_browser_add(&mut self, cx: &mut Context<Self>) {
+        let chosen = std::mem::take(&mut self.file_browser_state.selected);
+        if chosen.is_empty() {
+            cx.notify();
+            return;
+        }
+        self.add_paths(chosen);
+        if self.nav.current() == Some(&View::FileBrowser) {
+            let _ = self.nav.pop();
+        }
+        cx.notify();
+    }
+
+    /// Click an on-screen keyboard key: focus it and press it.
+    pub(crate) fn keyboard_click(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(kb) = self.keyboard_state.as_mut() else { return };
+        if index >= kb.key_count() {
+            return;
+        }
+        kb.focused = index;
+        self.handle_key("enter", cx);
+    }
+
+    /// Click a ROM manager row or action: focus it and run it.
     pub(crate) fn rom_click(&mut self, index: usize, cx: &mut Context<Self>) {
         self.rom_manager_state.focused = index;
         self.handle_key("enter", cx);
@@ -2366,6 +2471,26 @@ impl Render for NanoShell {
             self.scrolled_to = Some(self.focused);
         }
 
+        // Fade the screen body in when the view changes (the Quick Menu overlay does not count).
+        let view_now = self.nav.current().cloned();
+        if view_now != self.last_view {
+            let overlay = matches!(view_now, Some(View::QuickMenu))
+                || matches!(self.last_view, Some(View::QuickMenu));
+            if self.last_view.is_some() && !overlay {
+                self.view_shown_at = Some(crate::ui::components::busy::anim_ms());
+            }
+            self.last_view = view_now;
+        }
+        let body_opacity = match self.view_shown_at {
+            Some(start) => {
+                let t = (crate::ui::components::busy::anim_ms().saturating_sub(start) as f32 / 140.0).clamp(0.0, 1.0);
+                if t >= 1.0 {
+                    self.view_shown_at = None;
+                }
+                0.35 + 0.65 * (1.0 - (1.0 - t) * (1.0 - t))
+            }
+            None => 1.0,
+        };
         let body: AnyElement = match self.nav.current() {
             Some(View::Home) | Some(View::QuickMenu) => self.render_home(cx, &c),
             Some(View::GameHub) => {
@@ -2393,7 +2518,7 @@ impl Render for NanoShell {
 
         // Per-screen controller hints shown in the bottom action bar.
         let hints: &[(&str, &str)] = match self.nav.current() {
-            Some(View::Home) => &[("≡", "Menu"), ("Y", "Favorite"), ("LB RB", "Tabs"), ("A", "Select")],
+            Some(View::Home) => &[("≡", "Menu"), ("↑ ↓", "Scroll"), ("Y", "Favorite"), ("LB RB", "Tabs"), ("A", "Select")],
             Some(View::GameHub) => &[("A", "Select"), ("B", "Back")],
             Some(View::Library) => &[("LB RB", "Filter"), ("X", "Search"), ("Y", "Sort"), ("A", "Open"), ("B", "Back")],
             Some(View::QuickMenu) => &[("↑ ↓", "Move"), ("A", "Select"), ("B", "Back")],
@@ -2401,7 +2526,7 @@ impl Render for NanoShell {
             Some(View::Emulators) => &[("↑ ↓", "Move"), ("A", "Select"), ("B", "Back")],
             Some(View::Saves) => &[("↑ ↓", "Move"), ("A", "Select"), ("B", "Back")],
             Some(View::RomManager) => &[("↑ ↓", "Move"), ("A", "Select"), ("B", "Back")],
-            Some(View::FileBrowser) => &[("↑ ↓", "Move"), ("A", "Pick"), ("X", "All"), ("Y", "Select"), ("B", "Back")],
+            Some(View::FileBrowser) => &[("↑ ↓", "Move"), ("A", "Pick"), ("Start", "Add"), ("X", "All"), ("Y", "Select"), ("B", "Back")],
             Some(View::CloudLogin) | Some(View::Discord) => &[("B", "Back")],
             None => &[],
         };
@@ -2413,8 +2538,15 @@ impl Render for NanoShell {
             .iter()
             .map(|(key, text)| (components::glyphs::hint_key_glyph(key, pad_type), *text))
             .collect();
-        let hint_pairs: Vec<(&str, &str)> =
+        let hint_pairs_all: Vec<(&str, &str)> =
             hint_glyphs.iter().map(|(g, t)| (g.as_str(), *t)).collect();
+        // Narrow windows (handhelds): smaller hints and at most four, so the bar never overflows.
+        let compact_hints = self.win_w < 1100.0;
+        let hint_pairs: Vec<(&str, &str)> = if compact_hints && hint_pairs_all.len() > 4 {
+            hint_pairs_all[..4].to_vec()
+        } else {
+            hint_pairs_all
+        };
 
         let working = self.is_busy();
         let width: f32 = window.viewport_size().width.into();
@@ -2444,8 +2576,8 @@ impl Render for NanoShell {
             } else {
                 div().into_any_element()
             }))
-            .child(div().flex_1().w_full().overflow_hidden().child(body))
-            .child(components::action_bar(&hint_pairs, &c, cx));
+            .child(div().flex_1().w_full().overflow_hidden().opacity(body_opacity).child(body))
+            .child(components::action_bar(&hint_pairs, compact_hints, &c, cx));
 
         if self.nav.current() == Some(&View::QuickMenu) {
             let slide = self.quick_menu_offset();
@@ -2460,8 +2592,19 @@ impl Render for NanoShell {
         }
         let now = std::time::Instant::now();
         self.notifications.retain(|n| n.expires_at > now);
-        if !self.notifications.is_empty() {
-            root = root.child(components::notification_stack(&self.notifications, &c));
+        // The status toast hides itself 6 s after its text last changed.
+        if self.notice_seen.as_ref().map(|(t, _)| t != &self.notice).unwrap_or(true) {
+            self.notice_seen = Some((self.notice.clone(), now));
+        }
+        let notice_fresh = self
+            .notice_seen
+            .as_ref()
+            .map(|(_, at)| now.duration_since(*at) < std::time::Duration::from_secs(6))
+            .unwrap_or(false)
+            || self.is_busy();
+        let shown_notice = if notice_fresh { self.notice.as_str() } else { "" };
+        if !self.notifications.is_empty() || !shown_notice.is_empty() {
+            root = root.child(components::notification_stack(&self.notifications, shown_notice, &c));
         }
         let job = self.progress.lock().ok().map(|p| p.clone()).filter(|p| p.active);
         if let Some(job) = job {
@@ -2483,7 +2626,7 @@ impl Render for NanoShell {
         }
         if let Some(index) = self.in_game_menu {
             let title = self.launching.as_ref().map(|g| g.title.clone()).unwrap_or_default();
-            root = root.child(components::in_game_menu(index, &title, &self.game_menu_status, &c));
+            root = root.child(components::in_game_menu(index, &title, &self.game_menu_status, &c, cx));
         }
         if self.show_guide {
             let controller = components::glyphs::detect_controller_type(&cx.global::<Gamepad>().state().controller_name);
@@ -2554,7 +2697,7 @@ impl NanoShell {
                 .id(id)
                 .px_4()
                 .py_2()
-                .rounded(px(8.))
+                .rounded(px(4.))
                 .cursor_pointer()
                 .text_color(hex(&c.text_primary))
                 .hover({
@@ -2595,7 +2738,7 @@ impl NanoShell {
                     .top(pos.y)
                     .w(px(240.))
                     .p_2()
-                    .rounded(px(12.))
+                    .rounded(px(4.))
                     .bg(hex(&c.bg_elevated))
                     .border_1()
                     .border_color(hex(&c.line()))
@@ -2794,8 +2937,11 @@ impl NanoShell {
         }
 
         let mut side = div().flex().items_center().gap(px(20.)).flex_1().min_w_0().justify_end();
-        for k in 1..=3 {
-            let idx = self.focused + k;
+        // The next three games, wrapping around the end of the list so the hero never
+        // sits beside empty space at the last game.
+        let side_count = (n - 1).min(3);
+        for k in 1..=side_count {
+            let idx = (self.focused + k) % n;
             if let Some(g) = self.games.get(idx) {
                 side = side.child(
                     components::cover_tile(("side", idx), g, side_w, side_h, false, g.last_played_at.is_none(), c)
@@ -2806,7 +2952,9 @@ impl NanoShell {
             }
         }
 
-        let sub = if game.playtime_seconds > 0 {
+        let sub = if game.playtime_seconds >= 6000 {
+            format!("{} · {:.1} HOURS PLAYED", game.platform.to_uppercase(), game.playtime_seconds as f32 / 3600.0)
+        } else if game.playtime_seconds >= 60 {
             format!("{} · {} MIN PLAYED", game.platform.to_uppercase(), game.playtime_seconds / 60)
         } else {
             format!("{} · NEW TO LIBRARY", game.platform.to_uppercase())
@@ -2827,8 +2975,8 @@ impl NanoShell {
                     .cursor_pointer()
                     .bg(hex(&c.accent_primary))
                     .text_color(hex(&c.on_fill(&c.accent_primary)))
-                    .text_size(gpui_kit::rems(32. * s / 16.))
-                    .child("▶")
+                    .hover(|st| st.opacity(0.85))
+                    .child(components::icons::icon(components::icons::Icon::Play, 32. * s, &c.on_fill(&c.accent_primary)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.launch_game(play_game.clone());
                         cx.notify();
@@ -2920,10 +3068,9 @@ impl NanoShell {
         }
 
         let lower = div()
-            .flex_1()
-            .min_h_0()
+            .flex_none()
             .w_full()
-            .overflow_hidden()
+            .pb(px(24.))
             .bg(hex(&c.bg_base))
             .flex()
             .flex_col()
@@ -2937,23 +3084,17 @@ impl NanoShell {
                     .child("From your library"),
             )
             .child(shelf)
-            .when(!self.notice.is_empty(), |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .bottom_0()
-                        .left(px(pad))
-                        .text_size(gpui_kit::rems(18. * s / 16.))
-                        .text_color(hex(&c.accent_secondary))
-                        .child(self.notice.clone()),
-                )
-            })
             .relative();
 
+        // The whole page scrolls vertically so the shelf stays reachable on small windows.
         div()
+            .id("home-page")
             .size_full()
             .flex()
             .flex_col()
+            .overflow_y_scroll()
+            .track_scroll(&self.home_scroll)
+            .bg(hex(&c.bg_base))
             .child(upper)
             .child(lower)
             .into_any_element()
@@ -2999,7 +3140,7 @@ impl NanoShell {
                 .min_w(px(44.))
                 .h(px(40.))
                 .px_2()
-                .rounded(px(10.))
+                .rounded(px(4.))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -3011,7 +3152,14 @@ impl NanoShell {
         };
 
         let labels = ["All Games", "PS2", "PSP", "Favorites", "Recently Played"];
-        let mut tabs = div().flex().items_center().gap_2();
+        let mut tabs = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .flex_1()
+            .min_w_0();
         for (i, label) in labels.iter().enumerate() {
             tabs = tabs.child(
                 components::buttons::chip_tab(("lib-tab", i), label, Some(counts[i]), i == active, true, c)
@@ -3040,10 +3188,10 @@ impl NanoShell {
                 div()
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .child(badge(lb))
+                    .gap_3()
+                    .when(self.win_w >= 1000.0, |d| d.child(badge(lb)))
                     .child(tabs)
-                    .child(badge(rb)),
+                    .when(self.win_w >= 1000.0, |d| d.child(badge(rb))),
             )
             .child(
                 div()
@@ -3123,11 +3271,23 @@ impl NanoShell {
             div()
                 .flex_1()
                 .flex()
+                .flex_col()
                 .items_center()
                 .justify_center()
+                .gap_4()
                 .text_size(gpui_kit::rems(24. * s / 16.))
                 .text_color(hex(&c.text_secondary))
                 .child(if searching { "No games match your search" } else { "Nothing here yet" })
+                .when(searching, |d| {
+                    d.child(primary_button("lib-clear-search", "Clear search", c, cx).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.library_state.query.clear();
+                            this.library_state.focused = 0;
+                            this.refresh_library();
+                            cx.notify();
+                        },
+                    )))
+                })
                 .into_any_element()
         } else {
             list.into_any_element()

@@ -86,3 +86,24 @@ mod reduce_motion_tests {
         assert!(!running);
     }
 }
+
+/// Scroll handle for a list identified by `key` that scrolls the focused row into view
+/// whenever focus moves (controller and keyboard), but leaves mouse-wheel scrolling alone
+/// while focus stays put.
+pub fn follow_scroll(key: &'static str, focused: usize) -> gpui_kit::ScrollHandle {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    thread_local! {
+        static LISTS: RefCell<HashMap<&'static str, (gpui_kit::ScrollHandle, Option<usize>)>> =
+            RefCell::new(HashMap::new());
+    }
+    LISTS.with(|m| {
+        let mut m = m.borrow_mut();
+        let entry = m.entry(key).or_insert_with(|| (gpui_kit::ScrollHandle::new(), None));
+        if entry.1 != Some(focused) {
+            entry.1 = Some(focused);
+            entry.0.scroll_to_item(focused);
+        }
+        entry.0.clone()
+    })
+}

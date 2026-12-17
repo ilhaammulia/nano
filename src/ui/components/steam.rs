@@ -67,6 +67,45 @@ pub fn hint(glyph: &str, text: &str, c: &Colors) -> Div {
         )
 }
 
+/// Compact hint for narrow windows: smaller glyph and label, tighter spacing.
+pub fn hint_compact(glyph: &str, text: &str, c: &Colors) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(
+            div()
+                .min_w(px(30.))
+                .h(px(30.))
+                .px_2()
+                .rounded(px(15.))
+                .bg(hex(&c.text_primary))
+                .text_color(hex(&c.on_fill(&c.text_primary)))
+                .text_size(gpui_kit::rems(16. / 16.))
+                .font_weight(FontWeight::BOLD)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(SharedString::from(glyph.to_string())),
+        )
+        .child(
+            div()
+                .text_size(gpui_kit::rems(16. / 16.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(hex(&c.text_primary))
+                .child(SharedString::from(text.to_uppercase())),
+        )
+}
+
+/// Compact hint row used on narrow windows and denser footers.
+pub fn hint_row_tight(hints: &[(&str, &str)], c: &Colors) -> impl IntoElement {
+    let mut row = div().flex().items_center().gap_4();
+    for (glyph, text) in hints {
+        row = row.child(hint_compact(glyph, text, c));
+    }
+    row
+}
+
 /// Row of controller hints for the bottom of a screen.
 pub fn hint_row(hints: &[(&str, &str)], c: &Colors) -> impl IntoElement {
     let mut row = div().flex().items_center().gap_8();

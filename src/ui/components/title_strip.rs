@@ -25,13 +25,13 @@ fn logo(size: f32) -> impl IntoElement {
     img(logo_image()).size(px(size)).flex_none().object_fit(ObjectFit::Contain)
 }
 
-/// The top bar: search box on the left (opens the Library search), then sync status, the
-/// clock and the window buttons on the right. Only the empty middle drags the window, so the
-/// search box stays clickable. No battery readout.
+/// The top bar: logo on the left, then sync status, the clock, a search icon (opens the
+/// search dialog) and the window buttons on the right. Only the empty middle drags the window, so the
+/// search icon stays clickable. No battery readout.
 pub fn title_strip(
     clock: &str,
     sync: &str,
-    query: &str,
+    _query: &str,
     c: &crate::ui::theme::SemanticColorTokens,
     cx: &mut Context<NanoShell>,
 ) -> impl IntoElement {
@@ -57,11 +57,6 @@ pub fn title_strip(
         .flex_none()
         .child(div().size(px(20.)).rounded(px(10.)).border_2().border_color(icon_color))
         .child(div().absolute().left(px(19.)).top(px(19.)).w(px(9.)).h(px(4.)).rounded(px(2.)).bg(icon_color));
-    let (text, color) = if query.is_empty() {
-        ("Search for games and profiles…".to_string(), hex(&c.text_muted))
-    } else {
-        (query.to_string(), hex(&c.text_primary))
-    };
     div()
         .id("title-strip")
         .w_full()
@@ -69,28 +64,7 @@ pub fn title_strip(
         .flex()
         .items_center()
         .bg(hex(&zone_top(c)))
-        .child(
-            div()
-                .id("top-search")
-                .h_full()
-                .w(px(560.))
-                .px_6()
-                .flex()
-                .items_center()
-                .gap_4()
-                .cursor_pointer()
-                .child(magnifier)
-                .child(
-                    div()
-                        .text_size(gpui_kit::rems(22. / 16.))
-                        .text_color(color)
-                        .overflow_hidden()
-                        .child(SharedString::from(text)),
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.open_search(cx);
-                })),
-        )
+        .child(div().h_full().pl_6().pr_4().flex().items_center().child(logo(40.)))
         .child(
             div()
                 .id("title-drag")
@@ -116,13 +90,18 @@ pub fn title_strip(
                 )
                 .child(
                     div()
-                        .size(px(40.))
-                        .rounded(px(4.))
-                        .bg(hex(&c.accent_primary))
+                        .id("top-search")
+                        .size(px(44.))
+                        .rounded(px(22.))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(logo(28.)),
+                        .cursor_pointer()
+                        .hover(|s| s.bg(hex(&c.bg_elevated)))
+                        .child(magnifier)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_search(cx);
+                        })),
                 ),
         )
         .child(

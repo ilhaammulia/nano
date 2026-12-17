@@ -28,6 +28,8 @@ pub enum SaveAction {
     Account,
     /// Forget the signed-in account on this device.
     SignOut,
+    /// A heading row: nothing to run.
+    None,
     Back,
 }
 
@@ -141,7 +143,7 @@ pub fn human_size(bytes: u64) -> String {
     if b >= KB * KB * KB {
         format!("{:.1} GB", b / (KB * KB * KB))
     } else if b >= KB * KB {
-        format!("{:.1} MB", b / (KB * KB * KB))
+        format!("{:.1} MB", b / (KB * KB))
     } else if b >= KB {
         format!("{:.0} KB", b / KB)
     } else {
@@ -371,7 +373,10 @@ pub fn scan_grouped(db: &Connection, backups: &Path, account: Option<&str>) -> V
     // Per-game groups.
     for (game, saves) in &game_groups {
         rows.push(SaveRow {
-            action: SaveAction::Open(game.id.clone().into()),
+            action: saves
+                .first()
+                .and_then(|s| s.path.parent().map(|p| SaveAction::Open(p.to_path_buf())))
+                .unwrap_or(SaveAction::None),
             label: format!("{} ({})", game.title, game.platform),
             detail: format!("{} save file{}", saves.len(), if saves.len() == 1 { "" } else { "s" }),
         });
@@ -387,7 +392,7 @@ pub fn scan_grouped(db: &Connection, backups: &Path, account: Option<&str>) -> V
     // Other saves (unmatched).
     if !other.is_empty() {
         rows.push(SaveRow {
-            action: SaveAction::Open(PathBuf::from("")),
+            action: SaveAction::None,
             label: "Other saves".into(),
             detail: format!("{} save file{} not matched to a registered game", other.len(), if other.len() == 1 { "" } else { "s" }),
         });
@@ -481,10 +486,11 @@ pub fn saves_view(
             .child(
                 div()
                     .id("saves-list")
+                    .track_scroll(&crate::ui::components::motion::follow_scroll("saves", state.focused))
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .w(px(760.))
+                    .w_full().max_w(px(760.))
                     .flex()
                     .flex_col()
                     .gap_2()
@@ -499,4 +505,17 @@ pub fn saves_view(
         cx,
     )
     .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::human_size;
+
+    #[test]
+    fn human_size_units() {
+        assert_eq!(human_size(512), "512 B");
+        assert_eq!(human_size(2048), "2 KB");
+        assert_eq!(human_size(5 * 1024 * 1024), "5.0 MB");
+        assert_eq!(human_size(3 * 1024 * 1024 * 1024), "3.0 GB");
+    }
 }

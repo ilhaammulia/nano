@@ -2,7 +2,7 @@
 //! keyboard. Navigate with D-pad / left stick, **A** types, **B** backspace, **Y** space,
 //! **X** shift, **Start** done, **LB/RB** move cursor.
 
-use crate::ui::components::buttons::hex;
+use crate::ui::components::buttons::{alpha, hex};
 use crate::ui::focus::MoveDir;
 use crate::ui::NanoShell;
 use gpui_kit::prelude::*;
@@ -220,103 +220,78 @@ pub enum KeyboardAction {
 }
 
 /// Render the on-screen keyboard as an overlay panel.
+/// One key cap: equal width inside its row, centered label, accent fill when focused.
+fn key_button(
+    id: impl Into<gpui_kit::ElementId>,
+    label: SharedString,
+    focused: bool,
+    c: &Colors,
+    cx: &mut gpui_kit::Context<NanoShell>,
+    index: usize,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let hover_bg = crate::ui::mix(&c.bg_elevated, &c.text_primary, 0.10);
+    let border = if focused { c.focus_ring.clone() } else { alpha(&c.bg_base, "00") };
+    let fg = if focused { c.on_fill(&c.accent_primary) } else { c.text_primary.clone() };
+    let fill = if focused { c.accent_primary.clone() } else { c.bg_elevated.clone() };
+    div()
+        .id(id)
+        .flex_1()
+        .min_w_0()
+        .h(px(56.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.))
+        .border_3()
+        .border_color(hex(&border))
+        .bg(hex(&fill))
+        .text_color(hex(&fg))
+        .text_size(gpui_kit::rems(22. / 16.))
+        .font_weight(gpui_kit::FontWeight::MEDIUM)
+        .cursor_pointer()
+        .when(!focused, move |d| d.hover(move |s| s.bg(hex(&hover_bg))))
+        .child(label)
+        .on_click(cx.listener(move |this, _, _, cx| this.keyboard_click(index, cx)))
+}
+
+/// Friendly labels for the four special keys.
+const SPECIAL_LABELS: [&str; 4] = ["Space", "Shift", "Delete", "Done"];
+
 pub fn keyboard_view(
     state: &KeyboardState,
     c: &Colors,
     cx: &mut gpui_kit::Context<NanoShell>,
 ) -> AnyElement {
     let letters = if state.shift { KEYS_UPPER } else { KEYS_LOWER };
+    let label_for = |idx: usize| -> String {
+        if idx >= 40 {
+            SPECIAL_LABELS[idx - 40].to_string()
+        } else if idx >= 26 {
+            // "0" reads better than "O"-like glyphs in a monospaced key, keep as is.
+            SYMBOL_KEYS[idx - 26].to_string()
+        } else {
+            letters[idx].to_string()
+        }
+    };
 
-    // Build each row independently (AnyElement is not Clone).
-    let row0_keys: Vec<_> = letters
-        .iter()
-        .take(10)
-        .enumerate()
-        .map(|(i, label)| {
-            let focused = state.focused == i;
-            row_button(
-                ("kb-letter", i),
-                label.to_string(),
-                "",
-                focused,
+    let mut rows: Vec<AnyElement> = Vec::new();
+    let rows_spec: [&[usize]; 5] = [&[0, 10], &[10, 19], &[19, 26], &[26, 40], &[40, 44]];
+    for spec in rows_spec.iter() {
+        let (start, end) = (spec[0], spec[1]);
+        let mut row = div().flex().gap_1().w_full();
+        for idx in start..end {
+            let key = key_button(
+                ("kb-key", idx),
+                label_for(idx).into(),
+                state.focused == idx,
                 c,
                 cx,
-            )
-            .into_any_element()
-        })
-        .collect();
-    let row1_keys: Vec<_> = letters
-        .iter()
-        .skip(10)
-        .take(9)
-        .enumerate()
-        .map(|(i, label)| {
-            let idx = 10 + i;
-            let focused = state.focused == idx;
-            row_button(
-                ("kb-letter", idx),
-                label.to_string(),
-                "",
-                focused,
-                c,
-                cx,
-            )
-            .into_any_element()
-        })
-        .collect();
-    let row2_keys: Vec<_> = letters
-        .iter()
-        .skip(19)
-        .take(7)
-        .enumerate()
-        .map(|(i, label)| {
-            let idx = 19 + i;
-            let focused = state.focused == idx;
-            row_button(
-                ("kb-letter", idx),
-                label.to_string(),
-                "",
-                focused,
-                c,
-                cx,
-            )
-            .into_any_element()
-        })
-        .collect();
-    let symbol_keys: Vec<_> = SYMBOL_KEYS
-        .iter()
-        .enumerate()
-        .map(|(i, label)| {
-            let idx = 26 + i;
-            let focused = state.focused == idx;
-            row_button(
-                ("kb-sym", i),
-                label.to_string(),
-                "",
-                focused,
-                c,
-                cx,
-            )
-            .into_any_element()
-        })
-        .collect();
-    let special_keys: Vec<_> = SPECIAL_KEYS
-        .iter()
-        .enumerate()
-        .map(|(i, (label, _))| {
-            let idx = 40 + i;
-            let focused = state.focused == idx;
-            row_button(
-                ("kb-special", i),
-                label.to_string(),
-                "",
-                focused,
-                c,
-                cx,
-            )
-            .into_any_element()
-        })
-        .collect();
+                idx,
+            );
+            row = row.child(key);
+        }
+        rows.push(row.into_any_element());
+    }
 
     // Text preview bar at the top.
     let preview = div()
@@ -337,32 +312,17 @@ pub fn keyboard_view(
             "|"
         ));
 
-    // Letter rows: 10, 9, 7
-    let row0: AnyElement = div()
+    let mut body = div()
+        .id("kb-keys")
         .flex()
+        .flex_col()
         .gap_1()
-        .children(row0_keys)
-        .into_any_element();
-    let row1: AnyElement = div()
-        .flex()
-        .gap_1()
-        .children(row1_keys)
-        .into_any_element();
-    let row2: AnyElement = div()
-        .flex()
-        .gap_1()
-        .children(row2_keys)
-        .into_any_element();
-    let row3: AnyElement = div()
-        .flex()
-        .gap_1()
-        .children(symbol_keys)
-        .into_any_element();
-    let row4: AnyElement = div()
-        .flex()
-        .gap_1()
-        .children(special_keys)
-        .into_any_element();
+        .px_4()
+        .py_3()
+        .w_full();
+    for row in rows {
+        body = body.child(row);
+    }
 
     div()
         .id("keyboard")
@@ -375,59 +335,13 @@ pub fn keyboard_view(
         .flex()
         .flex_col()
         .child(preview)
-        .child(
-            div()
-                .id("kb-letters")
-                .flex()
-                .flex_col()
-                .gap_1()
-                .px_4()
-                .py_2()
-                .child(row0)
-                .child(row1)
-                .child(row2),
-        )
-        .child(
-            div()
-                .id("kb-symbols")
-                .flex()
-                .flex_col()
-                .gap_1()
-                .px_4()
-                .py_2()
-                .child(row3),
-        )
-        .child(
-            div()
-                .id("kb-special-row")
-                .flex()
-                .gap_1()
-                .px_4()
-                .pb_4()
-                .child(row4),
-        )
+        .child(body)
         .child(
             div()
                 .text_size(gpui_kit::rems(14. / 16.))
                 .text_color(hex(&c.text_muted))
                 .px_4()
-                .child("A type · B back · Y space · X shift · Start done"),
+                .child("A type · B backspace · Y space · X shift · Start done"),
         )
         .into_any_element()
-}
-
-/// Shared row button helper (wraps buttons::row_button).
-fn row_button(
-    id: impl Into<gpui_kit::ElementId>,
-    title: impl Into<SharedString>,
-    detail: impl Into<SharedString>,
-    focused: bool,
-    c: &Colors,
-    cx: &mut gpui_kit::Context<NanoShell>,
-) -> gpui_kit::Stateful<gpui_kit::Div> {
-    crate::ui::components::buttons::row_button(id, title, detail, focused, c, cx)
-}
-
-fn alpha(color: &str, a: &str) -> String {
-    format!("{}{}", &color[..color.len().min(7)], a)
 }

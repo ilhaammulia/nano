@@ -88,6 +88,10 @@ pub fn cover_tile(
         .bg(hex(&c.bg_surface))
         .border_3()
         .border_color(if focused { hex(&c.focus_ring) } else { hex(&with_alpha(&c.bg_base, "00")) })
+        .when(!focused, |d| {
+            let ring = with_alpha(&c.focus_ring, "80");
+            d.hover(move |st| st.border_color(hex(&ring)))
+        })
         .child(face)
         .when(new_badge, |d| {
             d.child(

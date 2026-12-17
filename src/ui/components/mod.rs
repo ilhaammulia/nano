@@ -1,3 +1,4 @@
+pub mod icons;
 pub mod buttons;
 pub mod busy;
 pub mod conflict_modal;

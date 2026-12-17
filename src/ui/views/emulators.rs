@@ -108,10 +108,15 @@ pub fn emulators_view(
         "Emulators",
         &state.status,
         div()
+            .id("emu-list")
+            .track_scroll(&crate::ui::components::motion::follow_scroll("emulators", state.focused))
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
             .flex()
             .flex_col()
             .gap_2()
-            .w(px(760.))
+            .w_full().max_w(px(760.))
             .children(rows)
             .child(
                 div()

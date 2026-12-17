@@ -245,8 +245,7 @@ pub fn settings_view(
                 cx,
             )
             .on_click(cx.listener(move |this, _, _, cx| {
-                let _ = this;
-                let _ = cx;
+                this.settings_category_click(i, cx);
             }))
             .into_any_element()
         })
@@ -267,8 +266,7 @@ pub fn settings_view(
                 cx,
             )
             .on_click(cx.listener(move |this, _, _, cx| {
-                let _ = this;
-                let _ = cx;
+                this.settings_option_click(i, cx);
             }))
             .into_any_element()
         })
@@ -277,23 +275,17 @@ pub fn settings_view(
     let left = div()
         .id("settings-categories")
         .w(px(300.))
+        .flex_none()
         .flex()
         .flex_col()
         .border_r_1()
         .border_color(hex(&c.line()))
         .bg(hex(&c.bg_surface))
-        .child(
-            div()
-                .text_size(gpui_kit::rems(18. / 16.))
-                .font_weight(FontWeight::BOLD)
-                .text_color(hex(&c.text_primary))
-                .px_4()
-                .py_2()
-                .child("Settings"),
-        )
+        .pt_2()
         .child(
             div()
                 .id("settings-cat-list")
+                .track_scroll(&crate::ui::components::motion::follow_scroll("settings-cats", state.category_focused))
                 .flex_1()
                 .overflow_y_scroll()
                 .flex()
@@ -322,6 +314,7 @@ pub fn settings_view(
                 .child(
                     div()
                         .id("settings-opt-list")
+                        .track_scroll(&crate::ui::components::motion::follow_scroll("settings-opts", state.option_focused))
                         .flex_1()
                         .overflow_y_scroll()
                         .flex()

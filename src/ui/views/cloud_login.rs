@@ -94,10 +94,10 @@ pub fn cloud_login_view(
                 .gap_1()
                 .px_4()
                 .py_2()
-                .rounded(px(8.))
+                .rounded(px(4.))
                 .bg(hex(&if focused { c.bg_elevated.clone() } else { c.bg_surface.clone() }))
                 .border_color(hex(&if focused { c.focus_ring.clone() } else { c.line() }))
-                .when(focused, |d| d.border_3()).when(!focused, |d| d.border_2())
+                .border_3()
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.cloud_login_state.focused = i;
@@ -136,7 +136,7 @@ pub fn cloud_login_view(
                     .text_color(hex(&c.text_secondary))
                     .child("Type to fill a field. Ctrl+V pastes. Your password is sent once and never stored on this device."),
             )
-            .child(div().w(px(760.)).flex().flex_col().gap_2().children(rows).child(connect).child(back)),
+            .child(div().w_full().max_w(px(760.)).flex().flex_col().gap_2().children(rows).child(connect).child(back)),
         c,
         cx,
     )

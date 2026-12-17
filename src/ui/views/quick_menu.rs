@@ -7,7 +7,7 @@ use crate::ui::components::steam::{hint_row, status_line};
 use crate::ui::NanoShell;
 use gpui_kit::prelude::*;
 use gpui_kit::Context;
-use gpui_kit::{div, px, FontWeight};
+use gpui_kit::{SharedString, div, px, FontWeight};
 
 
 /// A quick menu item.
@@ -210,25 +210,42 @@ pub fn quick_menu_view(
                 .relative()
                 .left(px(slide))
                 .bg(hex(&c.bg_elevated))
+                .border_l_1()
+                .border_color(hex(&c.line()))
+                .shadow_2xl()
                 .flex()
                 .flex_col()
                 .p_6()
                 .gap_3()
                 .child(
                     div()
-                        .text_2xl()
+                        .text_size(gpui_kit::rems(14. / 16.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(hex(&c.accent_primary))
+                        .child("NANO MENU"),
+                )
+                .child(
+                    div()
+                        .text_size(gpui_kit::rems(30. / 16.))
                         .font_weight(FontWeight::BOLD)
                         .text_color(hex(&c.text_primary))
                         .child("Quick Access"),
                 )
                 .child(
                     div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .pb_2()
+                        .text_size(gpui_kit::rems(17. / 16.))
                         .text_color(hex(&c.text_secondary))
-                        .child(format!("Cloud: {}", state.cloud_status)),
+                        .child(crate::ui::components::icons::icon(crate::ui::components::icons::Icon::Cloud, 20., &c.text_secondary))
+                        .child(SharedString::from(state.cloud_status.clone())),
                 )
                 .child(
                     div()
                         .id("quick-menu-list")
+                        .track_scroll(&crate::ui::components::motion::follow_scroll("quick-menu", state.focused))
                         .flex_1()
                         .overflow_y_scroll()
                         .flex()

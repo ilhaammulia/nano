@@ -3,13 +3,13 @@
 //! button row offered (add games, emulators, ROM manager, settings) lives in the Quick Menu.
 
 use crate::ui::components::buttons::{bar_bg, hex};
-use crate::ui::components::steam::hint_row;
 use crate::ui::NanoShell;
 use gpui_kit::prelude::*;
 use gpui_kit::{div, px, Context, FontWeight};
 
 pub fn action_bar(
     hints: &[(&str, &str)],
+    compact: bool,
     c: &crate::ui::theme::SemanticColorTokens,
     cx: &mut Context<NanoShell>,
 ) -> impl IntoElement {
@@ -53,5 +53,9 @@ pub fn action_bar(
         .justify_between()
         .bg(hex(&bar_bg(c)))
         .child(menu)
-        .child(hint_row(hints, c))
+        .child(if compact {
+            crate::ui::components::steam::hint_row_tight(hints, c).into_any_element()
+        } else {
+            crate::ui::components::steam::hint_row(hints, c).into_any_element()
+        })
 }

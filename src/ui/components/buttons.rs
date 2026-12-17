@@ -1,7 +1,7 @@
 //! Shared button helpers that take their colors from the Nano theme.
 //! Flat design: surfaces and 1px borders instead of shadows. The primary action is a
 //! solid accent fill, secondary actions are outlined, and the focused item gets a bright
-//! 2px focus ring. Buttons use 8px corners.
+//! 3px focus ring. Corners are a boxy 4px.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{div, px, rgba, App, FontWeight, Rgba, SharedString, Stateful, Div};
@@ -30,7 +30,7 @@ fn solid(c: &Colors) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(8.))
+        .rounded(px(4.))
         .bg(hex(&c.accent_primary))
         .border_1()
         .border_color(hex(&alpha(&c.text_primary, "26")))
@@ -83,7 +83,7 @@ pub fn pill_button(
         .justify_center()
         .h(px(40.))
         .px_4()
-        .rounded(px(8.))
+        .rounded(px(4.))
         .border_1()
         .border_color(hex(&c.line()))
         .text_color(hex(&c.text_primary))
@@ -149,16 +149,34 @@ pub fn row_button(
         .flex()
         .items_center()
         .justify_between()
+        .gap_4()
         .px_4()
-        .rounded(px(8.))
-        .bg(if focused { hex(&c.bg_elevated) } else { hex(&c.bg_surface) })
-        .when(focused, |d| d.border_3()).when(!focused, |d| d.border_2())
-        .border_color(if focused { hex(&c.focus_ring) } else { hex(&c.line()) })
+        .rounded(px(4.))
+        .bg(if focused { hex(&crate::ui::mix(&c.bg_elevated, &c.accent_primary, 0.18)) } else { hex(&c.bg_surface) })
+        .border_3()
+        .border_color(if focused { hex(&c.focus_ring) } else { hex(&alpha(&c.bg_base, "00")) })
+        .when(focused, |d| d.shadow_md())
         .text_color(hex(&c.text_primary))
         .cursor_pointer()
-        .hover(move |s| s.bg(hex(&hover_bg)))
-        .child(div().text_size(gpui_kit::rems(24. / 16.)).font_weight(FontWeight::MEDIUM).child(title.into()))
-        .child(div().text_size(gpui_kit::rems(20. / 16.)).text_color(hex(&c.text_secondary)).child(SharedString::from(crate::ui::components::busy::dots(&detail.into().to_string()))))
+        .when(!focused, move |d| d.hover(move |s| s.bg(hex(&hover_bg))))
+        .child(
+            div()
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis()
+                .text_size(gpui_kit::rems(24. / 16.))
+                .font_weight(FontWeight::MEDIUM)
+                .child(title.into()),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis()
+                .text_size(gpui_kit::rems(20. / 16.))
+                .text_color(hex(&c.text_secondary))
+                .child(SharedString::from(crate::ui::components::busy::dots(&detail.into().to_string()))),
+        )
 }
 
 /// Lighter band behind the top bar and the Home hero (the dark shelf below uses bg_base).
