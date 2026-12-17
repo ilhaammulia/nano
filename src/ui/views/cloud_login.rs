@@ -2,7 +2,7 @@
 //! A new username is created on the server automatically.
 
 use crate::ui::components::buttons::{hex, row_button};
-use crate::ui::components::steam::{footer, screen_header, status_line};
+use crate::ui::components::steam::page;
 use crate::ui::NanoShell;
 use gpui_kit::prelude::*;
 use gpui_kit::{div, px, Context};
@@ -97,7 +97,7 @@ pub fn cloud_login_view(
                 .rounded(px(8.))
                 .bg(hex(&if focused { c.bg_elevated.clone() } else { c.bg_surface.clone() }))
                 .border_color(hex(&if focused { c.focus_ring.clone() } else { c.line() }))
-                .border_2()
+                .when(focused, |d| d.border_3()).when(!focused, |d| d.border_2())
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.cloud_login_state.focused = i;
@@ -123,28 +123,21 @@ pub fn cloud_login_view(
             cx.notify();
         }));
 
-    div()
-        .size_full()
-        .bg(hex(&c.bg_base))
-        .flex()
-        .flex_col()
-        .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .px_8()
-                .pt_6()
-                .child(screen_header("Cloud saves", c, cx))
-                .child(
-                    div()
-                        .pb_3()
-                        .text_color(hex(&c.text_secondary))
-                        .child("Type to fill a field. Ctrl+V pastes. Your password is sent once and never stored on this device."),
-                )
-                .child(div().w(px(760.)).flex().flex_col().gap_2().children(rows).child(connect).child(back))
-                .child(status_line(&state.status, c)),
-        )
-        .child(footer(&[("Enter", "Next / connect"), ("Esc", "Back"), ("↑↓", "Move")], c))
+    page(
+        "Cloud saves",
+        &state.status,
+        div()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .pb_3()
+                    .text_size(gpui_kit::rems(18. / 16.))
+                    .text_color(hex(&c.text_secondary))
+                    .child("Type to fill a field. Ctrl+V pastes. Your password is sent once and never stored on this device."),
+            )
+            .child(div().w(px(760.)).flex().flex_col().gap_2().children(rows).child(connect).child(back)),
+        c,
+        cx,
+    )
 }

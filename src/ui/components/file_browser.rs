@@ -235,7 +235,7 @@ pub fn file_browser_view(
         .bg(hex(&c.bg_surface))
         .border_b_1()
         .border_color(hex(&c.line()))
-        .text_size(gpui_kit::rems(15. / 16.))
+        .text_size(gpui_kit::rems(20. / 16.))
         .text_color(hex(&c.text_primary))
         .child(state.current_dir.display().to_string());
 
@@ -268,6 +268,7 @@ pub fn file_browser_view(
             .into_any_element()
     };
 
+    let bar = crate::ui::components::buttons::bar_bg(c);
     div()
         .id("file-browser")
         .occlude()
@@ -280,25 +281,36 @@ pub fn file_browser_view(
         .flex_col()
         .child(
             div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_col()
+                .w_full()
+                .flex_none()
                 .px_8()
                 .pt_6()
+                .pb_5()
+                .bg(hex(&crate::ui::components::buttons::zone_top(c)))
+                .flex()
+                .flex_col()
+                .gap_1()
                 .child(
                     div()
-                        .text_2xl()
-                        .font_weight(FontWeight::BOLD)
+                        .text_size(gpui_kit::rems(40. / 16.))
                         .text_color(hex(&c.text_primary))
                         .child("Add Games"),
                 )
                 .child(
                     div()
-                        .pt_2()
+                        .text_size(gpui_kit::rems(18. / 16.))
                         .text_color(hex(&c.text_secondary))
                         .child("Select game files or folders to add to your library."),
-                )
+                ),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .px_8()
+                .pt_5()
+                .flex()
+                .flex_col()
                 .child(path_bar)
                 .child(list)
                 .when(empty, |d| {
@@ -308,24 +320,27 @@ pub fn file_browser_view(
                             .text_color(hex(&c.text_secondary))
                             .child("Navigate with D-pad. A to open/pick, B to go up."),
                     )
-                })
+                }),
         )
         .child(
             div()
-                .h(px(32.))
-                .px_4()
-                .bg(hex(&c.bg_surface))
-                .border_t_1()
-                .border_color(hex(&c.line()))
+                .h(px(60.))
+                .px_6()
+                .bg(hex(&bar))
                 .flex()
                 .items_center()
-                .gap_4()
+                .justify_between()
                 .child(
                     div()
-                        .text_size(gpui_kit::rems(13. / 16.))
-                        .text_color(hex(&c.text_muted))
-                        .child(format!("Selected: {}", state.selected.len())),
+                        .text_size(gpui_kit::rems(18. / 16.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(hex(&c.text_primary))
+                        .child(format!("SELECTED: {}", state.selected.len())),
                 )
+                .child(crate::ui::components::steam::hint_row(
+                    &[("A", "Pick"), ("X", "All"), ("Y", "Select"), ("B", "Back")],
+                    c,
+                )),
         )
         .into_any_element()
 }

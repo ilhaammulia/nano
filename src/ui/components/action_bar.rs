@@ -1,62 +1,57 @@
-//! Bottom bar: controller hints on the left, clickable shell actions on the right.
-//! Hints are passed in per-screen so they always match the current view.
+//! Bottom bar, console style: a NANO MENU pill on the left, controller hints on the right.
+//! Hints are passed in per-screen so they always match the current view. Everything the old
+//! button row offered (add games, emulators, ROM manager, settings) lives in the Quick Menu.
 
-use crate::ui::components::buttons::{hex, pill_button};
+use crate::ui::components::buttons::{bar_bg, hex};
 use crate::ui::components::steam::hint_row;
-use crate::ui::{NanoShell, View};
+use crate::ui::NanoShell;
 use gpui_kit::prelude::*;
-use gpui_kit::{div, Context};
+use gpui_kit::{div, px, Context, FontWeight};
 
 pub fn action_bar(
     hints: &[(&str, &str)],
     c: &crate::ui::theme::SemanticColorTokens,
     cx: &mut Context<NanoShell>,
 ) -> impl IntoElement {
+    let menu = div()
+        .id("act-menu")
+        .flex()
+        .items_center()
+        .gap_3()
+        .cursor_pointer()
+        .child(
+            div()
+                .h(px(40.))
+                .px_5()
+                .rounded(px(20.))
+                .flex()
+                .items_center()
+                .bg(hex(&c.text_primary))
+                .text_color(hex(&c.on_fill(&c.text_primary)))
+                .text_size(gpui_kit::rems(18. / 16.))
+                .font_weight(FontWeight::BOLD)
+                .child("NANO"),
+        )
+        .child(
+            div()
+                .text_size(gpui_kit::rems(18. / 16.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(hex(&c.text_primary))
+                .child("MENU"),
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.open_quick_menu();
+            cx.notify();
+        }));
     div()
         .id("action-bar")
         .w_full()
-        .px_8()
-        .py_3()
+        .h(px(60.))
+        .px_6()
         .flex()
         .items_center()
         .justify_between()
-        .bg(hex(&c.bg_surface))
-        .border_t_1()
-        .border_color(hex(&c.line()))
+        .bg(hex(&bar_bg(c)))
+        .child(menu)
         .child(hint_row(hints, c))
-        .child(
-            div()
-                .flex()
-                .gap_3()
-                .child(pill_button("act-quick", "Quick Access", false, c, cx).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.nav.push(View::QuickMenu);
-                        cx.notify();
-                    }),
-                ))
-                .child(pill_button("act-add", "Add Games", false, c, cx).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.pick_games(false);
-                        cx.notify();
-                    }),
-                ))
-                .child(pill_button("act-emus", "Emulators", false, c, cx).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.nav.push(View::Emulators);
-                        cx.notify();
-                    }),
-                ))
-                .child(pill_button("act-roms", "ROM Manager", false, c, cx).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.nav.push(View::RomManager);
-                        cx.notify();
-                    }),
-                ))
-                .child(pill_button("act-settings", "Settings", false, c, cx).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.nav.push(View::Settings);
-                        cx.notify();
-                    }),
-                )),
-        )
 }

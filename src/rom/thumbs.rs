@@ -5,6 +5,21 @@ use std::path::{Path, PathBuf};
 
 const W: u32 = 180;
 const H: u32 = 270;
+const HERO_W: u32 = 960;
+const HERO_H: u32 = 540;
+
+/// `cover.jpg` -> `cover_hero.jpg`: a 960x540 copy for the big Home hero (about 1.5 MB decoded).
+pub fn hero_path(cover: &Path) -> PathBuf {
+    let stem = cover.file_stem().and_then(|s| s.to_str()).unwrap_or("cover");
+    cover.with_file_name(format!("{stem}_hero.jpg"))
+}
+
+/// The picture the hero should show: the 960x540 copy when there is one.
+pub fn hero_image(cover: &str) -> PathBuf {
+    let cover = PathBuf::from(cover);
+    let hero = hero_path(&cover);
+    if hero.exists() { hero } else { cover }
+}
 
 /// `cover.jpg` -> `cover_card.jpg` in the same folder.
 pub fn thumb_path(cover: &Path) -> PathBuf {
@@ -18,6 +33,13 @@ pub fn make_thumb(cover: &Path) -> Option<PathBuf> {
     let img = image::open(cover).ok()?;
     let small = img.resize_to_fill(W, H, image::imageops::FilterType::Triangle).to_rgb8();
     small.save_with_format(&out, image::ImageFormat::Jpeg).ok()?;
+    // Hero copy: only shrink, never enlarge a small picture.
+    let hero = if img.width() > HERO_W {
+        img.resize_to_fill(HERO_W, HERO_H, image::imageops::FilterType::Triangle).to_rgb8()
+    } else {
+        img.to_rgb8()
+    };
+    let _ = hero.save_with_format(hero_path(cover), image::ImageFormat::Jpeg);
     Some(out)
 }
 
@@ -32,7 +54,7 @@ pub fn card_image(cover: &str) -> PathBuf {
 pub fn backfill(covers: Vec<String>) {
     for c in covers {
         let cover = PathBuf::from(&c);
-        if cover.is_file() && !thumb_path(&cover).exists() {
+        if cover.is_file() && (!thumb_path(&cover).exists() || !hero_path(&cover).exists()) {
             make_thumb(&cover);
         }
     }

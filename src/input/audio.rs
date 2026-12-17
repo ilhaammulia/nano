@@ -93,11 +93,21 @@ impl AudioPlayer {
         self.enabled.store(enabled, Ordering::Relaxed);
     }
 
-    /// Play a navigate beep (short, medium-high pitch).
+    /// Play a navigate beep (short, medium-high pitch). At most one per 40 ms, so held
+    /// D-pad repeat does not pile up beeps.
     pub fn play_navigate(&self) {
         if !self.enabled.load(Ordering::Relaxed) || self.sink.is_none() {
             return;
         }
+        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        // Stored as ms since START plus one, so 0 means "never played".
+        static LAST_TICK_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let now = START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 + 1;
+        let last = LAST_TICK_MS.load(Ordering::Relaxed);
+        if last != 0 && now.saturating_sub(last) < 40 {
+            return;
+        }
+        LAST_TICK_MS.store(now, Ordering::Relaxed);
         let tone = Tone {
             sample_rate: 44100,
             frequency: 800.0,

@@ -1,7 +1,7 @@
 //! SteamOS-style building blocks shared by every screen: header with a Back
 //! button, status line, and the controller hint row.
 
-use crate::ui::components::buttons::{hex, pill_button};
+use crate::ui::components::buttons::{hex, pill_button, zone_top};
 use crate::ui::NanoShell;
 use gpui_kit::prelude::*;
 use gpui_kit::{div, px, Context, Div, FontWeight, SharedString};
@@ -37,23 +37,21 @@ pub fn status_line(text: &str, c: &Colors) -> impl IntoElement {
         .child(SharedString::from(crate::ui::components::busy::dots(text)))
 }
 
-/// A controller glyph chip plus its meaning, e.g. (A) Select.
+/// A controller glyph in a solid circle plus its meaning in capitals, e.g. (A) SELECT.
 pub fn hint(glyph: &str, text: &str, c: &Colors) -> Div {
     div()
         .flex()
         .items_center()
-        .gap_2()
+        .gap_3()
         .child(
             div()
-                .min_w(px(28.))
-                .h(px(28.))
+                .min_w(px(36.))
+                .h(px(36.))
                 .px_2()
-                .rounded(px(14.))
-                .bg(hex(&c.bg_surface))
-                .border_1()
-                .border_color(hex(&c.line()))
-                .text_color(hex(&c.text_primary))
-                .text_sm()
+                .rounded(px(18.))
+                .bg(hex(&c.text_primary))
+                .text_color(hex(&c.on_fill(&c.text_primary)))
+                .text_size(gpui_kit::rems(18. / 16.))
                 .font_weight(FontWeight::BOLD)
                 .flex()
                 .items_center()
@@ -62,15 +60,16 @@ pub fn hint(glyph: &str, text: &str, c: &Colors) -> Div {
         )
         .child(
             div()
-                .text_sm()
-                .text_color(hex(&c.text_secondary))
-                .child(SharedString::from(text.to_string())),
+                .text_size(gpui_kit::rems(18. / 16.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(hex(&c.text_primary))
+                .child(SharedString::from(text.to_uppercase())),
         )
 }
 
 /// Row of controller hints for the bottom of a screen.
 pub fn hint_row(hints: &[(&str, &str)], c: &Colors) -> impl IntoElement {
-    let mut row = div().flex().items_center().gap_5();
+    let mut row = div().flex().items_center().gap_8();
     for (glyph, text) in hints {
         row = row.child(hint(glyph, text, c));
     }
@@ -83,8 +82,55 @@ pub fn footer(hints: &[(&str, &str)], c: &Colors) -> impl IntoElement {
         .w_full()
         .px_8()
         .py_3()
-        .bg(hex(&c.bg_surface))
-        .border_t_1()
-        .border_color(hex(&c.line()))
+        .bg(hex(&crate::ui::components::buttons::bar_bg(c)))
         .child(hint_row(hints, c))
+}
+
+/// Console page frame shared by Settings, Emulators, Saves and the other full screens:
+/// a lighter band with the big title (and a Back button for the mouse), then the dark body
+/// with the content and one status line. Controller hints live in the global bottom bar.
+pub fn page(
+    title: &str,
+    status: &str,
+    body: impl IntoElement,
+    c: &Colors,
+    cx: &mut Context<NanoShell>,
+) -> Div {
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .bg(hex(&c.bg_base))
+        .child(
+            div()
+                .w_full()
+                .flex_none()
+                .px_8()
+                .pb_5()
+                .flex()
+                .items_center()
+                .justify_between()
+                .bg(hex(&zone_top(c)))
+                .child(
+                    div()
+                        .text_size(gpui_kit::rems(40. / 16.))
+                        .text_color(hex(&c.text_primary))
+                        .child(SharedString::from(title.to_string())),
+                )
+                .child(pill_button("page-back", "Back", false, c, cx).on_click(cx.listener(
+                    |this, _, _, cx| this.go_home(cx),
+                ))),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .px_8()
+                .pt_5()
+                .flex()
+                .flex_col()
+                .child(div().flex_1().min_h_0().flex().flex_col().child(body))
+                .child(status_line(status, c)),
+        )
 }

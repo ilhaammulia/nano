@@ -33,6 +33,9 @@ pub enum QuickAction {
     RomManager,
     AddGames,
     Library,
+    Emulators,
+    Saves,
+    Settings,
     Close,
 }
 
@@ -110,6 +113,21 @@ impl QuickMenuState {
                 action: QuickAction::Library,
             },
             QuickMenuItem {
+                label: "Emulators".into(),
+                subtitle: "Install and set up emulators".into(),
+                action: QuickAction::Emulators,
+            },
+            QuickMenuItem {
+                label: "Saves".into(),
+                subtitle: "Back up and restore saves".into(),
+                action: QuickAction::Saves,
+            },
+            QuickMenuItem {
+                label: "Settings".into(),
+                subtitle: "Theme, sound, cloud".into(),
+                action: QuickAction::Settings,
+            },
+            QuickMenuItem {
                 label: "Close".into(),
                 subtitle: "Return to shell".into(),
                 action: QuickAction::Close,
@@ -152,6 +170,7 @@ impl QuickMenuState {
 pub fn quick_menu_view(
     state: &QuickMenuState,
     c: &crate::ui::theme::SemanticColorTokens,
+    slide: f32,
     cx: &mut Context<NanoShell>,
 ) -> impl IntoElement {
     let items: Vec<_> = state
@@ -188,6 +207,8 @@ pub fn quick_menu_view(
             div()
                 .w(px(460.))
                 .h_full()
+                .relative()
+                .left(px(slide))
                 .bg(hex(&c.bg_elevated))
                 .flex()
                 .flex_col()

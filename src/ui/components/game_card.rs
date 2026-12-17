@@ -1,19 +1,9 @@
-//! A fixed-size cover card for the home grid. The focused card gets an accent ring and
-//! shadow; every card shows its title over the cover.
-//! Clicking an unfocused card focuses it; clicking the focused card launches the game.
+//! Cover tiles for the Home shelf and side cards and the Library grid.
 
 use crate::core::models::Game;
 use crate::ui::components::buttons::hex;
-use crate::ui::NanoShell;
 use gpui_kit::prelude::*;
-use gpui_kit::{div, img, px, Context, FontWeight, MouseButton, MouseDownEvent, ObjectFit, SharedString};
-
-pub struct GameCardProps {
-    pub game: Game,
-    pub focused: bool,
-    pub index: usize,
-    pub scale: f32,
-}
+use gpui_kit::{div, img, px, FontWeight, ObjectFit, SharedString};
 
 /// "God of War II" -> "GW", "Tekken" -> "TE".
 fn monogram(title: &str) -> String {
@@ -42,140 +32,79 @@ fn with_alpha(color: &str, alpha: &str) -> String {
     }
 }
 
-pub fn game_card(
-    props: GameCardProps,
+/// Plain cover tile used by the Library grid and the Home side cards. No title overlay: the
+/// cover art carries the name. A game without a cover shows its monogram and title. The
+/// focused tile gets the 3px focus ring; the border is always 3px so nothing shifts.
+/// `new_badge` adds a "NEW TO LIBRARY" label over the top edge.
+pub fn cover_tile(
+    id: impl Into<gpui_kit::ElementId>,
+    game: &Game,
+    w: f32,
+    h: f32,
+    focused: bool,
+    new_badge: bool,
     c: &crate::ui::theme::SemanticColorTokens,
-    cx: &mut Context<NanoShell>,
-) -> impl IntoElement {
-    let index = props.index;
-    let focused = props.focused;
-    let game = props.game;
-    let scale = props.scale;
-    let spx = |v: f32| px(v * scale);
-    let (w, h) = (180. * scale, 270. * scale);
-
-    // Only the focused card decodes its cover, so at most one cover bitmap lives in memory
-    // at a time. Every other card shows its monogram until it gains focus.
-    let cover = if focused {
-        game.cover_path
-            .as_ref()
-            .filter(|p| std::path::Path::new(p).exists())
-            .map(|p| crate::rom::thumbs::card_image(p))
-    } else {
-        None
-    };
-    let has_cover = cover.is_some();
-
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let cover = game
+        .cover_path
+        .as_ref()
+        .filter(|p| std::path::Path::new(p).exists())
+        .map(|p| crate::rom::thumbs::card_image(p));
     let face = match cover {
-        Some(path) => div()
-            .size_full()
-            .child(img(path).size_full().object_fit(ObjectFit::Cover))
-            .into_any_element(),
+        Some(path) => div().size_full().child(img(path).size_full().object_fit(ObjectFit::Cover)).into_any_element(),
         None => div()
             .size_full()
             .flex()
+            .flex_col()
             .items_center()
             .justify_center()
-            .bg(hex(&c.bg_surface))
+            .gap_2()
+            .px_3()
+            .bg(hex(&c.bg_elevated))
             .child(
                 div()
-                    .text_color(hex(&with_alpha(&c.accent_secondary, "88")))
-                    .text_size(gpui_kit::rems(72. * scale / 16.))
+                    .text_color(hex(&with_alpha(&c.accent_secondary, "99")))
+                    .text_size(gpui_kit::rems(56. / 16.))
                     .font_weight(FontWeight::BOLD)
                     .child(SharedString::from(monogram(&game.title))),
             )
+            .child(
+                div()
+                    .text_size(gpui_kit::rems(18. / 16.))
+                    .text_color(hex(&c.text_primary))
+                    .child(SharedString::from(game.title.clone())),
+            )
             .into_any_element(),
     };
-
-    // Platform badge, top left.
-    let badge = div()
-        .absolute()
-        .top(spx(2.))
-        .left(spx(2.))
-        .px(spx(2.))
-        .py(spx(0.5))
-        .rounded(spx(9999.))
-        .bg(hex(&with_alpha(&c.bg_base, "E6")))
-        .border_1()
-        .border_color(hex(&c.line()))
-        .text_xs()
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(hex(&c.text_secondary))
-        .child(SharedString::from(game.platform.clone()));
-
-    // Title strip along the bottom: always for covers without text, full size when focused.
-    let title_strip = div()
-        .absolute()
-        .bottom_0()
-        .left_0()
-        .right_0()
-        .px(spx(3.))
-        .py(spx(2.))
-        .bg(hex(&with_alpha(&c.bg_base, if focused { "F2" } else { "D9" })))
-        .flex()
-        .flex_col()
-        .gap_0p5()
-        .child(
-            div()
-                .text_size(gpui_kit::rems(14. * scale / 16.))
-                .font_weight(FontWeight::BOLD)
-                .text_color(hex(&c.text_primary))
-                .overflow_hidden()
-                .max_h(spx(40.))
-                .child(SharedString::from(game.title.clone())),
-        )
-        .when(focused, |d| {
-            d.child(
-                div()
-                    .text_xs()
-                    .text_color(hex(&c.text_secondary))
-                    .child(SharedString::from(if game.playtime_seconds > 0 {
-                        format!("{} min played", game.playtime_seconds / 60)
-                    } else {
-                        "Press A to play".to_string()
-                    })),
-            )
-        });
-
-    let mut card = div()
-        .relative()
-        .size_full()
-        .child(face)
-        .child(badge)
-        .child(title_strip);
-    if game.is_favorite {
-        card = card.child(
-            div()
-                .absolute()
-                .top(spx(2.))
-                .right(spx(2.))
-                .text_color(hex(&c.accent_secondary))
-                .child("★"),
-        );
-    }
-    let _ = has_cover;
-
     div()
-        .id(("tile", index))
+        .id(id)
+        .relative()
         .w(px(w))
         .h(px(h))
         .flex_none()
-        .rounded(spx(12.))
+        .rounded(px(4.))
         .overflow_hidden()
         .cursor_pointer()
         .bg(hex(&c.bg_surface))
-        // Flat: a 1px border normally, a 2px bright violet ring when focused. No shadows.
-        .border_color(if focused { hex(&c.focus_ring) } else { hex(&c.line()) })
-        .when(focused, |d| d.border_2())
-        .when(!focused, |d| d.border_1())
-        .child(card)
-        .on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                this.open_card_menu(index, ev.position, cx);
-            }),
-        )
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.tile_clicked(index, cx);
-        }))
+        .border_3()
+        .border_color(if focused { hex(&c.focus_ring) } else { hex(&with_alpha(&c.bg_base, "00")) })
+        .child(face)
+        .when(new_badge, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(36.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(hex(&c.accent_primary))
+                    .text_color(hex(&c.on_fill(&c.accent_primary)))
+                    .text_size(gpui_kit::rems(16. / 16.))
+                    .font_weight(FontWeight::BOLD)
+                    .child("NEW TO LIBRARY"),
+            )
+        })
 }

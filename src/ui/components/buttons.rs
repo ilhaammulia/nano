@@ -51,7 +51,7 @@ pub fn primary_button(
         .id(id)
         .h(px(48.))
         .px_6()
-        .text_size(gpui_kit::rems(16. / 16.))
+        .text_size(gpui_kit::rems(20. / 16.))
         .hover(move |s| s.bg(hex(&hover)))
         .child(label.into())
 }
@@ -70,7 +70,7 @@ pub fn pill_button(
             .id(id)
             .h(px(40.))
             .px_4()
-            .text_size(gpui_kit::rems(14. / 16.))
+            .text_size(gpui_kit::rems(18. / 16.))
             .hover(move |s| s.bg(hex(&hover)))
             .child(label.into());
     }
@@ -87,7 +87,7 @@ pub fn pill_button(
         .border_1()
         .border_color(hex(&c.line()))
         .text_color(hex(&c.text_primary))
-        .text_size(gpui_kit::rems(14. / 16.))
+        .text_size(gpui_kit::rems(18. / 16.))
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
         .hover(move |s| s.bg(hex(&hover_bg)).text_color(hex(&hover_fg)))
@@ -112,7 +112,7 @@ pub fn tab_button(
         .border_b_2()
         .border_color(if active { hex(&c.accent_secondary) } else { hex(&alpha(&c.bg_base, "00")) })
         .text_color(if active { hex(&c.text_primary) } else { hex(&c.text_muted) })
-        .text_size(gpui_kit::rems(15. / 16.))
+        .text_size(gpui_kit::rems(18. / 16.))
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
         .hover(move |s| s.text_color(hex(&hover)))
@@ -145,18 +145,84 @@ pub fn row_button(
     div()
         .id(id)
         .w_full()
-        .h(px(56.))
+        .h(px(64.))
         .flex()
         .items_center()
         .justify_between()
         .px_4()
         .rounded(px(8.))
         .bg(if focused { hex(&c.bg_elevated) } else { hex(&c.bg_surface) })
-        .border_2()
+        .when(focused, |d| d.border_3()).when(!focused, |d| d.border_2())
         .border_color(if focused { hex(&c.focus_ring) } else { hex(&c.line()) })
         .text_color(hex(&c.text_primary))
         .cursor_pointer()
         .hover(move |s| s.bg(hex(&hover_bg)))
-        .child(div().text_size(gpui_kit::rems(16. / 16.)).font_weight(FontWeight::MEDIUM).child(title.into()))
-        .child(div().text_color(hex(&c.text_secondary)).child(SharedString::from(crate::ui::components::busy::dots(&detail.into().to_string()))))
+        .child(div().text_size(gpui_kit::rems(24. / 16.)).font_weight(FontWeight::MEDIUM).child(title.into()))
+        .child(div().text_size(gpui_kit::rems(20. / 16.)).text_color(hex(&c.text_secondary)).child(SharedString::from(crate::ui::components::busy::dots(&detail.into().to_string()))))
+}
+
+/// Lighter band behind the top bar and the Home hero (the dark shelf below uses bg_base).
+pub fn zone_top(c: &Colors) -> String {
+    crate::ui::mix(&c.bg_surface, &c.text_primary, 0.12)
+}
+
+/// Near-black strip for the bottom bar, tinted by the theme's base color.
+pub fn bar_bg(c: &Colors) -> String {
+    crate::ui::mix(&c.bg_base, "#000000", 0.55)
+}
+
+/// Pill tab with an optional count bubble, like WHAT'S NEW (3) / INSTALLED 10.
+/// `solid` fills the active tab with the text color (Library); otherwise it gets a soft
+/// elevated fill (Home).
+pub fn chip_tab(
+    id: impl Into<gpui_kit::ElementId>,
+    label: &str,
+    count: Option<usize>,
+    active: bool,
+    solid: bool,
+    c: &Colors,
+) -> Stateful<Div> {
+    let (bg, fg) = if active && solid {
+        (hex(&c.text_primary), hex(&c.on_fill(&c.text_primary)))
+    } else if active {
+        (hex(&c.bg_elevated), hex(&c.text_primary))
+    } else {
+        (hex(&alpha(&c.bg_base, "00")), hex(&c.text_secondary))
+    };
+    let hover = c.text_primary.clone();
+    div()
+        .id(id)
+        .h(px(48.))
+        .px_5()
+        .gap_3()
+        .flex()
+        .items_center()
+        .rounded(px(24.))
+        .bg(bg)
+        .text_color(fg)
+        .text_size(gpui_kit::rems(20. / 16.))
+        .font_weight(FontWeight::MEDIUM)
+        .cursor_pointer()
+        .when(!active, move |d| d.hover(move |s| s.text_color(hex(&hover))))
+        .child(SharedString::from(label.to_uppercase()))
+        .when_some(count, |d, n| {
+            if solid {
+                d.child(div().text_color(if active { fg } else { hex(&c.text_muted) }).child(SharedString::from(n.to_string())))
+            } else {
+                d.child(
+                    div()
+                        .min_w(px(28.))
+                        .h(px(28.))
+                        .px_2()
+                        .rounded(px(14.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(hex(&c.accent_primary))
+                        .text_color(hex(&c.on_fill(&c.accent_primary)))
+                        .text_size(gpui_kit::rems(18. / 16.))
+                        .child(SharedString::from(n.to_string())),
+                )
+            }
+        })
 }

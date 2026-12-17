@@ -5,7 +5,7 @@
 
 use crate::core::config::NanoConfig;
 use crate::ui::components::buttons::{hex, row_button};
-use crate::ui::components::steam::{footer, screen_header, status_line};
+use crate::ui::components::steam::page;
 use crate::ui::NanoShell;
 use gpui_kit::prelude::*;
 use gpui_kit::Context;
@@ -349,30 +349,12 @@ pub fn settings_view(
             .into_any_element()
     };
 
-    div()
-        .id("settings-view")
-        .size_full()
-        .bg(hex(&c.bg_base))
-        .flex()
-        .flex_col()
-        .child(
-            div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .px_8()
-                .pt_6()
-                .child(screen_header("Settings", c, cx))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .flex()
-                        .child(left)
-                        .child(right),
-                )
-                .child(status_line(&state.status, c)),
-        )
-        .child(footer(&[("→", "Open"), ("←", "Back"), ("A", "Select"), ("B", "Exit")], c))
-        .into_any_element()
+    page(
+        "Settings",
+        &state.status,
+        div().flex_1().min_h_0().flex().gap_6().child(left).child(right),
+        c,
+        cx,
+    )
+    .into_any_element()
 }

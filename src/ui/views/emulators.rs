@@ -3,7 +3,7 @@
 use crate::emulator::installer::{self, InstallState};
 use crate::emulator::registry;
 use crate::ui::components::buttons::{hex, row_button};
-use crate::ui::components::steam::{footer, screen_header, status_line};
+use crate::ui::components::steam::page;
 use crate::ui::NanoShell;
 use gpui_kit::prelude::*;
 use gpui_kit::Context;
@@ -104,34 +104,23 @@ pub fn emulators_view(
         })
         .collect();
 
-    div()
-        .size_full()
-        .bg(hex(&c.bg_base))
-        .flex()
-        .flex_col()
-        .child(
-            div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .px_8()
-                .pt_6()
-                .child(screen_header("Emulators", c, cx))
-                .child(
-                    div()
-                        .w(px(760.))
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .children(rows),
-                )
-                .child(
-                    div()
-                        .pt_4()
-                        .text_color(hex(&c.text_secondary))
-                        .child("Emulators are saved in data/emulators. Nano uses them automatically."),
-                )
-                .child(status_line(&state.status, c)),
-        )
-        .child(footer(&[("A", "Select"), ("B", "Back"), ("↑↓", "Navigate")], c))
+    page(
+        "Emulators",
+        &state.status,
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .w(px(760.))
+            .children(rows)
+            .child(
+                div()
+                    .pt_4()
+                    .text_size(gpui_kit::rems(18. / 16.))
+                    .text_color(hex(&c.text_secondary))
+                    .child("Emulators are saved in data/emulators. Nano uses them automatically."),
+            ),
+        c,
+        cx,
+    )
 }

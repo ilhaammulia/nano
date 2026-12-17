@@ -6,7 +6,7 @@ use crate::core::models::Game;
 use crate::rom::bundler::NanopackBundle;
 use crate::rom::scanner::extract_serial;
 use crate::ui::components::buttons::{hex, row_button};
-use crate::ui::components::steam::{footer, screen_header, status_line};
+use crate::ui::components::steam::page;
 use crate::ui::NanoShell;
 use gpui_kit::prelude::*;
 use gpui_kit::Context;
@@ -153,43 +153,19 @@ pub fn rom_manager_view(
         })
         .collect();
 
-    div()
-        .size_full()
-        .bg(hex(&c.bg_base))
-        .flex()
-        .flex_col()
-        .child(
-            div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .px_8()
-                .pt_6()
-                .child(screen_header("ROM Manager", c, cx))
-                .child(
-                    div()
-                        .flex_1()
-                        .flex()
-                        .gap_8()
-                        .child(
-                            div()
-                                .id("rom-list")
-                                .flex_1()
-                                .overflow_y_scroll()
-                                .child(list),
-                        )
-                        .child(
-                            div()
-                                .w(px(380.))
-                                .flex()
-                                .flex_col()
-                                .gap_2()
-                                .children(actions),
-                        ),
-                )
-                .child(status_line(&state.status, c)),
-        )
-        .child(footer(&[("A", "Select"), ("B", "Back"), ("↑↓", "Navigate")], c))
+    page(
+        "ROM Manager",
+        &state.status,
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .gap_8()
+            .child(div().id("rom-list").flex_1().overflow_y_scroll().child(list))
+            .child(div().w(px(380.)).flex().flex_col().gap_2().children(actions)),
+        c,
+        cx,
+    )
 }
 
 /// Fix the match for a game by re-extracting its serial from the ROM file.

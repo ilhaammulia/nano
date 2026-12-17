@@ -6,7 +6,7 @@ use crate::core::database;
 use crate::core::models::Game;
 use crate::emulator::installer;
 use crate::ui::components::buttons::{hex, row_button};
-use crate::ui::components::steam::{footer, screen_header, status_line};
+use crate::ui::components::steam::page;
 use crate::ui::NanoShell;
 use gpui_kit::prelude::*;
 use gpui_kit::Context;
@@ -463,45 +463,40 @@ pub fn saves_view(
         .collect();
     let empty = state.rows.len() <= 1;
 
-    div()
-        .size_full()
-        .bg(hex(&c.bg_base))
-        .flex()
-        .flex_col()
-        .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .px_8()
-                .pt_6()
-                .child(screen_header("Saves", c, cx))
-                .child(
-                    div()
-                        .pb_2()
-                        .text_color(hex(&c.text_secondary))
-                        .child("Saves grouped per game. Open a folder to manage files, or press A to back up a save."),
-                )
-                .child(
-                    div()
-                        .id("saves-list")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .w(px(760.))
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .children(rows),
-                )
-                .when(empty, |d| {
-                    d.child(div().pt_4().text_color(hex(&c.text_secondary)).child(
-                        "No saves yet. Play a game in PCSX2 or PPSSPP and its memory card or save states will show up here.",
-                    ))
-                })
-                .child(status_line(&state.status, c)),
-        )
-        .child(footer(&[("A", "Open / back up"), ("B", "Back"), ("↑↓", "Navigate")], c))
-        .into_any_element()
+    page(
+        "Saves",
+        &state.status,
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .pb_3()
+                    .text_size(gpui_kit::rems(18. / 16.))
+                    .text_color(hex(&c.text_secondary))
+                    .child("Saves grouped per game. Open a folder to manage files, or press A to back up a save."),
+            )
+            .child(
+                div()
+                    .id("saves-list")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .w(px(760.))
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .children(rows),
+            )
+            .when(empty, |d| {
+                d.child(div().pt_4().text_color(hex(&c.text_secondary)).child(
+                    "No saves yet. Play a game in PCSX2 or PPSSPP and its memory card or save states will show up here.",
+                ))
+            }),
+        c,
+        cx,
+    )
+    .into_any_element()
 }

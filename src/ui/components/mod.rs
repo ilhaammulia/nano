@@ -17,7 +17,7 @@ pub mod game_menu;
 pub mod swipe;
 pub mod title_strip;
 
-pub use game_card::{game_card, GameCardProps};
+pub use game_card::cover_tile;
 pub use launch_veil::launch_veil;
 pub use launch_zoom::launch_zoom;
 pub use guide_overlay::guide_overlay;
