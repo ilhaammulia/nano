@@ -91,6 +91,8 @@ pub(crate) enum KeyboardTarget {
     RawgQuery,
     /// The RAWG API key typed from Settings → Library.
     RawgKey,
+    /// The TheGamesDB API key typed from Settings → Library.
+    GamesDbKey,
 }
 
 /// What the keyboard is currently editing (view + field).
@@ -108,6 +110,7 @@ pub(crate) enum LibraryFilter {
     All,
     PlayStation2,
     PSP,
+    Nintendo3DS,
     Favorites,
     RecentlyPlayed,
 }
@@ -132,8 +135,8 @@ pub(crate) struct LibraryState {
     pub games: Vec<Game>,
     /// Title search typed with the on-screen keyboard (empty = no search).
     pub query: String,
-    /// Games per filter, in tab order: All, PS2, PSP, Favorites, Recently Played.
-    pub counts: [usize; 5],
+    /// Games per filter, in tab order: All, PS2, PSP, 3DS, Favorites, Recently Played.
+    pub counts: [usize; 6],
 }
 
 impl LibraryState {
@@ -144,6 +147,7 @@ impl LibraryState {
             all.len(),
             all.iter().filter(|g| g.platform == "PS2").count(),
             all.iter().filter(|g| g.platform == "PSP").count(),
+            all.iter().filter(|g| g.platform == "3DS").count(),
             all.iter().filter(|g| g.is_favorite).count(),
             all.iter().filter(|g| g.last_played_at.is_some()).count(),
         ];
@@ -154,6 +158,7 @@ impl LibraryState {
         match self.filter {
             LibraryFilter::PlayStation2 => out.retain(|g| g.platform == "PS2"),
             LibraryFilter::PSP => out.retain(|g| g.platform == "PSP"),
+            LibraryFilter::Nintendo3DS => out.retain(|g| g.platform == "3DS"),
             LibraryFilter::Favorites => out.retain(|g| g.is_favorite),
             LibraryFilter::RecentlyPlayed => {
                 out.retain(|g| g.last_played_at.is_some());
@@ -203,8 +208,9 @@ impl LibraryState {
             LibraryFilter::All => 0,
             LibraryFilter::PlayStation2 => 1,
             LibraryFilter::PSP => 2,
-            LibraryFilter::Favorites => 3,
-            LibraryFilter::RecentlyPlayed => 4,
+            LibraryFilter::Nintendo3DS => 3,
+            LibraryFilter::Favorites => 4,
+            LibraryFilter::RecentlyPlayed => 5,
         }
     }
 
@@ -214,9 +220,10 @@ impl LibraryState {
             LibraryFilter::All,
             LibraryFilter::PlayStation2,
             LibraryFilter::PSP,
+            LibraryFilter::Nintendo3DS,
             LibraryFilter::Favorites,
             LibraryFilter::RecentlyPlayed,
-        ][index % 5];
+        ][index % 6];
         self.focused = 0;
     }
 
@@ -225,7 +232,8 @@ impl LibraryState {
         self.filter = match self.filter {
             LibraryFilter::All => LibraryFilter::PlayStation2,
             LibraryFilter::PlayStation2 => LibraryFilter::PSP,
-            LibraryFilter::PSP => LibraryFilter::Favorites,
+            LibraryFilter::PSP => LibraryFilter::Nintendo3DS,
+            LibraryFilter::Nintendo3DS => LibraryFilter::Favorites,
             LibraryFilter::Favorites => LibraryFilter::RecentlyPlayed,
             LibraryFilter::RecentlyPlayed => LibraryFilter::All,
         };
@@ -329,6 +337,7 @@ pub struct NanoShell {
     rawg_picker: Option<RawgPickerState>,
     /// Text typed for the RAWG API key while its keyboard is open.
     rawg_key_draft: String,
+    tgdb_key_draft: String,
     /// Cards per row, measured from the window width each frame.
     grid_cols: usize,
     /// Scroll handle for the horizontal home shelf.
@@ -525,6 +534,7 @@ impl NanoShell {
             context_menu_focus: 0,
             rawg_picker: None,
             rawg_key_draft: String::new(),
+            tgdb_key_draft: String::new(),
             grid_cols: 6,
             shelf_scroll: ScrollHandle::new(),
             home_scroll: ScrollHandle::new(),
@@ -1127,6 +1137,9 @@ impl NanoShell {
             KeyboardTarget::RawgKey => {
                 self.rawg_key_draft.extend(text.chars().filter(|c| !c.is_whitespace() && !c.is_control()));
             }
+            KeyboardTarget::GamesDbKey => {
+                self.tgdb_key_draft.extend(text.chars().filter(|c| !c.is_whitespace() && !c.is_control()));
+            }
         }
     }
 
@@ -1152,6 +1165,9 @@ impl NanoShell {
             }
             KeyboardTarget::RawgKey => {
                 self.rawg_key_draft.pop();
+            }
+            KeyboardTarget::GamesDbKey => {
+                self.tgdb_key_draft.pop();
             }
         }
     }
@@ -1359,6 +1375,13 @@ impl NanoShell {
                 );
                 crate::rom::rawg::set_download_covers(on);
                 self.settings_state.status = format!("Download covers: {}", if on { "On" } else { "Off" });
+                cx.notify();
+            }
+            SettingsAction::EditGamesDbKey => {
+                self.tgdb_key_draft = self.cfg().thegamesdb.api_key;
+                self.keyboard_state = Some(KeyboardState::default());
+                self.keyboard_edit = Some(KeyboardEdit { target: KeyboardTarget::GamesDbKey, field: 0 });
+                cx.global::<AudioPlayer>().play_modal(true);
                 cx.notify();
             }
             SettingsAction::EditRawgKey => {
@@ -1829,7 +1852,12 @@ impl NanoShell {
             }
             EmuAction::Busy => self.emulators_state.status = "Still working, please wait".into(),
             EmuAction::Unsupported => {
-                self.emulators_state.status = "This emulator has no build for your computer".into();
+                let manual = card.id.as_str() == "citra";
+                self.emulators_state.status = if manual {
+                    "Citra is no longer published: copy it into data/emulators/citra/".into()
+                } else {
+                    "This emulator has no build for your computer".into()
+                };
             }
             EmuAction::Remove(id) => {
                 self.emulators_state.status = match installer::remove(id) {
@@ -2041,6 +2069,29 @@ impl NanoShell {
         cx.notify();
     }
 
+    /// Save the TheGamesDB key typed in Settings → Library and use it right away.
+    fn save_tgdb_key(&mut self, cx: &mut Context<Self>) {
+        let key = std::mem::take(&mut self.tgdb_key_draft).trim().to_string();
+        let path = self.data_dir.join("nano.toml");
+        let _ = crate::application::SettingsUseCase::update_and_save(
+            &self.config,
+            &path,
+            |cfg| cfg.thegamesdb.api_key = key.clone(),
+        );
+        let rawg = self.cfg().rawg.api_key;
+        cx.set_global(RawgClient::new(rawg).with_thegamesdb(key.clone()));
+        self.settings_state.tgdb_key = key.clone();
+        if key.is_empty() {
+            self.settings_state.status = "TheGamesDB key removed".into();
+        } else {
+            self.settings_state.status = "TheGamesDB key saved".into();
+            if self.cfg().auto_scan {
+                self.scan_missing(cx);
+            }
+        }
+        cx.notify();
+    }
+
     /// Save the RAWG key typed in Settings → Library and use it right away.
     fn save_rawg_key(&mut self, cx: &mut Context<Self>) {
         let key = std::mem::take(&mut self.rawg_key_draft).trim().to_string();
@@ -2050,7 +2101,8 @@ impl NanoShell {
             &path,
             |cfg| cfg.rawg.api_key = key.clone(),
         );
-        cx.set_global(RawgClient::new(key.clone()));
+        let tgdb = self.cfg().thegamesdb.api_key;
+        cx.set_global(RawgClient::new(key.clone()).with_thegamesdb(tgdb));
         self.settings_state.rawg_key = key.clone();
         if key.is_empty() {
             self.settings_state.status = "RAWG key removed. Covers and info are off".into();
@@ -2066,7 +2118,7 @@ impl NanoShell {
     /// Look up games that still have no cover or info (new games, or ones added before a RAWG
     /// key existed). Quiet when there is nothing to do or no key.
     pub(crate) fn scan_missing(&mut self, cx: &mut Context<Self>) {
-        if cx.global::<RawgClient>().api_key.trim().is_empty() {
+        if !cx.global::<RawgClient>().has_key() {
             return;
         }
         let ids: Vec<String> = self
@@ -2549,18 +2601,18 @@ impl NanoShell {
                     Err(e) => (original_id, format!("Serial not re-read ({e})")),
                 };
                 let _ = this.update(&mut app, |this, cx| {
-                    this.rom_manager_state.status = format!("{serial_note}. Looking up \"{title}\" on RAWG...");
+                    this.rom_manager_state.status = format!("{serial_note}. Looking up \"{title}\" online...");
                     this.after_library_change();
                     cx.notify();
                 });
-                let message = if igdb.api_key.trim().is_empty() {
-                    format!("{serial_note}. No RAWG key: add it in Settings → Library (free at rawg.io/apidocs)")
+                let message = if !igdb.has_key() {
+                    format!("{serial_note}. No lookup key: add TheGamesDB or RAWG in Settings → Library")
                 } else {
                     let mut igdb = igdb;
                     match crate::application::RomUseCase::enrich_with_rawg(&id, db, &mut igdb).await {
                         Ok(Some(m)) => match m.cover_note {
-                            None => format!("{serial_note}. Matched \"{}\" on RAWG, info and cover updated", m.title),
-                            Some(n) => format!("{serial_note}. Matched \"{}\" on RAWG, info updated but {n}", m.title),
+                            None => format!("{serial_note}. Matched \"{}\", info and cover updated", m.title),
+                            Some(n) => format!("{serial_note}. Matched \"{}\", info updated but {n}", m.title),
                         },
                         Ok(None) => format!("{serial_note}. No RAWG match for \"{title}\""),
                         Err(e) => format!("{serial_note}. {e}"),
@@ -2608,7 +2660,7 @@ impl NanoShell {
             return;
         }
         let igdb = cx.global::<RawgClient>().clone();
-        if igdb.api_key.trim().is_empty() {
+        if !igdb.has_key() {
             let msg = "Covers and info need a RAWG key: add it in Settings → Library (free at rawg.io/apidocs)";
             self.announce(msg);
             return;
@@ -2798,10 +2850,17 @@ impl NanoShell {
                                     self.keyboard_edit.map(|e| e.target),
                                     Some(KeyboardTarget::RawgKey)
                                 );
+                                let was_tgdb = matches!(
+                                    self.keyboard_edit.map(|e| e.target),
+                                    Some(KeyboardTarget::GamesDbKey)
+                                );
                                 self.keyboard_state = None;
                                 self.keyboard_edit = None;
                                 if was_key {
                                     self.save_rawg_key(cx);
+                                }
+                                if was_tgdb {
+                                    self.save_tgdb_key(cx);
                                 }
                                 if was_rawg {
                                     if let Some(q) = self.rawg_picker.as_ref().map(|p| p.query.clone()) {
@@ -2991,7 +3050,7 @@ impl NanoShell {
                 "right" => self.library_state.step(1, 0, self.library_cols),
                 "lb" | "pageup" => {
                     let i = self.library_state.filter_index();
-                    self.library_state.set_filter_index(i + 4);
+                    self.library_state.set_filter_index(i + 5);
                     self.refresh_library();
                 }
                 "rb" | "pagedown" => {
@@ -3310,6 +3369,11 @@ impl NanoShell {
                     }
                     "delete" if edit.target == KeyboardTarget::RawgKey => {
                         self.rawg_key_draft.clear();
+                        cx.notify();
+                        return;
+                    }
+                    "delete" if edit.target == KeyboardTarget::GamesDbKey => {
+                        self.tgdb_key_draft.clear();
                         cx.notify();
                         return;
                     }
@@ -3916,6 +3980,7 @@ impl Render for NanoShell {
                 Some(KeyboardTarget::CloudPassword) => ("Password", kb.text.clone()),
                 Some(KeyboardTarget::DiscordId) => ("Discord Application ID", self.discord_state.id.clone()),
                 Some(KeyboardTarget::RawgKey) => ("RAWG API key", self.rawg_key_draft.clone()),
+                Some(KeyboardTarget::GamesDbKey) => ("TheGamesDB API key", self.tgdb_key_draft.clone()),
                 None => ("Type", kb.text.clone()),
             };
             root = root.child(keyboard_view(kb, title, &text, &c, cx));
@@ -3963,8 +4028,8 @@ impl NanoShell {
     /// Search RAWG for a specific game so the user can pick the right entry manually.
     fn open_rawg_picker(&mut self, game: crate::core::models::Game, cx: &mut Context<Self>) {
         let client = cx.global::<RawgClient>().clone();
-        if client.api_key.trim().is_empty() {
-            self.announce("RAWG key missing: add it in Settings → Library");
+        if !client.has_key() {
+            self.announce("Add a TheGamesDB or RAWG key in Settings → Library");
             cx.notify();
             return;
         }
@@ -3996,8 +4061,8 @@ impl NanoShell {
         }
 
         let client = cx.global::<RawgClient>().clone();
-        if client.api_key.trim().is_empty() {
-            self.announce("RAWG key missing: add it in Settings → Library");
+        if !client.has_key() {
+            self.announce("Add a TheGamesDB or RAWG key in Settings → Library");
             cx.notify();
             return;
         }
@@ -4009,6 +4074,7 @@ impl NanoShell {
             .and_then(|plat| match plat.as_str() {
                 "ps2" => Some(8),
                 "psp" => Some(38),
+                "3ds" => Some(37),
                 _ => None,
             });
 
@@ -4141,7 +4207,7 @@ impl NanoShell {
                         Err(e) => cover_note = Some(format!("cover download failed: {e}")),
                     }
                 } else {
-                    cover_note = Some("no artwork URL on RAWG entry".to_string());
+                    cover_note = Some("no artwork URL on the match".to_string());
                 }
                 if let Some(ref b_img) = chosen.banner {
                     if let Ok(path) = crate::rom::rawg::download_banner_art(b_img, &game_id, &cache_dir).await {
@@ -4720,7 +4786,7 @@ impl NanoShell {
         let pad = 32.0 * s.min(1.5);
         let focused = self.focused.min(n.saturating_sub(1));
         let counts = self.library_state.counts;
-        let tab_counts = [counts[0], counts[4], counts[3]];
+        let tab_counts = [counts[0], counts[5], counts[4]];
 
         // Ribbon tabs (All / Recently played / Favorites) sit at the top right like the
         // Home / Library tabs on a Steam Deck, switched with LB / RB.
@@ -5184,7 +5250,7 @@ impl NanoShell {
         };
 
         // Filter chips, left aligned under the page title.
-        let labels = ["All Games", "PS2", "PSP", "Favorites", "Recently Played"];
+        let labels = ["All Games", "PS2", "PSP", "3DS", "Favorites", "Recently Played"];
         let mut tabs = div().flex().flex_wrap().items_center().gap_2();
         for (i, label) in labels.iter().enumerate() {
             tabs = tabs.child(
@@ -5506,7 +5572,8 @@ pub fn run() {
                 .rawg
                 .clone()
         };
-        cx.set_global(RawgClient::new(rawg_cfg.api_key));
+        let tgdb_key = config.lock().ok().map(|c| c.thegamesdb.api_key.clone()).unwrap_or_default();
+        cx.set_global(RawgClient::new(rawg_cfg.api_key).with_thegamesdb(tgdb_key));
         cx.spawn(|cx: &mut AsyncApp| {
             let app = (&*cx).clone();
             async move {

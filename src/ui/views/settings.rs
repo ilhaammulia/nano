@@ -69,6 +69,8 @@ pub enum SettingsAction {
     ToggleDownloadCovers,
     /// Type the RAWG API key (opens the on-screen keyboard).
     EditRawgKey,
+    /// Type the TheGamesDB API key.
+    EditGamesDbKey,
     /// Turn Discord Rich Presence on or off.
     ToggleDiscord,
     /// Check GitHub Releases for a newer Nano and install it if there is one.
@@ -116,6 +118,7 @@ pub struct SettingsState {
     pub discord_custom_id: String,
     /// The saved RAWG key (shown masked).
     pub rawg_key: String,
+    pub tgdb_key: String,
     pub status: String,
 }
 
@@ -151,6 +154,7 @@ impl SettingsState {
             discord_enabled: config.discord.is_on(),
             discord_custom_id: config.discord.client_id.trim().to_string(),
             rawg_key: config.rawg.api_key.trim().to_string(),
+            tgdb_key: config.thegamesdb.api_key.trim().to_string(),
             status: String::new(),
         }
     }
@@ -180,9 +184,13 @@ impl SettingsState {
                 let ppsspp = crate::emulator::installer::installed_exe("ppsspp")
                     .map(|p| p.display().to_string())
                     .unwrap_or_else(|| "Not set".into());
+                let citra = crate::emulator::installer::installed_exe("citra")
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| "Not set".into());
                 vec![
                     SettingsOption { label: "PCSX2 path".into(), value: pcsx2 },
                     SettingsOption { label: "PPSSPP path".into(), value: ppsspp },
+                    SettingsOption { label: "Citra path".into(), value: citra },
                 ]
             }
             SettingsCategory::Cloud => {
@@ -224,6 +232,7 @@ impl SettingsState {
                 },
             ],
             SettingsCategory::Library => vec![
+                SettingsOption { label: "TheGamesDB API key".into(), value: mask_key(&self.tgdb_key) },
                 SettingsOption { label: "RAWG API key".into(), value: mask_key(&self.rawg_key) },
                 SettingsOption { label: "Auto-scan on start".into(), value: if self.auto_scan { "On" } else { "Off" }.into() },
                 SettingsOption { label: "Download covers".into(), value: if self.download_covers { "On" } else { "Off" }.into() },
@@ -266,10 +275,11 @@ impl SettingsState {
             "Sign in" | "Change account" => Some(SettingsAction::OpenCloudLogin(None)),
             "Sync now" => Some(SettingsAction::SyncCloudNow),
             "Sign out" => Some(SettingsAction::SignOutCloud),
-            "PCSX2 path" | "PPSSPP path" => Some(SettingsAction::OpenEmulators),
+            "PCSX2 path" | "PPSSPP path" | "Citra path" => Some(SettingsAction::OpenEmulators),
             "Rich presence" => Some(SettingsAction::ToggleDiscord),
             "Custom application" => Some(SettingsAction::OpenDiscord),
             "RAWG API key" => Some(SettingsAction::EditRawgKey),
+            "TheGamesDB API key" => Some(SettingsAction::EditGamesDbKey),
             "Check for updates" => Some(SettingsAction::CheckForUpdates),
             _ => None,
         }
@@ -514,6 +524,7 @@ pub fn settings_view(
             let emu = match opt.label.as_str() {
                 "PCSX2 path" => Some("pcsx2"),
                 "PPSSPP path" => Some("ppsspp"),
+                "Citra path" => Some("citra"),
                 _ => None,
             };
             match emu {

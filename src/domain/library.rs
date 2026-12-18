@@ -9,6 +9,7 @@ pub enum LibraryFilter {
     All,
     PlayStation2,
     PSP,
+    Nintendo3DS,
     Favorites,
     RecentlyPlayed,
 }
@@ -33,8 +34,8 @@ pub struct LibraryState {
     pub games: Vec<Game>,
     /// Title search typed with the on-screen keyboard (empty = no search).
     pub query: String,
-    /// Games per filter, in tab order: All, PS2, PSP, Favorites, Recently Played.
-    pub counts: [usize; 5],
+    /// Games per filter, in tab order: All, PS2, PSP, 3DS, Favorites, Recently Played.
+    pub counts: [usize; 6],
 }
 
 impl LibraryState {
@@ -45,6 +46,7 @@ impl LibraryState {
             all.len(),
             all.iter().filter(|g| g.platform == "PS2").count(),
             all.iter().filter(|g| g.platform == "PSP").count(),
+            all.iter().filter(|g| g.platform == "3DS").count(),
             all.iter().filter(|g| g.is_favorite).count(),
             all.iter().filter(|g| g.last_played_at.is_some()).count(),
         ];
@@ -55,6 +57,7 @@ impl LibraryState {
         match self.filter {
             LibraryFilter::PlayStation2 => out.retain(|g| g.platform == "PS2"),
             LibraryFilter::PSP => out.retain(|g| g.platform == "PSP"),
+            LibraryFilter::Nintendo3DS => out.retain(|g| g.platform == "3DS"),
             LibraryFilter::Favorites => out.retain(|g| g.is_favorite),
             LibraryFilter::RecentlyPlayed => {
                 out.retain(|g| g.last_played_at.is_some());
@@ -106,8 +109,9 @@ impl LibraryState {
             LibraryFilter::All => 0,
             LibraryFilter::PlayStation2 => 1,
             LibraryFilter::PSP => 2,
-            LibraryFilter::Favorites => 3,
-            LibraryFilter::RecentlyPlayed => 4,
+            LibraryFilter::Nintendo3DS => 3,
+            LibraryFilter::Favorites => 4,
+            LibraryFilter::RecentlyPlayed => 5,
         }
     }
 
@@ -117,9 +121,10 @@ impl LibraryState {
             LibraryFilter::All,
             LibraryFilter::PlayStation2,
             LibraryFilter::PSP,
+            LibraryFilter::Nintendo3DS,
             LibraryFilter::Favorites,
             LibraryFilter::RecentlyPlayed,
-        ][index % 5];
+        ][index % 6];
         self.focused = 0;
     }
 
@@ -128,7 +133,8 @@ impl LibraryState {
         self.filter = match self.filter {
             LibraryFilter::All => LibraryFilter::PlayStation2,
             LibraryFilter::PlayStation2 => LibraryFilter::PSP,
-            LibraryFilter::PSP => LibraryFilter::Favorites,
+            LibraryFilter::PSP => LibraryFilter::Nintendo3DS,
+            LibraryFilter::Nintendo3DS => LibraryFilter::Favorites,
             LibraryFilter::Favorites => LibraryFilter::RecentlyPlayed,
             LibraryFilter::RecentlyPlayed => LibraryFilter::All,
         };

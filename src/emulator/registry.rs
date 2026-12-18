@@ -34,6 +34,16 @@ fn base_profiles() -> Vec<EmulatorEngine> {
             saves_dir: "saves/psp".into(),
             states_dir: "saves/psp/states".into(),
         },
+        EmulatorEngine {
+            id: "citra".into(),
+            name: "Citra".into(),
+            platform: "3DS".into(),
+            exe_path: crate::emulator::installer::default_exe_name("citra"),
+            version: None,
+            launch_args: "--fullscreen {rom_path}".into(),
+            saves_dir: "saves/3ds".into(),
+            states_dir: "saves/3ds/states".into(),
+        },
     ]
 }
 

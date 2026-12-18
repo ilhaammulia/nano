@@ -11,13 +11,16 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 /// Disc images Nano registers directly. A `.bin` is only registered when no cue sheet owns it.
-pub const DISC_EXTENSIONS: [&str; 6] = ["iso", "cso", "chd", "pbp", "cue", "bin"];
+pub const DISC_EXTENSIONS: [&str; 11] = ["iso", "cso", "chd", "pbp", "cue", "bin", "3ds", "cci", "cxi", "cia", "3dsx"];
+/// Nintendo 3DS game files (Citra). They are single files, so no disc scan is needed.
+pub const N3DS_EXTENSIONS: [&str; 5] = ["3ds", "cci", "cxi", "cia", "3dsx"];
 /// Archives whose disc images are unpacked and imported.
 pub const ARCHIVE_EXTENSIONS: [&str; 2] = ["zip", "7z"];
 /// Nano's own bundle format (a zip with manifest, ROM, saves and art).
 pub const BUNDLE_EXTENSIONS: [&str; 1] = ["nanopack"];
 /// Every file type the file picker offers and the importer accepts.
-pub const ROM_EXTENSIONS: [&str; 9] = ["iso", "cso", "chd", "pbp", "cue", "bin", "zip", "7z", "nanopack"];
+pub const ROM_EXTENSIONS: [&str; 14] =
+    ["iso", "cso", "chd", "pbp", "cue", "bin", "3ds", "cci", "cxi", "cia", "3dsx", "zip", "7z", "nanopack"];
 
 /// What the progress panel shows while a long job runs. Shared between the worker thread
 /// and the UI, which polls it every frame.
@@ -289,8 +292,11 @@ fn import_disc(file: &Path, conn: &rusqlite::Connection, data_dir: &Path, report
         report.already_present += 1;
         return;
     }
-    let (serial, platform) = match identify_disc(file) {
+    let is_3ds = has_ext(file, &N3DS_EXTENSIONS);
+    let identified = if is_3ds { None } else { identify_disc(file) };
+    let (serial, platform) = match identified {
         Some((serial, platform)) => (Some(serial), platform),
+        None if is_3ds => (None, "3DS"),
         None => {
             let serial = serial_from_filename(file);
             let platform = match serial.as_deref() {
@@ -332,7 +338,11 @@ fn import_disc(file: &Path, conn: &rusqlite::Connection, data_dir: &Path, report
         // Same serial from a second copy (other region or dump): keep both.
         id = format!("{id}-{}", short_hash(&rom_path));
     }
-    let emulator_id = if platform == "PSP" { "ppsspp" } else { "pcsx2" };
+    let emulator_id = match platform {
+        "PSP" => "ppsspp",
+        "3DS" => "citra",
+        _ => "pcsx2",
+    };
     let game = Game {
         id,
         igdb_id: None,
@@ -589,6 +599,23 @@ mod copy_tests {
 mod import_tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn imports_3ds_files_as_citra_games() {
+        let root = std::env::temp_dir().join(format!("nano-3ds-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let picks = root.join("picks");
+        std::fs::create_dir_all(&picks).unwrap();
+        std::fs::write(picks.join("Zelda.3ds"), b"rom").unwrap();
+        std::fs::write(picks.join("Mario.CIA"), b"rom").unwrap();
+        let conn = database::open(":memory:").unwrap();
+        let report = add_games_with(&[picks], &conn, &root.join("data"), |_, _, _| {});
+        assert_eq!(report.added, 2, "failed: {:?}", report.failed);
+        let games = database::load_games(&conn, None).unwrap();
+        assert!(games.iter().all(|g| g.platform == "3DS" && g.emulator_id == "citra"));
+        assert!(root.join("data/roms/3DS/Zelda.3ds").is_file());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn imports_cue_with_tracks_zip_contents_and_reports_unsupported_picks() {

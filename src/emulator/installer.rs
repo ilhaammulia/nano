@@ -150,6 +150,10 @@ pub fn default_exe_name(id: &str) -> String {
         ("pcsx2", _) => "pcsx2-qt",
         ("ppsspp", "windows") => "PPSSPPWindows64.exe",
         ("ppsspp", _) => "PPSSPPSDL",
+        // Citra is no longer published by its authors, so Nano cannot download it:
+        // point Nano at a copy you already have.
+        ("citra", "windows") => "citra-qt.exe",
+        ("citra", _) => "citra-qt",
         _ => "",
     }
     .to_string()
@@ -160,10 +164,25 @@ pub fn is_supported(id: &str) -> bool {
     source(id).is_some()
 }
 
+/// Program name of an emulator Nano cannot download but still launches once the user has
+/// copied it into `data/emulators/<id>/` (Citra: its authors no longer publish builds).
+fn manual_exe(id: &str) -> Option<&'static str> {
+    match (id, std::env::consts::OS) {
+        ("citra", "windows") => Some("citra-qt.exe"),
+        ("citra", _) => Some("citra-qt"),
+        _ => None,
+    }
+}
+
+/// True for an emulator the user has to supply, since there is nothing to download.
+pub fn is_manual(id: &str) -> bool {
+    source(id).is_none() && manual_exe(id).is_some()
+}
+
 /// Path to the installed exe, if the emulator is installed.
 pub fn installed_exe(id: &str) -> Option<PathBuf> {
-    let src = source(id)?;
-    find_file(&root()?.join(id), src.exe, 0)
+    let exe = source(id).map(|s| s.exe).or_else(|| manual_exe(id))?;
+    find_file(&root()?.join(id), exe, 0)
 }
 
 fn find_file(dir: &Path, suffix: &str, depth: usize) -> Option<PathBuf> {

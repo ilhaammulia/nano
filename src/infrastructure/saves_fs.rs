@@ -45,6 +45,34 @@ fn ppsspp_root() -> Option<PathBuf> {
     pick_dir(exe_dir.map(|d| d.join("memstick")), fb)
 }
 
+/// Citra's user folder: `user/` beside the program (portable), else the per-user folder.
+fn citra_root() -> Option<PathBuf> {
+    let exe_dir = installer::installed_exe("citra").and_then(|e| e.parent().map(Path::to_path_buf));
+    let h = home();
+    let mut fb = Vec::new();
+    if let Some(h) = &h {
+        fb.push(h.join("AppData").join("Roaming").join("Citra"));
+        fb.push(h.join(".local").join("share").join("citra-emu"));
+        fb.push(h.join("Library/Application Support/Citra"));
+    }
+    pick_dir(exe_dir.map(|d| d.join("user")), fb)
+}
+
+/// Where a 3DS game's save folders live: `sdmc/Nintendo 3DS/<id0>/<id1>/title/00040000`.
+/// The two id folders are random-looking; take the first pair that holds titles.
+fn citra_title_dir(root: &Path) -> Option<PathBuf> {
+    let base = root.join("sdmc").join("Nintendo 3DS");
+    for id0 in fs::read_dir(&base).ok()?.flatten().map(|e| e.path()).filter(|p| p.is_dir()) {
+        for id1 in fs::read_dir(&id0).ok()?.flatten().map(|e| e.path()).filter(|p| p.is_dir()) {
+            let t = id1.join("title").join("00040000");
+            if t.is_dir() {
+                return Some(t);
+            }
+        }
+    }
+    None
+}
+
 pub fn size_of(p: &Path) -> u64 {
     match fs::metadata(p) {
         Ok(m) if m.is_file() => m.len(),
@@ -106,6 +134,7 @@ struct Group {
 
 fn groups() -> Vec<Group> {
     let psp = ppsspp_root();
+    let citra = citra_root();
     vec![
         Group {
             kind: "ps2-memcards",
@@ -126,6 +155,16 @@ fn groups() -> Vec<Group> {
             kind: "psp-states",
             dir: psp.as_ref().map(|r| r.join("PSP").join("PPSSPP_STATE")),
             keep: |p| ext_is(p, &["ppst"]),
+        },
+        Group {
+            kind: "3ds-saves",
+            dir: citra.as_ref().and_then(|r| citra_title_dir(r)),
+            keep: |p| p.is_dir(),
+        },
+        Group {
+            kind: "3ds-states",
+            dir: citra.as_ref().map(|r| r.join("states")),
+            keep: |p| ext_is(p, &["cst"]),
         },
     ]
 }
@@ -164,6 +203,11 @@ pub fn target_dir(kind: &str) -> Option<PathBuf> {
         "ps2-states" => ("pcsx2", PathBuf::from("sstates")),
         "psp-saves" => ("ppsspp", PathBuf::from("memstick/PSP/SAVEDATA")),
         "psp-states" => ("ppsspp", PathBuf::from("memstick/PSP/PPSSPP_STATE")),
+        "3ds-saves" => (
+            "citra",
+            PathBuf::from("user/sdmc/Nintendo 3DS/00000000000000000000000000000000/00000000000000000000000000000000/title/00040000"),
+        ),
+        "3ds-states" => ("citra", PathBuf::from("user/states")),
         _ => return None,
     };
     let exe_dir = installer::installed_exe(id)?.parent()?.to_path_buf();

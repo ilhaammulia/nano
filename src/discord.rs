@@ -137,6 +137,7 @@ fn platform_name(platform: &str) -> String {
     match platform.to_uppercase().as_str() {
         "PS2" => "PlayStation 2".into(),
         "PSP" => "PlayStation Portable".into(),
+        "3DS" => "Nintendo 3DS".into(),
         _ => platform.to_string(),
     }
 }
@@ -145,6 +146,7 @@ fn emulator_name(platform: &str) -> &'static str {
     match platform.to_uppercase().as_str() {
         "PS2" => "PCSX2",
         "PSP" => "PPSSPP",
+        "3DS" => "Citra",
         _ => "Nano",
     }
 }

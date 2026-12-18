@@ -1,4 +1,5 @@
-//! RAWG.io game database client (https://rawg.io/apidocs).
+//! Game info client: TheGamesDB (https://api.thegamesdb.net) first, RAWG.io (https://rawg.io/apidocs)
+//! as the fallback. Both sit behind `RawgClient::search_games`.
 //! - Auth: one API key, passed as `?key=` (set `[rawg] api_key` in nano.toml)
 //! - Search: GET /api/games?search=..&platforms=15 (PS2) / 17 (PSP)
 //! - Summary comes from GET /api/games/{id}
@@ -11,6 +12,7 @@ use std::io::Write;
 use std::path::Path;
 
 const BASE: &str = "https://api.rawg.io/api";
+const TGDB: &str = "https://api.thegamesdb.net/v1";
 
 static DOWNLOAD_COVERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
@@ -29,6 +31,8 @@ pub fn download_covers() -> bool {
 pub struct RawgClient {
     /// RAWG API key (set in nano.toml)
     pub api_key: String,
+    /// TheGamesDB API key (optional). When set it is asked first.
+    pub tgdb_key: String,
     http: Client,
 }
 
@@ -36,12 +40,157 @@ impl RawgClient {
     pub fn new(api_key: String) -> Self {
         Self {
             api_key,
+            tgdb_key: String::new(),
             http: Client::builder()
                 .pool_max_idle_per_host(8)
                 .tcp_nodelay(true)
                 .build()
                 .unwrap_or_default(),
         }
+    }
+
+    /// Use TheGamesDB as the first source.
+    pub fn with_thegamesdb(mut self, key: String) -> Self {
+        self.tgdb_key = key.trim().to_string();
+        self
+    }
+
+    /// Is any lookup source set up?
+    pub fn has_key(&self) -> bool {
+        !self.api_key.trim().is_empty() || !self.tgdb_key.trim().is_empty()
+    }
+
+    async fn tgdb_get(&self, path: &str, query: &[(&str, String)]) -> Result<serde_json::Value, RawgError> {
+        let resp = self
+            .http
+            .get(format!("{TGDB}{path}"))
+            .query(&[("apikey", self.tgdb_key.as_str())])
+            .query(query)
+            .header("User-Agent", "Nano-Launcher")
+            .send()
+            .await
+            .map_err(RawgError::Http)?;
+        let status = resp.status();
+        let text = resp.text().await.map_err(RawgError::Http)?;
+        if !status.is_success() {
+            let hint = if status.as_u16() == 403 || status.as_u16() == 429 {
+                " (monthly limit reached or key refused)"
+            } else {
+                ""
+            };
+            return Err(RawgError::Api(format!("TheGamesDB said {status}{hint}")));
+        }
+        serde_json::from_str(&text).map_err(|e| RawgError::Json(e.to_string()))
+    }
+
+    /// Genre names by id. Fetched once per run (one request) and kept.
+    async fn tgdb_genres(&self) -> std::collections::HashMap<i64, String> {
+        static GENRES: std::sync::Mutex<Option<std::collections::HashMap<i64, String>>> = std::sync::Mutex::new(None);
+        if let Some(m) = GENRES.lock().ok().and_then(|g| g.clone()) {
+            return m;
+        }
+        let mut map = std::collections::HashMap::new();
+        if let Ok(v) = self.tgdb_get("/Genres", &[]).await {
+            if let Some(obj) = v.pointer("/data/genres").and_then(|g| g.as_object()) {
+                for (id, g) in obj {
+                    if let (Ok(id), Some(name)) = (id.parse::<i64>(), g.get("name").and_then(|n| n.as_str())) {
+                        map.insert(id, name.to_string());
+                    }
+                }
+            }
+        }
+        if !map.is_empty() {
+            if let Ok(mut g) = GENRES.lock() {
+                *g = Some(map.clone());
+            }
+        }
+        map
+    }
+
+    async fn tgdb_search_raw(&self, name: &str, platform: Option<u32>) -> Result<Vec<RawgGame>, RawgError> {
+        let mut q = vec![
+            ("name", name.to_string()),
+            ("fields", "overview,genres".to_string()),
+            ("include", "boxart".to_string()),
+        ];
+        if let Some(p) = platform {
+            q.push(("filter[platform]", p.to_string()));
+        }
+        let v = self.tgdb_get("/Games/ByGameName", &q).await?;
+        let genres = self.tgdb_genres().await;
+        let base = v.pointer("/include/boxart/base_url/medium").and_then(|b| b.as_str()).unwrap_or("").to_string();
+        let mut out = Vec::new();
+        for g in v.pointer("/data/games").and_then(|g| g.as_array()).into_iter().flatten().take(10) {
+            let Some(id) = g.get("id").and_then(|i| i.as_i64()) else { continue };
+            let cover = v
+                .pointer(&format!("/include/boxart/data/{id}"))
+                .and_then(|a| a.as_array())
+                .and_then(|a| a.iter().find(|b| b.get("side").and_then(|s| s.as_str()) == Some("front")))
+                .and_then(|b| b.get("filename").and_then(|f| f.as_str()))
+                .filter(|_| !base.is_empty())
+                .map(|f| RawgImage { url: format!("{base}{f}") });
+            let names: Vec<RawgGenre> = g
+                .get("genres")
+                .and_then(|x| x.as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|x| x.as_i64())
+                .filter_map(|x| genres.get(&x).cloned())
+                .map(|name| RawgGenre { name })
+                .collect();
+            out.push(RawgGame {
+                // Negative ids tell TheGamesDB entries from RAWG ones (previews are cached by id).
+                id: -(id as i32),
+                title: g.get("game_title").and_then(|t| t.as_str()).unwrap_or("").trim().to_string(),
+                summary: g
+                    .get("overview")
+                    .and_then(|o| o.as_str())
+                    .map(|o| o.replace("\r\n", "\n").trim().to_string())
+                    .filter(|o| !o.is_empty()),
+                genres: if names.is_empty() { None } else { Some(names) },
+                rating: None,
+                cover,
+                banner: None,
+                released: g.get("release_date").and_then(|d| d.as_str()).map(str::to_string),
+            });
+        }
+        // Entries with box art first (the order inside each group stays as sent).
+        out.sort_by_key(|g| g.cover.is_none());
+        Ok(out)
+    }
+
+    /// Search TheGamesDB. Platform ids come in IGDB style (8 PS2, 38 PSP, 37 3DS).
+    async fn tgdb_search(&self, name: &str, platform: Option<u32>) -> Result<Vec<RawgGame>, RawgError> {
+        let tgdb_platform = platform.and_then(|p| match p {
+            8 => Some(11),
+            38 => Some(13),
+            37 => Some(4912),
+            _ => None,
+        });
+        let mut games = Vec::new();
+        if tgdb_platform.is_some() {
+            games = self.tgdb_search_raw(name, tgdb_platform).await?;
+        }
+        if games.is_empty() {
+            games = self.tgdb_search_raw(name, None).await?;
+        }
+        // Wide art for the backdrop: one more request, for the best match only.
+        if let Some(first) = games.first_mut() {
+            let gid = (-first.id).to_string();
+            let q = [("games_id", gid.clone()), ("filter[type]", "fanart,screenshot".to_string())];
+            if let Ok(v) = self.tgdb_get("/Games/Images", &q).await {
+                let base = v.pointer("/data/base_url/large").and_then(|b| b.as_str()).unwrap_or("");
+                let list = v.pointer(&format!("/data/images/{gid}")).and_then(|a| a.as_array());
+                let pick = |kind: &str| {
+                    list.and_then(|l| l.iter().find(|i| i.get("type").and_then(|t| t.as_str()) == Some(kind)))
+                        .and_then(|i| i.get("filename").and_then(|f| f.as_str()))
+                };
+                if let Some(f) = pick("fanart").or_else(|| pick("screenshot")).filter(|_| !base.is_empty()) {
+                    first.banner = Some(RawgImage { url: format!("{base}{f}") });
+                }
+            }
+        }
+        Ok(games)
     }
 
     async fn get_json<T: for<'de> Deserialize<'de>>(
@@ -92,9 +241,36 @@ impl RawgClient {
         platform: Option<u32>,
     ) -> Result<Vec<RawgGame>, RawgError> {
         let name = clean_query(query);
+        if !self.tgdb_key.trim().is_empty() {
+            match self.tgdb_search(&name, platform).await {
+                Ok(mut found) if !found.is_empty() => {
+                    // TheGamesDB has no score: borrow it from RAWG's best match when a key is set.
+                    if !self.api_key.trim().is_empty() {
+                        let rp = platform.map(|p| match p { 8 => 15, 38 => 17, 37 => 8, o => o });
+                        let mut hits = self.search_raw(&name, rp).await.unwrap_or_default();
+                        if hits.is_empty() {
+                            hits = self.search_raw(&name, None).await.unwrap_or_default();
+                        }
+                        let score = hits.into_iter().find_map(|h| h.rating.filter(|r| *r > 0.0)).map(|r| r * 20.0);
+                        if let Some(first) = found.first_mut() {
+                            first.rating = score;
+                        }
+                    }
+                    return Ok(found);
+                }
+                // Nothing found or the lookup failed: RAWG gets a go when it has a key.
+                Ok(_) if self.api_key.trim().is_empty() => return Ok(Vec::new()),
+                Err(e) if self.api_key.trim().is_empty() => return Err(e),
+                _ => {}
+            }
+        }
+        if self.api_key.trim().is_empty() {
+            return Ok(Vec::new());
+        }
         let rawg_platform = platform.map(|p| match p {
             8 => 15,
             38 => 17,
+            37 => 8,
             other => other,
         });
         let mut hits = Vec::new();
@@ -412,6 +588,31 @@ mod tests {
         let g = RawgGame::from(hit);
         assert_eq!(g.release_year(), Some(2004));
         assert_eq!(g.rating, Some(80.0));
+    }
+
+    /// Live check against TheGamesDB. Run with `THEGAMESDB_API_KEY=... cargo test tgdb_live -- --ignored`.
+    #[tokio::test]
+    #[ignore]
+    async fn tgdb_live_finds_box_art_and_info() {
+        let key = std::env::var("THEGAMESDB_API_KEY").expect("set THEGAMESDB_API_KEY");
+        let mut c = RawgClient::new(String::new()).with_thegamesdb(key);
+        let games = c.search_games("God of War", Some(8)).await.unwrap();
+        let first = games.first().expect("a hit");
+        assert!(first.id < 0);
+        assert!(first.cover.as_ref().unwrap().url.starts_with("https://cdn.thegamesdb.net/"));
+        assert!(first.summary.is_some());
+        assert!(first.genres.as_ref().map_or(false, |g| !g.is_empty()));
+        assert_eq!(first.release_year(), Some(2005));
+        let psp = c.search_games("Daxter", Some(38)).await.unwrap();
+        assert!(!psp.is_empty());
+        println!("{} | {:?} | banner {:?}", first.title, first.genres, first.banner);
+    }
+
+    #[test]
+    fn has_key_needs_either_source() {
+        assert!(!RawgClient::new(String::new()).has_key());
+        assert!(RawgClient::new(String::new()).with_thegamesdb(" k ".into()).has_key());
+        assert!(RawgClient::new("r".into()).has_key());
     }
 
     #[test]

@@ -351,6 +351,7 @@ impl NanopackBundle {
         let platform_id = match platform.as_str() {
             "PS2" => Some(8),
             "PSP" => Some(38),
+            "3DS" => Some(37),
             _ => None,
         };
 

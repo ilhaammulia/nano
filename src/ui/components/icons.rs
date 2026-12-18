@@ -75,6 +75,7 @@ pub fn emulator_icon(id_or_platform: &str) -> Icon {
     match id_or_platform.to_lowercase().as_str() {
         "ppsspp" | "psp" => Icon::Handheld,
         "pcsx2" | "ps2" => Icon::Console,
+        "citra" | "3ds" => Icon::Handheld,
         _ => Icon::Gamepad,
     }
 }
@@ -83,6 +84,7 @@ pub fn emulator_icon(id_or_platform: &str) -> Icon {
 pub fn emulator_logo(id_or_platform: &str, size: f32) -> gpui_kit::Img {
     static PCSX2: OnceLock<Arc<Image>> = OnceLock::new();
     static PPSSPP: OnceLock<Arc<Image>> = OnceLock::new();
+    static CITRA: OnceLock<Arc<Image>> = OnceLock::new();
     let logo = match id_or_platform.to_lowercase().as_str() {
         "pcsx2" | "ps2" => PCSX2
             .get_or_init(|| {
@@ -96,6 +98,11 @@ pub fn emulator_logo(id_or_platform: &str, size: f32) -> gpui_kit::Img {
                     let svg = include_str!("../../../assets/emulators/ppsspp.svg").replace(";filter:url(#cvfj)", "");
                     Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes()))
                 }
+            })
+            .clone(),
+        "citra" | "3ds" => CITRA
+            .get_or_init(|| {
+                Arc::new(Image::from_bytes(ImageFormat::Png, include_bytes!("../../../assets/emulators/citra.png").to_vec()))
             })
             .clone(),
         _ => return img(image(Icon::Gamepad, "#FFFFFF")).size(px(size)).flex_none(),

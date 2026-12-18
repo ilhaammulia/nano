@@ -817,6 +817,7 @@ fn group_emulator(group: &SaveGroup) -> &str {
     }
     match group.saves.first().map(|s| s.kind) {
         Some(k) if k.starts_with("psp") => "ppsspp",
+        Some(k) if k.starts_with("3ds") => "citra",
         _ => "pcsx2",
     }
 }
