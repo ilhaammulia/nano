@@ -11,7 +11,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
-use std::io::{Cursor, Read, Write};
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 use zip::write::SimpleFileOptions;
@@ -118,7 +118,7 @@ fn add_dir(zip: &mut ZipWriter<Cursor<Vec<u8>>>, root: &Path, dir: &Path, opts: 
         } else {
             let rel = p.strip_prefix(root).unwrap_or(&p).to_string_lossy().replace('\\', "/");
             zip.start_file(rel, opts).map_err(zip_err)?;
-            zip.write_all(&fs::read(&p)?)?;
+            std::io::copy(&mut fs::File::open(&p)?, zip)?;
         }
     }
     Ok(())
@@ -144,7 +144,7 @@ pub fn pack_many(items: &[&SaveItem]) -> std::io::Result<(Vec<u8>, String)> {
             add_dir(&mut zip, &item.path, &item.path, opts)?;
         } else {
             zip.start_file(item.name.clone(), opts).map_err(zip_err)?;
-            zip.write_all(&fs::read(&item.path)?)?;
+            std::io::copy(&mut fs::File::open(&item.path)?, &mut zip)?;
         }
     }
     let bytes = zip.finish().map_err(zip_err)?.into_inner();
@@ -170,13 +170,12 @@ pub fn unpack(bytes: &[u8], dest: &Path, is_dir: bool) -> std::io::Result<()> {
         }
         // enclosed_name() rejects absolute paths and "..".
         let Some(rel) = entry.enclosed_name() else { continue };
-        let mut data = Vec::new();
-        entry.read_to_end(&mut data)?;
         let out = if is_dir { dest.join(rel) } else { dest.to_path_buf() };
         if let Some(parent) = out.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::write(out, data)?;
+        // Stream to disk: a save state can be tens of MB.
+        std::io::copy(&mut entry, &mut fs::File::create(out)?)?;
     }
     Ok(())
 }
