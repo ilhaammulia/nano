@@ -1,13 +1,8 @@
-//! Shared button helpers that take their colors from the Nano theme.
-//! Backed by `gpui-kit`'s `Button` primitive with Nano's flat design:
-//! surfaces and 1px borders instead of shadows. The primary action is a
-//! solid accent fill, secondary actions are outlined, and the focused item gets a bright
-//! 3px focus ring. Corners are a boxy 4px.
+//! Nano's flat button primitives built on `Stateful<Div>` to avoid the double-hover
+//! panic in `gpui-base 1.0.0` + `gpui-component 1.0.0` (`hover style already set`).
 
-use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
-use gpui_kit::component::FocusableExt as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{div, px, rgba, App, FontWeight, Hsla, Rgba, SharedString};
+use gpui_kit::{div, px, rgba, App, Div, FontWeight, Rgba, SharedString, Stateful};
 
 type Colors = crate::ui::theme::SemanticColorTokens;
 
@@ -27,27 +22,15 @@ pub fn alpha(color: &str, a: &str) -> String {
     format!("{}{}", &color[..color.len().min(7)], a)
 }
 
-fn custom_variant(bg: &str, fg: &str, hover_bg: &str, hover_fg: &str, cx: &App) -> ButtonCustomVariant {
-    let bg: Hsla = hex(bg).into();
-    let fg: Hsla = hex(fg).into();
-    let hover_bg: Hsla = hex(hover_bg).into();
-    let hover_fg: Hsla = hex(hover_fg).into();
-    ButtonCustomVariant::new(cx)
-        .color(bg)
-        .foreground(fg)
-        .hover(hover_bg)
-        .hover_foreground(hover_fg)
-        .active(hover_bg)
-}
-
 /// Solid accent fill with a faint light border (the main call to action).
-fn solid(id: impl Into<gpui_kit::ElementId>, c: &Colors, cx: &App) -> Button {
+fn solid(id: impl Into<gpui_kit::ElementId>, c: &Colors) -> Stateful<Div> {
     let hover = crate::ui::mix(&c.accent_primary, "#FFFFFF", 0.12);
     let fg = c.on_fill(&c.accent_primary);
-    Button::new(id)
-        .custom(custom_variant(&c.accent_primary, &fg, &hover, &fg, cx))
-        .tab_stop(false)
-        .focus_ring(false)
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
         .rounded(px(4.))
         .bg(hex(&c.accent_primary))
         .border_1()
@@ -55,6 +38,7 @@ fn solid(id: impl Into<gpui_kit::ElementId>, c: &Colors, cx: &App) -> Button {
         .text_color(hex(&fg))
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
+        .hover(move |s| s.bg(hex(&hover)).text_color(hex(&fg)))
 }
 
 /// The big call-to-action button (Play), accent colored.
@@ -62,10 +46,10 @@ pub fn primary_button(
     id: impl Into<gpui_kit::ElementId>,
     label: impl Into<SharedString>,
     c: &Colors,
-    cx: &App,
-) -> Button {
+    _cx: &App,
+) -> Stateful<Div> {
     let fg = c.on_fill(&c.accent_primary);
-    solid(id, c, cx)
+    solid(id, c)
         .h(px(48.))
         .px_6()
         .child(
@@ -83,11 +67,11 @@ pub fn pill_button(
     label: impl Into<SharedString>,
     selected: bool,
     c: &Colors,
-    cx: &App,
-) -> Button {
+    _cx: &App,
+) -> Stateful<Div> {
     if selected {
         let fg = c.on_fill(&c.accent_primary);
-        return solid(id, c, cx)
+        return solid(id, c)
             .h(px(40.))
             .px_4()
             .child(
@@ -99,19 +83,23 @@ pub fn pill_button(
             );
     }
     let transparent = alpha(&c.bg_base, "00");
-    Button::new(id)
-        .custom(custom_variant(&transparent, &c.text_primary, &c.bg_elevated, &c.text_primary, cx))
-        .tab_stop(false)
-        .focus_ring(false)
+    let hover_bg = c.bg_elevated.clone();
+    let fg = c.text_primary.clone();
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
         .h(px(40.))
         .px_4()
         .rounded(px(4.))
         .bg(hex(&transparent))
         .border_1()
         .border_color(hex(&c.line()))
-        .text_color(hex(&c.text_primary))
+        .text_color(hex(&fg))
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
+        .hover(move |s| s.bg(hex(&hover_bg)).text_color(hex(&fg)))
         .child(
             div()
                 .text_size(gpui_kit::rems(18. / 16.))
@@ -126,14 +114,16 @@ pub fn tab_button(
     label: impl Into<SharedString>,
     active: bool,
     c: &Colors,
-    cx: &App,
-) -> Button {
+    _cx: &App,
+) -> Stateful<Div> {
     let transparent = alpha(&c.bg_base, "00");
     let fg = if active { &c.text_primary } else { &c.text_muted };
-    Button::new(id)
-        .custom(custom_variant(&transparent, fg, &transparent, &c.text_primary, cx))
-        .tab_stop(false)
-        .focus_ring(false)
+    let hover_fg = c.text_primary.clone();
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
         .h(px(40.))
         .px_3()
         .bg(hex(&transparent))
@@ -142,6 +132,7 @@ pub fn tab_button(
         .text_color(hex(fg))
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
+        .hover(move |s| s.text_color(hex(&hover_fg)))
         .child(
             div()
                 .text_size(gpui_kit::rems(18. / 16.))
@@ -158,7 +149,7 @@ pub fn nano_button(
     active: bool,
     c: &Colors,
     cx: &App,
-) -> Button {
+) -> Stateful<Div> {
     pill_button(id, label, active, c, cx)
 }
 
@@ -188,31 +179,33 @@ pub fn row_button(
     detail: impl Into<SharedString>,
     focused: bool,
     c: &Colors,
-    cx: &App,
-) -> Button {
+    _cx: &App,
+) -> Stateful<Div> {
     let pop = if focused { crate::ui::components::motion::focus_pop(scope, index, 150) } else { 1.0 };
     let focused_bg = crate::ui::mix(&c.bg_elevated, &c.accent_primary, 0.18 + 0.22 * (1.0 - pop));
     let bg = if focused { &focused_bg } else { &c.bg_surface };
-    let hover_bg = if focused { &focused_bg } else { &c.bg_elevated };
+    let hover_bg = if focused { focused_bg.clone() } else { c.bg_elevated.clone() };
+    let fg = c.text_primary.clone();
     let raw_detail = crate::ui::components::busy::dots(&detail.into().to_string());
     let shown_detail = shorten_middle(&raw_detail, 48);
     let transparent = alpha(&c.bg_base, "00");
-    Button::new(id)
-        .custom(custom_variant(bg, &c.text_primary, hover_bg, &c.text_primary, cx))
-        .tab_stop(false)
-        .focus_ring(false)
+    div()
+        .id(id)
         .relative()
         .left(px(if focused { (1.0 - pop) * 10.0 } else { 0.0 }))
         .w_full()
         .h(px(64.))
         .px_4()
+        .flex()
+        .items_center()
         .rounded(px(4.))
         .bg(hex(bg))
         .border_3()
         .border_color(if focused { hex(&c.focus_ring) } else { hex(&transparent) })
         .when(focused, |d| d.shadow_md())
-        .text_color(hex(&c.text_primary))
+        .text_color(hex(&fg))
         .cursor_pointer()
+        .hover(move |s| s.bg(hex(&hover_bg)).text_color(hex(&fg)))
         .child(
             div()
                 .w_full()
@@ -262,7 +255,7 @@ pub fn chip_tab(
     active: bool,
     solid: bool,
     c: &Colors,
-) -> Button {
+) -> Stateful<Div> {
     let transparent = alpha(&c.bg_base, "00");
     let (bg, fg) = if active && solid {
         (hex(&c.text_primary), hex(&c.on_fill(&c.text_primary)))
@@ -272,10 +265,11 @@ pub fn chip_tab(
         (hex(&transparent), hex(&c.text_secondary))
     };
     let hover = c.text_primary.clone();
-    Button::new(id)
-        .tab_stop(false)
-        .focus_ring(false)
-        .ghost()
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
         .h(px(48.))
         .px_5()
         .rounded(px(24.))
