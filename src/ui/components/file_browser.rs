@@ -115,13 +115,30 @@ fn scan_dir(dir: &Path) -> Vec<FileEntry> {
     let mut entries: Vec<FileEntry> = Vec::new();
 
     // Add ".." entry when not at root.
-    if dir.parent().map_or(false, |p| p != dir) {
-        entries.push(FileEntry {
-            path: dir.parent().unwrap().to_path_buf(),
-            name: "..".to_string(),
-            is_dir: true,
-            is_game: false,
-        });
+    if let Some(parent) = dir.parent() {
+        if parent != dir {
+            entries.push(FileEntry {
+                path: parent.to_path_buf(),
+                name: "..".to_string(),
+                is_dir: true,
+                is_game: false,
+            });
+        }
+    }
+
+    #[cfg(windows)]
+    if dir.parent().is_none() {
+        for letter in b'A'..=b'Z' {
+            let root = PathBuf::from(format!("{}:\\", letter as char));
+            if root.exists() && root != dir {
+                entries.push(FileEntry {
+                    path: root.clone(),
+                    name: format!("{}:\\", letter as char),
+                    is_dir: true,
+                    is_game: false,
+                });
+            }
+        }
     }
 
     let dir_entries: Vec<_> = fs::read_dir(dir)
@@ -226,19 +243,53 @@ pub fn file_browser_view(
 
     let empty = state.entries.is_empty();
 
+    let can_go_up = state.current_dir.parent().is_some_and(|p| p != state.current_dir);
     let path_bar = div()
         .id("fb-path")
         .w_full()
-        .h(px(40.))
+        .h(px(48.))
         .flex()
         .items_center()
+        .justify_between()
+        .gap_3()
         .px_4()
+        .mb_3()
+        .rounded(px(6.))
         .bg(hex(&c.bg_surface))
-        .border_b_1()
+        .border_1()
         .border_color(hex(&c.line()))
-        .text_size(gpui_kit::rems(20. / 16.))
-        .text_color(hex(&c.text_primary))
-        .child(state.current_dir.display().to_string());
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis()
+                .text_size(gpui_kit::rems(20. / 16.))
+                .text_color(hex(&c.text_primary))
+                .child(state.current_dir.display().to_string()),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .when(can_go_up, |d| {
+                    d.child(
+                        crate::ui::components::buttons::pill_button("fb-up", "Up (..)", false, c, cx)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.file_browser_state.go_up();
+                                cx.notify();
+                            })),
+                    )
+                })
+                .child(
+                    crate::ui::components::buttons::pill_button("fb-drives", "Drives", false, c, cx)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.file_browser_state.pick_root();
+                            cx.notify();
+                        })),
+                ),
+        );
 
     let list = if empty {
         div()

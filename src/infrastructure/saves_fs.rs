@@ -170,8 +170,15 @@ pub fn target_dir(kind: &str) -> Option<PathBuf> {
     Some(exe_dir.join(sub))
 }
 
+/// Whether a save item should be bundled together with other items of the same kind
+/// (currently PCSX2 memory cards `.ps2` / `.mc2`).
+pub fn is_combined_ps2_memcard(item: &SaveItem) -> bool {
+    item.kind == "ps2-memcards" && !item.is_dir && ext_is(&item.path, &["ps2", "mc2"])
+}
+
 /// Every save Nano can find, grouped per game. Games without saves are left out;
-/// every save that matches no registered game forms one trailing group with `game: None`.
+/// combined PCSX2 `.ps2` memory cards form one shared group; every save that matches
+/// no registered game forms one trailing group with `game: None`.
 pub fn scan_groups(games: &[Game]) -> Vec<SaveGroup> {
     let mut all_items: Vec<SaveItem> = Vec::new();
     for g in &groups() {
@@ -188,7 +195,27 @@ pub fn scan_groups(games: &[Game]) -> Vec<SaveGroup> {
                 path: p,
                 game_id: None,
             };
-            for game in games {
+            if is_combined_ps2_memcard(&item) {
+                item.game_id = Some("pcsx2-shared".to_string());
+                all_items.push(item);
+                continue;
+            }
+            let save_serial = crate::domain::save::extract_serial_norm(&item.name);
+            let serial_candidates: Vec<&Game> = save_serial
+                .as_ref()
+                .map(|serial| {
+                    games
+                        .iter()
+                        .filter(|g| crate::domain::save::extract_serial_norm(&g.id).as_ref() == Some(serial))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let candidates = if serial_candidates.is_empty() {
+                games.iter().collect::<Vec<_>>()
+            } else {
+                serial_candidates
+            };
+            for game in candidates {
                 if matches_game(&item.name, game) {
                     item.game_id = Some(game.id.clone());
                     break;
@@ -215,6 +242,21 @@ pub fn scan_groups(games: &[Game]) -> Vec<SaveGroup> {
             });
         }
     }
+
+    let mut shared_ps2: Vec<SaveItem> = Vec::new();
+    for (i, item) in all_items.iter().enumerate() {
+        if !matched[i] && item.game_id.as_deref() == Some("pcsx2-shared") {
+            matched[i] = true;
+            shared_ps2.push(item.clone());
+        }
+    }
+    if !shared_ps2.is_empty() {
+        out.push(SaveGroup {
+            game: None,
+            saves: shared_ps2,
+        });
+    }
+
     let other: Vec<SaveItem> = all_items
         .into_iter()
         .enumerate()

@@ -127,16 +127,25 @@ fn add_dir(zip: &mut ZipWriter<Cursor<Vec<u8>>>, root: &Path, dir: &Path, opts: 
 /// Pack a save into a zip that is byte-identical for identical content, so its hash is a
 /// reliable "did this change" signal on every device.
 pub fn pack(item: &SaveItem) -> std::io::Result<(Vec<u8>, String)> {
+    pack_many(&[item])
+}
+
+/// Pack multiple save items (such as all PCSX2 `.ps2` memory cards) into one deterministic zip.
+pub fn pack_many(items: &[&SaveItem]) -> std::io::Result<(Vec<u8>, String)> {
     let opts = SimpleFileOptions::default()
         .compression_method(CompressionMethod::Stored)
         .last_modified_time(zip::DateTime::default())
         .unix_permissions(0o644);
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-    if item.is_dir {
-        add_dir(&mut zip, &item.path, &item.path, opts)?;
-    } else {
-        zip.start_file(item.name.clone(), opts).map_err(zip_err)?;
-        zip.write_all(&fs::read(&item.path)?)?;
+    let mut sorted: Vec<&SaveItem> = items.to_vec();
+    sorted.sort_by(|a, b| a.name.cmp(&b.name));
+    for item in sorted {
+        if item.is_dir {
+            add_dir(&mut zip, &item.path, &item.path, opts)?;
+        } else {
+            zip.start_file(item.name.clone(), opts).map_err(zip_err)?;
+            zip.write_all(&fs::read(&item.path)?)?;
+        }
     }
     let bytes = zip.finish().map_err(zip_err)?.into_inner();
     let hash = hex(&Sha256::digest(&bytes));

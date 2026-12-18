@@ -238,6 +238,8 @@ struct RawgPickerState {
     query_dirty: bool,
     search_seq: u64,
     results: Vec<crate::rom::rawg::RawgGame>,
+    /// Cached preview paths keyed by `RawgGame.id` as they finish downloading.
+    thumbs: std::collections::HashMap<i32, PathBuf>,
     focused: usize,
     loading: bool,
     status: String,
@@ -808,6 +810,19 @@ impl NanoShell {
             0 => self.fix_match_game(game, cx),
             1 => self.open_rawg_picker(game, cx),
             2 => {
+                let target = std::path::Path::new(&game.rom_path);
+                let folder = target
+                    .parent()
+                    .filter(|p| p.exists())
+                    .map(std::path::Path::to_path_buf)
+                    .unwrap_or_else(|| target.to_path_buf());
+                if let Err(e) = crate::infrastructure::saves_fs::open_folder(&folder) {
+                    self.notice = format!("Could not open folder: {e}");
+                } else {
+                    self.notice = format!("Opened {}", folder.display());
+                }
+            }
+            3 => {
                 if self.current_game.as_ref().map(|g| g.id.as_str()) == Some(game.id.as_str()) {
                     self.hub_toggle_favorite(cx);
                 } else if let Some(idx) = self.games.iter().position(|g| g.id == game.id) {
@@ -815,7 +830,7 @@ impl NanoShell {
                     self.toggle_favorite();
                 }
             }
-            3 => {
+            4 => {
                 self.remove_game(game, cx);
                 if self.nav.current() == Some(&View::GameHub) {
                     self.nav.pop();
@@ -1344,10 +1359,25 @@ impl NanoShell {
     fn is_animating(&self) -> bool {
         self.is_busy()
             || self.notifications.iter().any(|n| n.kind != components::NotificationKind::Error)
+            || self.notice_is_fresh()
             || self.launch_zoom_running()
             || self.quick_menu_running()
             || self.view_fade_running()
             || crate::ui::components::motion::focus_anim_running()
+    }
+
+    /// True while the fallback status notice (`self.notice`) is still within its 6s window.
+    fn notice_is_fresh(&self) -> bool {
+        !self.notice.is_empty()
+            && self
+                .notice_seen
+                .as_ref()
+                .map(|(t, at)| {
+                    t == &self.notice
+                        && std::time::Instant::now().duration_since(*at)
+                            < std::time::Duration::from_secs(6)
+                })
+                .unwrap_or(false)
     }
 
     /// True for the first 140 ms after the screen changes, while the new screen fades in.
@@ -1576,7 +1606,12 @@ impl NanoShell {
     fn login_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
         let key = ev.keystroke.key.as_str();
         let m = &ev.keystroke.modifiers;
-        // X opens the on-screen keyboard for the focused text field.
+        // X opens the on-screen keyboard for the focused text field; Y toggles password visibility.
+        if key == "y" && self.cloud_login_state.focused == 2 {
+            self.cloud_login_state.reveal_password = !self.cloud_login_state.reveal_password;
+            cx.notify();
+            return;
+        }
         if key == "x" && self.cloud_login_state.focused < 3 {
             let target = match self.cloud_login_state.focused {
                 0 => KeyboardTarget::CloudServer,
@@ -1754,6 +1789,16 @@ impl NanoShell {
         cx: &mut Context<Self>,
     ) {
         if card >= self.saves_state.card_count() {
+            return;
+        }
+        if pos.is_some()
+            && self
+                .saves_state
+                .menu
+                .as_ref()
+                .is_some_and(|m| m.card == card && m.pos.is_some())
+        {
+            self.close_save_menu(cx);
             return;
         }
         cx.global::<AudioPlayer>().play_modal(true);
@@ -2545,6 +2590,10 @@ impl NanoShell {
             Some(View::CloudLogin) => match key {
                 "up" => self.cloud_login_state.move_focus(-1),
                 "down" | "tab" => self.cloud_login_state.move_focus(1),
+                "y" if self.cloud_login_state.focused == 2 => {
+                    self.cloud_login_state.reveal_password =
+                        !self.cloud_login_state.reveal_password;
+                }
                 "x" if self.cloud_login_state.focused < 3 => {
                     let target = match self.cloud_login_state.focused {
                         0 => KeyboardTarget::CloudServer,
@@ -2639,6 +2688,11 @@ impl NanoShell {
                 "start" => self.file_browser_add(cx),
                 "x" => self.file_browser_state.select_all_games(),
                 "y" => self.file_browser_state.toggle_select(),
+                "backspace" => {
+                    if !self.file_browser_state.go_up() {
+                        let _ = self.nav.pop();
+                    }
+                }
                 "escape" | "menu" => { let _ = self.nav.pop(); }
                 _ => return,
             },
@@ -3017,12 +3071,11 @@ impl NanoShell {
 
     fn quit_from_game_menu(&mut self, cx: &mut Context<Self>) {
         self.in_game_menu = None;
-        self.stop_emulator();
+        self.stop_emulator_without_reopen();
         cx.notify();
     }
 
-    /// Stop the running emulator and return to the shell (same as the exit chord).
-    pub(crate) fn stop_emulator(&mut self) {
+    fn stop_emulator_inner(&mut self, reopen_nano: bool) {
         if let Some(mut handle) = self.launch_handle.take() {
             handle.terminate();
             thread::spawn(move || {
@@ -3030,8 +3083,27 @@ impl NanoShell {
             });
         }
         self.finish_play_session();
-        self.end_play();
+        if reopen_nano {
+            self.end_play();
+        } else {
+            self.launching = None;
+            self.launch_started = None;
+            self.pending_launch = None;
+            if let Some(flag) = self.watch_flag.take() {
+                flag.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
+            self.presence.clear();
+        }
         self.start_cloud_sync(3, None);
+    }
+
+    fn stop_emulator_without_reopen(&mut self) {
+        self.stop_emulator_inner(false);
+    }
+
+    /// Stop the running emulator and return to the shell (same as the exit chord).
+    pub(crate) fn stop_emulator(&mut self) {
+        self.stop_emulator_inner(true);
     }
 
     /// The game just stopped: add the session length to its play time, stamp the exit
@@ -3119,15 +3191,15 @@ impl Render for NanoShell {
             }
             self.last_view = view_now;
         }
-        // New screens fade in and drift up ~14 px into place.
+        // New screens fade in and drift up ~10 px into place (Switch/PS5 crisp cadence).
         let (body_opacity, body_lift) = match self.view_shown_at {
             Some(start) if !crate::ui::components::busy::reduce_motion() => {
-                let t = (crate::ui::components::busy::anim_ms().saturating_sub(start) as f32 / 160.0).clamp(0.0, 1.0);
+                let t = (crate::ui::components::busy::anim_ms().saturating_sub(start) as f32 / 140.0).clamp(0.0, 1.0);
                 if t >= 1.0 {
                     self.view_shown_at = None;
                 }
                 let eased = 1.0 - (1.0 - t) * (1.0 - t);
-                (0.35 + 0.65 * eased, (1.0 - eased) * 14.0)
+                (0.45 + 0.55 * eased, (1.0 - eased) * 10.0)
             }
             Some(_) => {
                 self.view_shown_at = None;
@@ -3165,18 +3237,18 @@ impl Render for NanoShell {
             None => div().into_any_element(),
         };
 
-        // Per-screen controller hints shown in the bottom action bar.
+        // Per-screen controller hints shown in the bottom action bar (SteamOS/PS5 style).
         let hints: &[(&str, &str)] = match self.nav.current() {
-            Some(View::Home) => &[("≡", "Menu"), ("X", "Library"), ("Y", "Favorite"), ("LB RB", "Tabs"), ("A", "Select")],
-            Some(View::GameHub) => &[("A", "Select"), ("B", "Back")],
+            Some(View::Home) => &[("≡", "Quick Menu"), ("X", "Library"), ("Y", "Favorite"), ("LB RB", "Tabs"), ("A", "Launch")],
+            Some(View::GameHub) => &[("A", "Play / Select"), ("B", "Back")],
             Some(View::Library) => &[("LB RB", "Filter"), ("X", "Search"), ("Y", "Sort"), ("A", "Open"), ("B", "Back")],
-            Some(View::QuickMenu) => &[("↑ ↓", "Move"), ("A", "Select"), ("B", "Back")],
-            Some(View::Settings) => &[("↑ ↓", "Move"), ("← →", "In / Out"), ("A", "Select"), ("B", "Back")],
-            Some(View::Emulators) => &[("↑ ↓", "Move"), ("A", "Select"), ("B", "Back")],
-            Some(View::Saves) => &[("↑ ↓ ← →", "Move"), ("A / Y", "Save options"), ("B", "Back")],
-            Some(View::RomManager) => &[("↑ ↓", "Move"), ("← →", "Pane"), ("LB RB", "Filter"), ("A", "Select"), ("B", "Back")],
+            Some(View::QuickMenu) => &[("↑ ↓", "Move"), ("A", "Select"), ("B", "Close")],
+            Some(View::Settings) => &[("↑ ↓", "Move"), ("← →", "Pane"), ("A", "Change"), ("B", "Back")],
+            Some(View::Emulators) => &[("↑ ↓", "Move"), ("A", "Install / Use"), ("B", "Back")],
+            Some(View::Saves) => &[("↑ ↓ ← →", "Move"), ("A / Y", "Options"), ("B", "Back")],
+            Some(View::RomManager) => &[("↑ ↓", "Move"), ("← →", "Pane"), ("LB RB", "Filter"), ("A", "Run"), ("B", "Back")],
             Some(View::FileBrowser) => &[("↑ ↓", "Move"), ("A", "Pick"), ("Start", "Add"), ("X", "All"), ("Y", "Select"), ("B", "Back")],
-            Some(View::CloudLogin) | Some(View::Discord) => &[("↑ ↓", "Move"), ("X", "Keyboard"), ("A", "Select"), ("B", "Back")],
+            Some(View::CloudLogin) | Some(View::Discord) => &[("↑ ↓", "Move"), ("X", "Keyboard"), ("A", "Confirm"), ("B", "Back")],
             None => &[],
         };
         // Show the glyphs of the connected controller (PlayStation, Nintendo, Xbox).
@@ -3426,6 +3498,7 @@ impl NanoShell {
             query_dirty: false,
             search_seq: 0,
             results: Vec::new(),
+            thumbs: std::collections::HashMap::new(),
             focused: 0,
             loading: true,
             status: format!("Searching RAWG for \"{}\"...", query),
@@ -3476,11 +3549,24 @@ impl NanoShell {
         cx.notify();
 
         let search_query = query.clone();
+        let cache_dir = self.data_dir.join("cache").join("media");
         cx.spawn(move |this: WeakEntity<NanoShell>, cx: &mut AsyncApp| {
             let mut app = (&*cx).clone();
             async move {
                 let mut client = client;
                 let res = client.search_games(&search_query, platform_id).await;
+                let hits_for_thumbs: Vec<(i32, crate::rom::rawg::RawgImage)> = match &res {
+                    Ok(list) => list
+                        .iter()
+                        .filter_map(|g| {
+                            g.cover
+                                .clone()
+                                .or_else(|| g.banner.clone())
+                                .map(|img| (g.id, img))
+                        })
+                        .collect(),
+                    Err(_) => Vec::new(),
+                };
                 let _ = this.update(&mut app, |this, cx| {
                     if let Some(picker) = this.rawg_picker.as_mut() {
                         if picker.search_seq != seq {
@@ -3488,6 +3574,7 @@ impl NanoShell {
                         }
                         picker.loading = false;
                         picker.focused = 0;
+                        picker.thumbs.clear();
                         match res {
                             Ok(list) if list.is_empty() => {
                                 picker.results.clear();
@@ -3508,6 +3595,29 @@ impl NanoShell {
                     }
                     cx.notify();
                 });
+
+                for (rawg_id, img) in hits_for_thumbs {
+                    if let Some(path) =
+                        crate::rom::rawg::download_preview_thumb(&img, rawg_id, &cache_dir).await
+                    {
+                        let still_valid = this
+                            .update(&mut app, |this, cx| {
+                                let Some(picker) = this.rawg_picker.as_mut() else {
+                                    return false;
+                                };
+                                if picker.search_seq != seq {
+                                    return false;
+                                }
+                                picker.thumbs.insert(rawg_id, path);
+                                cx.notify();
+                                true
+                            })
+                            .unwrap_or(false);
+                        if !still_valid {
+                            break;
+                        }
+                    }
+                }
             }
         })
         .detach();
@@ -3679,6 +3789,40 @@ impl NanoShell {
 
                 let target_game = picker.game.clone();
                 let chosen_hit = hit.clone();
+                let thumb_path = picker
+                    .thumbs
+                    .get(&hit.id)
+                    .filter(|p| p.is_file())
+                    .cloned();
+                let fallback_monogram = crate::ui::components::game_card::monogram(&hit.title);
+                let thumb_cell = div()
+                    .w(px(72.))
+                    .h(px(48.))
+                    .flex_none()
+                    .rounded(px(4.))
+                    .overflow_hidden()
+                    .bg(hex(&c.bg_elevated))
+                    .border_1()
+                    .border_color(if selected {
+                        hex(&c.focus_ring)
+                    } else {
+                        hex(&c.line())
+                    })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(match thumb_path {
+                        Some(path) => img(path)
+                            .size_full()
+                            .object_fit(gpui_kit::ObjectFit::Cover)
+                            .into_any_element(),
+                        None => div()
+                            .text_xs()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(hex(&c.text_muted))
+                            .child(gpui_kit::SharedString::from(fallback_monogram))
+                            .into_any_element(),
+                    });
 
                 rows = rows.child(
                     div()
@@ -3694,6 +3838,7 @@ impl NanoShell {
                         .items_center()
                         .justify_between()
                         .gap_3()
+                        .child(thumb_cell)
                         .child(
                             div()
                                 .flex()

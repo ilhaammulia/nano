@@ -13,9 +13,10 @@ use gpui_kit::{div, img, px, Context, FontWeight, ObjectFit, SharedString};
 pub const HUB_ACTIONS: usize = 4;
 
 /// Menu items shown when opening the Game Options submenu under Saves & Cloud.
-pub const HUB_CONTEXT_ITEMS: [&str; 4] = [
+pub const HUB_CONTEXT_ITEMS: [&str; 5] = [
     "Update info & cover",
     "Choose metadata from RAWG",
+    "Find game in folder",
     "Favorite / unfavorite",
     "Remove from library",
 ];
@@ -102,7 +103,7 @@ pub fn game_detail_view(
         .h(px(art_h))
         .flex_none()
         .overflow_hidden()
-        .rounded(px(4.))
+        .rounded(px(12.))
         .border_1()
         .border_color(hex(&c.line()))
         .bg(hex(&c.bg_elevated));

@@ -336,6 +336,53 @@ async fn download_media_file(
 
     Ok(out_path)
 }
+
+/// Download a preview thumbnail for a RAWG search result into `cache_dir/rawg_preview/{rawg_id}.jpg`
+/// and resize it to a compact `120x80` JPEG when possible.
+pub async fn download_preview_thumb(
+    image: &RawgImage,
+    rawg_id: i32,
+    cache_dir: &Path,
+) -> Option<std::path::PathBuf> {
+    let url = match image.url.split_once("/media/") {
+        Some((host, rest))
+            if image.url.contains("media.rawg.io")
+                && !rest.starts_with("resize/")
+                && !rest.starts_with("crop/") =>
+        {
+            format!("{host}/media/crop/600/400/{rest}")
+        }
+        _ => image.url.clone(),
+    };
+    static HTTP: std::sync::OnceLock<Client> = std::sync::OnceLock::new();
+    let resp = HTTP
+        .get_or_init(Client::new)
+        .get(&url)
+        .header("User-Agent", "Nano-Launcher")
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let bytes = resp.bytes().await.ok()?;
+    let preview_dir = cache_dir.join("rawg_preview");
+    fs::create_dir_all(&preview_dir).ok()?;
+    let out_path = preview_dir.join(format!("{rawg_id}.jpg"));
+    if let Ok(decoded) = image::load_from_memory(&bytes) {
+        let small = decoded
+            .resize_to_fill(120, 80, image::imageops::FilterType::Triangle)
+            .to_rgb8();
+        if small
+            .save_with_format(&out_path, image::ImageFormat::Jpeg)
+            .is_ok()
+        {
+            return Some(out_path);
+        }
+    }
+    fs::write(&out_path, &bytes).ok()?;
+    Some(out_path)
+}
 #[cfg(test)]
 mod tests {
     use super::*;

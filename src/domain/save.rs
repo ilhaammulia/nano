@@ -45,7 +45,6 @@ impl SaveGroup {
     }
 }
 
-/// Normalize a name for matching: lowercase, strip dashes, underscores, and spaces.
 pub fn norm(name: &str) -> String {
     name.chars()
         .filter(|c| *c != '-' && *c != '_' && *c != ' ')
@@ -53,15 +52,53 @@ pub fn norm(name: &str) -> String {
         .collect()
 }
 
+/// Extract a disc/game serial like `SLUS-20312` or `ULUS10041` (normalized) if present.
+pub(crate) fn extract_serial_norm(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i + 8 < bytes.len() {
+        let prefix_ok = bytes[i..i + 4].iter().all(|b| b.is_ascii_alphabetic());
+        if prefix_ok {
+            let mut j = i + 4;
+            if j < bytes.len() && (bytes[j] == b'-' || bytes[j] == b'_') {
+                j += 1;
+            }
+            let digits_start = j;
+            while j < bytes.len() && bytes[j].is_ascii_digit() {
+                j += 1;
+            }
+            let digits = j - digits_start;
+            if digits == 5 {
+                let prefix: String = bytes[i..i + 4]
+                    .iter()
+                    .map(|b| (b.to_ascii_lowercase()) as char)
+                    .collect();
+                let num = &text[digits_start..j];
+                return Some(format!("{prefix}{num}"));
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
 /// Whether a save name matches a game's disc serial / id or title.
 pub fn matches_game(save_name: &str, game: &Game) -> bool {
-    let s = norm(save_name);
     let id = norm(&game.id);
+    if id.is_empty() {
+        return false;
+    }
+    // Exact serial match takes priority; if the game has a serial, don't let
+    // loose substring/title checks cross-match another game's save.
+    if let Some(id_serial) = extract_serial_norm(&game.id) {
+        return extract_serial_norm(save_name).as_deref() == Some(id_serial.as_str());
+    }
+    let s = norm(save_name);
+    if s == id {
+        return true;
+    }
     let title = norm(&game.title);
-    !id.is_empty()
-        && (s.contains(&id)
-            || id.contains(&s)
-            || (!title.is_empty() && (s.contains(&title) || title.contains(&s))))
+    !title.is_empty() && s == title
 }
 
 pub fn human_size(bytes: u64) -> String {

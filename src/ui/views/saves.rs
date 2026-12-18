@@ -3,7 +3,7 @@
 //! backups together. Unregistered saves fall under "Other saves".
 
 use crate::application::SavesUseCase;
-use crate::domain::save::{ago, human_size, SaveGroup, SaveItem};
+use crate::domain::save::{ago, human_size, SaveGroup};
 use crate::ui::components::buttons::hex;
 use crate::ui::components::icons::{icon, Icon};
 use crate::ui::components::steam::page;
@@ -342,10 +342,29 @@ fn save_card(
     };
 
     let dot_color = if focused { c.text_primary.clone() } else { c.text_muted.clone() };
-    let mut dots = div().flex_none().flex().flex_col().items_center().gap_1().px_1();
+    let dot_hover_bg = crate::ui::mix(&c.bg_elevated, &c.accent_primary, 0.22);
+    let mut dots_stack = div().flex().flex_col().items_center().gap_1();
     for _ in 0..3 {
-        dots = dots.child(div().w(px(5.)).h(px(5.)).rounded(px(3.)).bg(hex(&dot_color)));
+        dots_stack = dots_stack.child(div().w(px(5.)).h(px(5.)).rounded(px(3.)).bg(hex(&dot_color)));
     }
+    let dots = div()
+        .id(("save-card-menu", index))
+        .occlude()
+        .flex_none()
+        .w(px(36.))
+        .h(px(44.))
+        .rounded(px(6.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .hover(move |st| st.bg(hex(&dot_hover_bg)))
+        .on_mouse_down(
+            gpui_kit::MouseButton::Left,
+            cx.listener(move |this, ev: &gpui_kit::MouseDownEvent, _, cx| {
+                this.open_save_menu(index, Some(ev.position), cx);
+            }),
+        )
+        .child(dots_stack);
 
     let hover_ring = ring;
     div()
@@ -359,7 +378,7 @@ fn save_card(
         .items_center()
         .gap_4()
         .p_3()
-        .rounded(px(4.))
+        .rounded(px(12.))
         .cursor_pointer()
         .bg(hex(&bg))
         .border_3()
@@ -399,8 +418,11 @@ fn save_card(
         .child(dots)
         .on_mouse_down(
             gpui_kit::MouseButton::Left,
-            cx.listener(move |this, ev: &gpui_kit::MouseDownEvent, _, cx| {
-                this.open_save_menu(index, Some(ev.position), cx);
+            cx.listener(move |this, _, _, cx| {
+                this.saves_state.focused = index;
+                this.saves_state.menu = None;
+                cx.global::<crate::ui::AudioPlayer>().play_select();
+                cx.notify();
             }),
         )
         .on_mouse_down(
@@ -421,12 +443,16 @@ fn save_menu_overlay(
     cx: &mut Context<NanoShell>,
 ) -> AnyElement {
     let entries = state.menu_entries(menu.card);
-    let panel_h = SAVE_MENU_HEADER + entries.len() as f32 * SAVE_MENU_ROW + 16.0;
+    let footer_h = 32.0;
+    let panel_h = SAVE_MENU_HEADER + entries.len() as f32 * SAVE_MENU_ROW + footer_h + 16.0;
     let (x, y) = match menu.pos {
-        Some(p) => (
-            f32::from(p.x).min(win_w - SAVE_MENU_W - 12.0).max(12.0),
-            f32::from(p.y).min(win_h - panel_h - 12.0).max(12.0),
-        ),
+        Some(p) => {
+            let raw_x = f32::from(p.x) - SAVE_MENU_W + 24.0;
+            (
+                raw_x.min(win_w - SAVE_MENU_W - 12.0).max(12.0),
+                f32::from(p.y).min(win_h - panel_h - 12.0).max(12.0),
+            )
+        }
         None => ((win_w - SAVE_MENU_W) / 2.0, ((win_h - panel_h) / 2.0).max(12.0)),
     };
     let title = state.card_title(menu.card);
@@ -504,7 +530,7 @@ fn save_menu_overlay(
                 .top(px(y))
                 .w(px(SAVE_MENU_W))
                 .p_2()
-                .rounded(px(4.))
+                .rounded(px(12.))
                 .bg(hex(&c.bg_elevated))
                 .border_1()
                 .border_color(hex(&c.line()))
@@ -529,7 +555,20 @@ fn save_menu_overlay(
                                 .child(SharedString::from(title)),
                         ),
                 )
-                .children(rows),
+                .children(rows)
+                .child(
+                    div()
+                        .h(px(footer_h))
+                        .mt_1()
+                        .px_4()
+                        .border_t_1()
+                        .border_color(hex(&c.line()))
+                        .flex()
+                        .items_center()
+                        .text_size(gpui_kit::rems(13. / 16.))
+                        .text_color(hex(&c.text_muted))
+                        .child("↑/↓ Move · Enter Select · Esc Close"),
+                ),
         )
         .into_any_element()
 }
@@ -700,7 +739,8 @@ pub fn saves_view(
 
 #[cfg(test)]
 mod tests {
-    use super::{human_size, SaveAction, SaveGroup, SaveItem, SavesState, MAX_SINGLE_ENTRIES};
+    use super::{human_size, SaveAction, SaveGroup, SavesState, MAX_SINGLE_ENTRIES};
+    use crate::domain::save::SaveItem;
     use std::path::PathBuf;
 
     #[test]

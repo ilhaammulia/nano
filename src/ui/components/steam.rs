@@ -220,7 +220,13 @@ pub fn page(
                 .absolute()
                 .bottom(px(18.))
                 .right(px(24.))
-                .child(crate::ui::components::notifications::toast(kind, &msg, None, c)),
+                .child(crate::ui::components::notifications::toast(
+                    0x57EA_0001,
+                    kind,
+                    &msg,
+                    None,
+                    c,
+                )),
         );
     }
 

@@ -1,4 +1,3 @@
-//! Sign in to your Nano save server: address, username and password.
 //! A new username is created on the server automatically.
 
 use crate::ui::components::buttons::{hex, row_button};
@@ -19,6 +18,7 @@ pub struct CloudLoginState {
     pub focused: usize,
     pub status: String,
     pub busy: bool,
+    pub reveal_password: bool,
 }
 
 impl CloudLoginState {
@@ -75,25 +75,38 @@ pub fn cloud_login_view(
     c: &crate::ui::theme::SemanticColorTokens,
     cx: &mut Context<NanoShell>,
 ) -> impl IntoElement {
+    let password_display = if state.reveal_password {
+        state.password.clone()
+    } else {
+        "•".repeat(state.password.chars().count())
+    };
     let fields = [
-        ("Server address", state.server.clone(), false, "http://homelab:8787"),
-        ("Username", state.username.clone(), false, "new names are created for you"),
-        ("Password", "•".repeat(state.password.chars().count()), true, "at least 8 characters"),
+        ("Server address", state.server.clone(), "http://homelab:8787"),
+        ("Username", state.username.clone(), "new names are created for you"),
+        ("Password", password_display, "at least 8 characters"),
     ];
     let mut rows = Vec::new();
-    for (i, (label, value, _secret, hint)) in fields.into_iter().enumerate() {
+    for (i, (label, value, hint)) in fields.into_iter().enumerate() {
         let focused = i == state.focused;
-        let shown = if value.is_empty() && !focused { hint.to_string() } else if focused { format!("{value}▏") } else { value };
-        let empty = shown == hint;
+        let is_placeholder = value.is_empty() && !focused;
+        let shown = if is_placeholder {
+            hint.to_string()
+        } else if focused {
+            format!("{value}▏")
+        } else {
+            value
+        };
+        let is_password = i == 2;
         rows.push(
             div()
                 .id(("login-field", i))
                 .w_full()
                 .flex()
-                .flex_col()
-                .gap_1()
+                .items_center()
+                .justify_between()
+                .gap_3()
                 .px_4()
-                .py_2()
+                .py_3()
                 .rounded(px(4.))
                 .bg(hex(&if focused { c.bg_elevated.clone() } else { c.bg_surface.clone() }))
                 .border_color(hex(&if focused { c.focus_ring.clone() } else { c.line() }))
@@ -103,24 +116,111 @@ pub fn cloud_login_view(
                     this.cloud_login_state.focused = i;
                     cx.notify();
                 }))
-                .child(div().text_sm().text_color(hex(&c.text_muted)).child(label))
                 .child(
                     div()
-                        .text_color(hex(&if empty { c.text_muted.clone() } else { c.text_primary.clone() }))
-                        .child(shown),
-                ),
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(div().text_sm().text_color(hex(&c.text_muted)).child(label))
+                                .when(focused, |d| {
+                                    d.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(hex(&c.accent_secondary))
+                                            .child(if is_password {
+                                                "Type · Ctrl+V · X Keyboard · Y Show/Hide"
+                                            } else {
+                                                "Type · Ctrl+V · X Keyboard"
+                                            }),
+                                    )
+                                }),
+                        )
+                        .child(
+                            div()
+                                .text_size(gpui_kit::rems(18. / 16.))
+                                .text_color(hex(&if is_placeholder { c.text_muted.clone() } else { c.text_primary.clone() }))
+                                .child(shown),
+                        ),
+                )
+                .when(is_password, |d| {
+                    let toggle_label = if state.reveal_password { "Hide" } else { "Show" };
+                    d.child(
+                        div()
+                            .id("login-toggle-password")
+                            .px_3()
+                            .py_1()
+                            .rounded(px(4.))
+                            .bg(hex(&c.bg_surface))
+                            .border_1()
+                            .border_color(hex(&c.line()))
+                            .text_xs()
+                            .text_color(hex(&c.text_secondary))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.cloud_login_state.focused = 2;
+                                this.cloud_login_state.reveal_password =
+                                    !this.cloud_login_state.reveal_password;
+                                cx.notify();
+                            }))
+                            .child(toggle_label),
+                    )
+                }),
         );
     }
-    let connect_detail = if state.busy { "Connecting...".to_string() } else { "Sign in, or create the account if the name is new".to_string() };
-    let connect = row_button("cloud-login", 3, "login-connect", "Connect", connect_detail, state.focused == 3, c, cx)
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.cloud_login_state.focused = 3;
-            this.submit_cloud_login(cx);
-        }));
+    let connect_detail = if state.busy {
+        "Connecting to server...".to_string()
+    } else {
+        "Sign in, or create a new account automatically".to_string()
+    };
+    let connect = row_button(
+        "cloud-login",
+        3,
+        "login-connect",
+        "Connect",
+        connect_detail,
+        state.focused == 3,
+        c,
+        cx,
+    )
+    .on_click(cx.listener(|this, _, _, cx| {
+        this.cloud_login_state.focused = 3;
+        this.submit_cloud_login(cx);
+    }));
     let back = row_button("cloud-login", 4, "login-back", "Back", "", state.focused == 4, c, cx)
         .on_click(cx.listener(|this, _, _, cx| {
             this.go_back(cx);
         }));
+
+    let status_banner = if state.status.is_empty() {
+        None
+    } else {
+        let is_err = state.status.to_ascii_lowercase().contains("fail")
+            || state.status.to_ascii_lowercase().contains("error")
+            || state.status.to_ascii_lowercase().contains("fill in");
+        let border = if is_err { "#E81123" } else { c.accent_secondary.as_str() };
+        let fg = if is_err { "#FF8A94" } else { c.text_primary.as_str() };
+        Some(
+            div()
+                .w_full()
+                .px_3()
+                .py_2()
+                .rounded(px(4.))
+                .bg(hex(&c.bg_elevated))
+                .border_1()
+                .border_color(hex(border))
+                .text_sm()
+                .text_color(hex(fg))
+                .child(state.status.clone()),
+        )
+    };
 
     page(
         "Cloud saves",
@@ -134,7 +234,7 @@ pub fn cloud_login_view(
             .child(
                 div()
                     .w_full()
-                    .max_w(px(560.))
+                    .max_w(px(580.))
                     .p_6()
                     .rounded(px(12.))
                     .bg(hex(&c.bg_surface))
@@ -173,8 +273,9 @@ pub fn cloud_login_view(
                         div()
                             .text_sm()
                             .text_color(hex(&c.text_secondary))
-                            .child("Type to fill a field. Ctrl+V pastes. Your password is sent once and never stored on this device."),
+                            .child("Type directly or paste (Ctrl+V). Press X for the on-screen keyboard. New usernames are created automatically; passwords are never stored."),
                     )
+                    .when_some(status_banner, |d, b| d.child(b))
                     .child(div().flex().flex_col().gap_2().children(rows).child(connect).child(back)),
             ),
         c,

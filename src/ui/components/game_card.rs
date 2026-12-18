@@ -6,7 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{div, img, px, FontWeight, ObjectFit, SharedString};
 
 /// "God of War II" -> "GW", "Tekken" -> "TE".
-fn monogram(title: &str) -> String {
+pub(crate) fn monogram(title: &str) -> String {
     let words: Vec<&str> = title
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())

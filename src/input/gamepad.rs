@@ -88,8 +88,24 @@ impl Gamepad {
                         match axis {
                             Axis::LeftStickX => self.state.left_stick.0 = value,
                             Axis::LeftStickY => self.state.left_stick.1 = value,
-                            Axis::DPadX => self.state.dpad.0 = value,
-                            Axis::DPadY => self.state.dpad.1 = value,
+                            Axis::DPadX => {
+                                let prev = self.state.dpad.0;
+                                self.state.dpad.0 = value;
+                                if value <= -0.5 && prev > -0.5 {
+                                    self.state.just_pressed.push(Button::DPadLeft);
+                                } else if value >= 0.5 && prev < 0.5 {
+                                    self.state.just_pressed.push(Button::DPadRight);
+                                }
+                            }
+                            Axis::DPadY => {
+                                let prev = self.state.dpad.1;
+                                self.state.dpad.1 = value;
+                                if value >= 0.5 && prev < 0.5 {
+                                    self.state.just_pressed.push(Button::DPadUp);
+                                } else if value <= -0.5 && prev > -0.5 {
+                                    self.state.just_pressed.push(Button::DPadDown);
+                                }
+                            }
                             _ => {}
                         }
                     }
