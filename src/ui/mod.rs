@@ -291,6 +291,8 @@ pub struct NanoShell {
     /// Set to false to stop the save-file watcher of the running game.
     watch_flag: Option<Arc<std::sync::atomic::AtomicBool>>,
     presence: crate::discord::Presence,
+    /// Bounded cache of decoded pictures (covers, art).
+    images: Entity<components::image_lru::LruImageCache>,
     discord_state: crate::ui::views::discord_setup::DiscordState,
     /// A game waiting for the pre-launch sync to finish.
     pending_launch: Option<Game>,
@@ -506,6 +508,7 @@ impl NanoShell {
             pending_refocus: false,
             watch_flag: None,
             presence: crate::discord::Presence::new(),
+            images: components::image_lru::LruImageCache::new(cx),
             discord_state: Default::default(),
             notifications: Vec::new(),
             show_guide: false,
@@ -3742,6 +3745,7 @@ impl Render for NanoShell {
         let working = self.is_busy();
         let width: f32 = window.viewport_size().width.into();
         let mut root = div()
+            .image_cache(components::image_lru::LruProvider(self.images.clone()))
             .id("nano-shell")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
@@ -5554,7 +5558,9 @@ pub fn run() {
                             gp.chord_pending()
                         });
                     }
-                    let wait = if chord { 16 } else { 25 };
+                    // No pad plugged in: only hot-plug needs noticing, so wake rarely.
+                    let pad_present = gilrs.as_ref().map_or(false, |g| g.gamepads().any(|(_, p)| p.is_connected()));
+                    let wait = if chord { 16 } else if pad_present { 25 } else { 120 };
                     app.background_executor().timer(Duration::from_millis(wait)).await;
                 }
             }

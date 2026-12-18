@@ -18,6 +18,7 @@ pub mod guide_overlay;
 pub mod game_menu;
 pub mod swipe;
 pub mod title_strip;
+pub mod image_lru;
 
 pub use game_card::cover_tile;
 pub use launch_veil::launch_veil;
