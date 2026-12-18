@@ -13,6 +13,15 @@ pub enum Icon {
     StarOutline,
     Cloud,
     Gear,
+    Grid,
+    Plus,
+    Clock,
+    Search,
+    ArrowLeft,
+    Check,
+    Download,
+    Gamepad,
+    Disc,
 }
 
 fn path(icon: Icon) -> &'static str {
@@ -21,7 +30,16 @@ fn path(icon: Icon) -> &'static str {
         Icon::Star => r#"<path d="M12 2.5l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.3l-5.9 3.3 1.3-6.6-4.9-4.6 6.6-.8z" fill="C"/>"#,
         Icon::StarOutline => r#"<path d="M12 2.5l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.3l-5.9 3.3 1.3-6.6-4.9-4.6 6.6-.8z" fill="none" stroke="C" stroke-width="2" stroke-linejoin="round"/>"#,
         Icon::Cloud => r#"<path d="M7 19h10.5a4.5 4.5 0 0 0 .6-8.96A6 6 0 0 0 6.5 9.1 5 5 0 0 0 7 19z" fill="C"/>"#,
-        Icon::Gear => r#"<path d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3h-4l-.4 2.9a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.5 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1L11 21h4l.4-2.9a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" fill="C" fill-rule="evenodd" transform="translate(-1 0)"/>"#,
+        Icon::Gear => r#"<path d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3h-4l-.4 2.9a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.5 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1L11 21h4l.4-2.9a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.4 3.4 0 0 1 0 7z" fill="C" fill-rule="evenodd" transform="translate(-1 0)"/>"#,
+        Icon::Grid => r#"<g fill="C"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="5" rx="2"/><rect x="13" y="10" width="8" height="11" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/></g>"#,
+        Icon::Plus => r#"<path d="M12 5v14M5 12h14" fill="none" stroke="C" stroke-width="2.4" stroke-linecap="round"/>"#,
+        Icon::Clock => r#"<g fill="none" stroke="C" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></g>"#,
+        Icon::Search => r#"<g fill="none" stroke="C" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></g>"#,
+        Icon::ArrowLeft => r#"<path d="M15 5l-7 7 7 7" fill="none" stroke="C" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>"#,
+        Icon::Check => r#"<path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="C" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>"#,
+        Icon::Download => r#"<g fill="none" stroke="C" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="M7.5 11L12 15.5 16.5 11"/><path d="M4.5 19.5h15"/></g>"#,
+        Icon::Gamepad => r#"<g fill="none" stroke="C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 7h11a4 4 0 0 1 3.9 3.1l1.1 5.4a2.6 2.6 0 0 1-4.5 2.2L16.5 16h-9l-1.5 1.7a2.6 2.6 0 0 1-4.5-2.2l1.1-5.4A4 4 0 0 1 6.5 7z"/><path d="M8 10.5v4M6 12.5h4"/><circle cx="15.5" cy="11.5" r=".6" fill="C"/><circle cx="17.8" cy="13.5" r=".6" fill="C"/></g>"#,
+        Icon::Disc => r#"<g fill="none" stroke="C" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></g>"#,
     }
 }
 

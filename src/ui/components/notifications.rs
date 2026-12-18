@@ -113,7 +113,7 @@ fn toast_inner<Id: Into<gpui_kit::ElementId>>(
                 .flex_none()
                 .px_2()
                 .py_0p5()
-                .rounded(px(4.))
+                .rounded(px(10.))
                 .bg(hex(&alpha(accent, "26")))
                 .text_color(hex(accent))
                 .text_size(gpui_kit::rems(12. / 16.))

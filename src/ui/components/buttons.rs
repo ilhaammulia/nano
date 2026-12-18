@@ -198,7 +198,7 @@ pub fn row_button(
         .px_4()
         .flex()
         .items_center()
-        .rounded(px(4.))
+        .rounded(px(10.))
         .bg(hex(bg))
         .border_3()
         .border_color(if focused { hex(&c.focus_ring) } else { hex(&transparent) })

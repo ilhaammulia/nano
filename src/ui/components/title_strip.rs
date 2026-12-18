@@ -1,8 +1,9 @@
-//! Slim custom title strip that replaces the OS caption: drag area plus window buttons.
-//! The window controls use GPUI's control areas, so Windows handles the clicks natively
-//! (including snap layouts on the maximize button).
+//! Transparent system bar that replaces the OS title bar: logo and wordmark on the left,
+//! the current section name beside them, then sync status, clock and the window buttons on
+//! the right. It floats over whatever is behind it (art on Home, the base colour elsewhere)
+//! and the empty middle drags the window.
 
-use crate::ui::components::buttons::{hex, zone_top};
+use crate::ui::components::buttons::{alpha, hex};
 use crate::ui::NanoShell;
 use gpui_kit::prelude::*;
 use gpui_kit::{div, img, px, Context, FontWeight, Image, ImageFormat, ObjectFit, SharedString, WindowControlArea};
@@ -25,38 +26,63 @@ fn logo(size: f32) -> impl IntoElement {
     img(logo_image()).size(px(size)).flex_none().object_fit(ObjectFit::Contain)
 }
 
-/// The top bar: logo on the left, then sync status, the clock and the window buttons on
-/// the right. The empty middle drags the window. The search button lives in the Library
-/// header next to the filter tabs. No battery readout.
 pub fn title_strip(
+    section: &str,
     clock: &str,
     sync: &str,
-    _query: &str,
+    syncing: bool,
     c: &crate::ui::theme::SemanticColorTokens,
     _cx: &mut Context<NanoShell>,
 ) -> impl IntoElement {
     let button = |id: &'static str, glyph: &'static str, area: WindowControlArea, danger: bool| {
-        let hover = if danger { "#E81123".to_string() } else { c.bg_elevated.clone() };
+        let hover = if danger { "#E81123".to_string() } else { alpha(&c.text_primary, "1f") };
         div()
             .id(id)
             .window_control_area(area)
-            .w(px(52.))
-            .h_full()
+            .w(px(46.))
+            .h(px(34.))
+            .rounded(px(8.))
             .flex()
             .items_center()
             .justify_center()
-            .text_color(hex(&c.text_secondary))
+            .text_size(gpui_kit::rems(15. / 16.))
+            .text_color(hex(&alpha(&c.text_secondary, "cc")))
+            .cursor_pointer()
             .hover(move |s| s.bg(hex(&hover)).text_color(gpui_kit::white()))
             .child(glyph)
     };
+    let dot = if syncing { c.status_warning.clone() } else { c.status_success.clone() };
     div()
         .id("title-strip")
         .w_full()
-        .h(px(64.))
+        .h(px(60.))
         .flex()
         .items_center()
-        .bg(hex(&zone_top(c)))
-        .child(div().h_full().pl_6().pr_4().flex().items_center().child(logo(40.)))
+        .child(
+            div()
+                .h_full()
+                .pl_5()
+                .pr_4()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(logo(26.))
+                .child(
+                    div()
+                        .text_size(gpui_kit::rems(15. / 16.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(hex(&c.text_primary))
+                        .child("NANO"),
+                )
+                .child(div().w(px(1.)).h(px(18.)).bg(hex(&alpha(&c.line(), "cc"))))
+                .child(
+                    div()
+                        .text_size(gpui_kit::rems(13. / 16.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(hex(&c.text_secondary))
+                        .child(SharedString::from(section.to_uppercase())),
+                ),
+        )
         .child(
             div()
                 .id("title-drag")
@@ -69,22 +95,36 @@ pub fn title_strip(
                 .h_full()
                 .flex()
                 .items_center()
-                .gap_6()
+                .gap_5()
                 .pr_4()
-                .text_size(gpui_kit::rems(20. / 16.))
-                .text_color(hex(&c.text_secondary))
-                .child(SharedString::from(sync.to_string()))
                 .child(
                     div()
-                        .text_color(hex(&c.text_primary))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(SharedString::from(clock.to_string())),
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().size(px(7.)).rounded(px(4.)).bg(hex(&dot)))
+                        .child(
+                            div()
+                                .text_size(gpui_kit::rems(13. / 16.))
+                                .text_color(hex(&c.text_secondary))
+                                .child(SharedString::from(sync.to_string())),
+                        ),
                 )
+                .child(
+                    div()
+                        .text_size(gpui_kit::rems(17. / 16.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(hex(&c.text_primary))
+                        .child(SharedString::from(clock.to_string())),
+                ),
         )
         .child(
             div()
                 .h_full()
                 .flex()
+                .items_center()
+                .gap_1()
+                .pr_3()
                 .child(button("win-min", "—", WindowControlArea::Min, false))
                 .child(button("win-max", "☐", WindowControlArea::Max, false))
                 .child(button("win-close", "✕", WindowControlArea::Close, true)),

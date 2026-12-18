@@ -1,5 +1,6 @@
 pub mod icons;
 pub mod buttons;
+pub mod console;
 pub mod busy;
 pub mod conflict_modal;
 pub mod action_bar;

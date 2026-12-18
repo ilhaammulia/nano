@@ -1,7 +1,7 @@
 //! SteamOS-style building blocks shared by every screen: header with a Back
 //! button, status line, and the controller hint row.
 
-use crate::ui::components::buttons::{hex, pill_button, zone_top};
+use crate::ui::components::buttons::{hex, pill_button};
 use crate::ui::NanoShell;
 use gpui_kit::prelude::*;
 use gpui_kit::{div, px, Context, Div, FontWeight, SharedString};
@@ -184,18 +184,26 @@ pub fn page(
                 .w_full()
                 .flex_none()
                 .px_8()
-                .pb_5()
+                .pt_6()
+                .pb_3()
                 .flex()
                 .items_center()
                 .justify_between()
-                .bg(hex(&zone_top(c)))
                 .child(
                     div()
-                        .text_size(gpui_kit::rems(40. / 16.))
-                        .text_color(hex(&c.text_primary))
-                        .child(SharedString::from(title.to_string())),
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(crate::ui::components::console::eyebrow("NANO · SYSTEM", c))
+                        .child(
+                            div()
+                                .text_size(gpui_kit::rems(38. / 16.))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(hex(&c.text_primary))
+                                .child(SharedString::from(title.to_string())),
+                        ),
                 )
-                .child(pill_button("page-back", "Back", false, c, cx).on_click(cx.listener(
+                .child(pill_button("page-back", "←  Back", false, c, cx).on_click(cx.listener(
                     |this, _, _, cx| this.go_back(cx),
                 ))),
         )
@@ -205,7 +213,7 @@ pub fn page(
                 .min_h_0()
                 .w_full()
                 .px_8()
-                .pt_5()
+                .pt_3()
                 .pb_4()
                 .flex()
                 .flex_col()

@@ -179,7 +179,7 @@ fn menu_row(
         .items_center()
         .gap_4()
         .px_4()
-        .rounded(px(4.))
+        .rounded(px(10.))
         .bg(if focused { hex(&focused_bg) } else { hex(&c.bg_surface) })
         .border_3()
         .border_color(if focused { hex(&c.focus_ring) } else { hex(&alpha(&c.bg_base, "00")) })

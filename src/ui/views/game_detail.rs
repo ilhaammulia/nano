@@ -131,7 +131,7 @@ pub fn game_detail_view(
             .right(px(12.))
             .px_3()
             .py_1()
-            .rounded(px(4.))
+            .rounded(px(10.))
             .bg(hex(&crate::ui::components::buttons::alpha(&c.bg_base, "99")))
             .text_size(gpui_kit::rems(1.))
             .text_color(hex(&c.text_primary))
@@ -185,7 +185,7 @@ pub fn game_detail_view(
                 .gap_4()
                 .flex()
                 .items_center()
-                .rounded(px(4.))
+                .rounded(px(12.))
                 .cursor_pointer()
                 .border_3()
                 .border_color(hex(&border))
@@ -261,19 +261,19 @@ pub fn game_detail_view(
         .h_full()
         .overflow_y_scroll()
         .px(px(28.))
-        .pt(px(44.))
+        .pt(px(22.))
         .pb(px(28.))
         .flex()
         .flex_col()
         .gap_4()
         .child(
             div()
-                .px_5()
-                .py_4()
-                .rounded(px(8.))
-                .bg(hex(&crate::ui::components::buttons::alpha(&c.bg_elevated, "b8")))
+                .px_6()
+                .py_5()
+                .rounded(px(16.))
+                .bg(hex(&crate::ui::components::buttons::alpha(&c.bg_surface, "e0")))
                 .border_1()
-                .border_color(hex(&crate::ui::components::buttons::alpha(&c.line(), "80")))
+                .border_color(hex(&crate::ui::components::buttons::alpha(&c.line(), "99")))
                 .flex()
                 .flex_col()
                 .gap_3()
@@ -344,48 +344,39 @@ pub fn game_detail_view(
         .relative()
         .overflow_hidden()
         .bg(hex(&c.bg_base))
+        // Full-bleed backdrop: art washed with the base colour and faded on every edge the
+        // text sits against (top bar, left column, bottom).
         .child(
             div()
                 .absolute()
                 .top_0()
                 .left_0()
-                .w_full()
-                .h(px(380.))
+                .size_full()
                 .overflow_hidden()
                 .when_some(banner_source, |d, path| {
                     let hero_path = crate::rom::thumbs::hero_image(&path);
-                    d
-                        // Diffused outer backdrop layer for soft console depth.
-                        .child(
-                            img(hero_path.clone())
-                                .w(px(props.win_w + 96.))
-                                .h(px(452.))
-                                .relative()
-                                .left(px(-48.))
-                                .top(px(-36.))
-                                .opacity(0.24)
-                                .object_fit(ObjectFit::Cover),
-                        )
-                        // Primary widescreen banner layer.
-                        .child(
-                            img(hero_path)
-                                .w(px(props.win_w + 32.))
-                                .h(px(396.))
-                                .relative()
-                                .left(px(-16.))
-                                .top(px(-8.))
-                                .opacity(0.46)
-                                .object_fit(ObjectFit::Cover),
-                        )
+                    d.child(
+                        img(hero_path)
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full()
+                            .object_fit(ObjectFit::Cover),
+                    )
                 })
-                // Darkening scrim across the banner + strong fade into bg_base at bottom.
+                .child(div().absolute().top_0().left_0().size_full().bg(hex(&crate::ui::components::buttons::alpha(&c.bg_base, "b8"))))
                 .child(
                     div()
                         .absolute()
                         .top_0()
                         .left_0()
-                        .size_full()
-                        .bg(hex(&crate::ui::components::buttons::alpha(&c.bg_base, "8c"))),
+                        .w_full()
+                        .h(px(170.))
+                        .bg(gpui_kit::linear_gradient(
+                            180.,
+                            gpui_kit::linear_color_stop(hex(&crate::ui::components::buttons::alpha(&c.bg_base, "e6")), 0.0),
+                            gpui_kit::linear_color_stop(hex(&crate::ui::components::buttons::alpha(&c.bg_base, "00")), 1.0),
+                        )),
                 )
                 .child(
                     div()
@@ -393,8 +384,12 @@ pub fn game_detail_view(
                         .bottom_0()
                         .left_0()
                         .w_full()
-                        .h(px(160.))
-                        .bg(hex(&crate::ui::components::buttons::alpha(&c.bg_base, "f2"))),
+                        .h(px(320.))
+                        .bg(gpui_kit::linear_gradient(
+                            180.,
+                            gpui_kit::linear_color_stop(hex(&crate::ui::components::buttons::alpha(&c.bg_base, "00")), 0.0),
+                            gpui_kit::linear_color_stop(hex(&crate::ui::components::buttons::alpha(&c.bg_base, "fa")), 1.0),
+                        )),
                 ),
         )
         .child(

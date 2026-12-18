@@ -216,7 +216,7 @@ pub fn emulators_view(
                                     div()
                                         .px_2()
                                         .py_0p5()
-                                        .rounded(px(4.))
+                                        .rounded(px(10.))
                                         .bg(hex(&c.bg_base))
                                         .text_xs()
                                         .text_color(hex(&c.text_muted))

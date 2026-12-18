@@ -48,7 +48,7 @@ pub fn discord_view(
         .gap_1()
         .px_4()
         .py_2()
-        .rounded(px(4.))
+        .rounded(px(10.))
         .bg(hex(&if focused { c.bg_elevated.clone() } else { c.bg_surface.clone() }))
         .border_color(hex(&if focused { c.focus_ring.clone() } else { c.line() }))
         .border_3()

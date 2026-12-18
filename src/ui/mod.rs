@@ -26,7 +26,7 @@ use crate::ui::views::settings::{SettingsAction, SettingsState, settings_view};
 use gpui_kit::{
     AnyElement, App, AsyncApp, Bounds, Context, Entity, FocusHandle, Focusable,
     ExternalPaths, KeyDownEvent, ScrollHandle, Subscription, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowOptions, div,
-    prelude::*, px, size, img, ObjectFit, FontWeight, SharedString,
+    prelude::*, px, size, img, FontWeight, SharedString,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -670,19 +670,14 @@ impl NanoShell {
         self.home_focus.move_dir(dir);
         let focused = self.home_focus.focused();
         self.focused = focused;
-        if focused != prev {
+        let game_count = self.games.len();
+        if focused != prev && prev < game_count && focused < game_count {
             if let Some(game) = self.games.get(prev).cloned() {
                 self.hero_prev_game = Some(game);
             }
             self.hero_fade_start = Some(crate::ui::components::busy::anim_ms());
         }
-        // Keep the focused card at the 2nd shelf slot (index 1) so upcoming titles
-        // stay visible while navigating. `scroll_to_top_of_item(focused - 1)` places
-        // the previous card at the left edge, leaving focus in slot 2.
-        if !self.games.is_empty() {
-            let target = focused.saturating_sub(1);
-            self.shelf_scroll.scroll_to_top_of_item(target);
-        }
+        // Scrolling the shelf to follow focus happens in `render` when `focused` changes.
         focused
     }
 
@@ -2453,20 +2448,17 @@ impl NanoShell {
                 "left" => {
                     self.move_home_focus(MoveDir::Left, cx);
                 }
-                "down" => {
-                    let mut o = self.home_scroll.offset();
-                    o.y = -self.home_scroll.max_offset().y;
-                    self.home_scroll.set_offset(o);
-                }
-                "up" => {
-                    let mut o = self.home_scroll.offset();
-                    o.y = gpui_kit::px(0.);
-                    self.home_scroll.set_offset(o);
-                }
                 "rb" | "pagedown" => self.set_ribbon(self.ribbon + 1),
                 "lb" | "pageup" => self.set_ribbon(self.ribbon + RIBBONS.len() - 1),
                 "enter" => {
-                    if let Some(game) = self.games.get(self.focused).cloned() {
+                    if self.focused >= self.games.len() {
+                        if self.focused == self.games.len() {
+                            self.open_library(cx);
+                        } else {
+                            self.pick_games(false);
+                            cx.notify();
+                        }
+                    } else if let Some(game) = self.games.get(self.focused).cloned() {
                         self.launch_game_hub(game, cx);
                     }
                 }
@@ -3157,12 +3149,13 @@ impl Render for NanoShell {
         self.win_w = width;
         self.grid_cols = (((width - 64. + 16.) / (180. * self.ui_scale + 16.)).floor() as usize).max(1);
         if self.nav.current() == Some(&View::Home) && !self.games.is_empty() {
-            let n = self.games.len() as i32;
-            if self.home_focus.len() != n as usize || self.home_focus.focused() >= n as usize {
+            // Games first, then the two utility tiles (Library, Add games).
+            let n = (self.games.len() + 2) as usize;
+            if self.home_focus.len() != n || self.home_focus.focused() >= n {
                 let items: Vec<FocusItem> = (0..n)
                     .map(|i| FocusItem {
-                        id: i as usize,
-                        col: i,
+                        id: i,
+                        col: i as i32,
                         row: 0,
                     })
                     .collect();
@@ -3170,14 +3163,16 @@ impl Render for NanoShell {
                 self.home_focus.set_focused(0);
             } else {
                 let positions: Vec<(i32, i32)> = (0..n)
-                    .map(|i| (i, 0))
+                    .map(|i| (i as i32, 0))
                     .collect();
                 self.home_focus.set_positions(&positions);
             }
             self.focused = self.home_focus.focused();
         }
         if self.nav.current() == Some(&View::Home) && self.scrolled_to != Some(self.focused) {
-            self.grid_scroll.scroll_to_item(self.focused);
+            // Minimal scroll: the focused card is always fully on screen, and the shelf
+            // only moves when focus would otherwise leave the viewport.
+            self.shelf_scroll.scroll_to_item(self.focused.min(self.games.len() + 1));
             self.scrolled_to = Some(self.focused);
         }
 
@@ -3239,7 +3234,7 @@ impl Render for NanoShell {
 
         // Per-screen controller hints shown in the bottom action bar (SteamOS/PS5 style).
         let hints: &[(&str, &str)] = match self.nav.current() {
-            Some(View::Home) => &[("≡", "Quick Menu"), ("X", "Library"), ("Y", "Favorite"), ("LB RB", "Tabs"), ("A", "Launch")],
+            Some(View::Home) => &[("A", "Open"), ("Y", "Favorite"), ("LB RB", "Tabs"), ("≡", "Menu")],
             Some(View::GameHub) => &[("A", "Play / Select"), ("B", "Back")],
             Some(View::Library) => &[("LB RB", "Filter"), ("X", "Search"), ("Y", "Sort"), ("A", "Open"), ("B", "Back")],
             Some(View::QuickMenu) => &[("↑ ↓", "Move"), ("A", "Select"), ("B", "Close")],
@@ -3295,9 +3290,23 @@ impl Render for NanoShell {
                 cx.notify();
             }))
             .child(components::title_strip(
+                &match self.nav.current() {
+                    Some(View::Home) => "Home",
+                    Some(View::GameHub) => "Game",
+                    Some(View::Library) => "Library",
+                    Some(View::Settings) => "Settings",
+                    Some(View::QuickMenu) => "Quick Menu",
+                    Some(View::RomManager) => "ROM Manager",
+                    Some(View::Emulators) => "Emulators",
+                    Some(View::Saves) => "Saves & Cloud",
+                    Some(View::CloudLogin) => "Cloud sign-in",
+                    Some(View::Discord) => "Discord",
+                    Some(View::FileBrowser) => "Add games",
+                    None => "",
+                },
                 &chrono::Local::now().format("%-I:%M %p").to_string(),
                 &sync_label,
-                &self.library_state.query.clone(),
+                self.syncing.load(std::sync::atomic::Ordering::Relaxed),
                 &c,
                 cx,
             ))
@@ -3799,7 +3808,7 @@ impl NanoShell {
                     .w(px(72.))
                     .h(px(48.))
                     .flex_none()
-                    .rounded(px(4.))
+                    .rounded(px(10.))
                     .overflow_hidden()
                     .bg(hex(&c.bg_elevated))
                     .border_1()
@@ -3931,7 +3940,7 @@ impl NanoShell {
                                     .id("rawg-picker-close")
                                     .px_3()
                                     .py_1()
-                                    .rounded(px(4.))
+                                    .rounded(px(10.))
                                     .cursor_pointer()
                                     .bg(hex(&c.bg_surface))
                                     .border_1()
@@ -4081,7 +4090,7 @@ impl NanoShell {
                 .id(("hub-ctx-item", idx))
                 .px_4()
                 .py_2()
-                .rounded(px(4.))
+                .rounded(px(10.))
                 .cursor_pointer()
                 .hover(move |s| s.bg(hex(&hover_bg)).text_color(hex(&hover_fg)));
             if active {
@@ -4145,7 +4154,7 @@ impl NanoShell {
                 .id(id)
                 .px_4()
                 .py_2()
-                .rounded(px(4.))
+                .rounded(px(10.))
                 .cursor_pointer()
                 .hover(move |s| s.bg(hex(&hover_bg)).text_color(hex(&hover_fg)));
             if active {
@@ -4189,7 +4198,7 @@ impl NanoShell {
                     .top(pos.y)
                     .w(px(260.))
                     .p_2()
-                    .rounded(px(4.))
+                    .rounded(px(10.))
                     .bg(hex(&c.bg_elevated))
                     .border_1()
                     .border_color(hex(&c.line()))
@@ -4239,15 +4248,42 @@ impl NanoShell {
     ) -> AnyElement {
         let s = self.ui_scale;
         let n = self.games.len();
-        let pad = 32.0 * s.min(1.5);
-
-        // Pill tabs: the three Home lists with their game counts.
+        let pad = (40.0 * s).min(56.0);
+        let focused = self.focused.min(n.saturating_sub(1));
         let counts = self.library_state.counts;
         let tab_counts = [counts[0], counts[4], counts[3]];
-        let mut tabs = div().flex().items_center().justify_center().gap_3();
+
+        // Ribbon tabs (All / Recently played / Favorites) sit at the top right like the
+        // Home / Library tabs on a Steam Deck, switched with LB / RB.
+        let mut tabs = div().flex().items_center().gap_1();
         for (i, label) in RIBBONS.iter().enumerate() {
+            let active = i == self.ribbon;
+            let hover_fg = c.text_primary.clone();
+            let hover_bg = crate::ui::components::buttons::alpha(&c.text_primary, "14");
             tabs = tabs.child(
-                components::buttons::chip_tab(("ribbon", i), label, Some(tab_counts[i]), i == self.ribbon, false, c)
+                div()
+                    .id(("ribbon", i))
+                    .h(px(36.))
+                    .px_4()
+                    .rounded(px(18.))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .cursor_pointer()
+                    .when(active, |d| {
+                        d.bg(hex(&crate::ui::components::buttons::alpha(&c.text_primary, "1f")))
+                            .text_color(hex(&c.text_primary))
+                    })
+                    .when(!active, |d| d.text_color(hex(&c.text_secondary)))
+                    .when(!active, move |d| d.hover(move |st| st.bg(hex(&hover_bg)).text_color(hex(&hover_fg))))
+                    .text_size(gpui_kit::rems(14. / 16.))
+                    .font_weight(FontWeight::BOLD)
+                    .child(SharedString::from(label.to_uppercase()))
+                    .child(
+                        div()
+                            .text_color(hex(&c.text_muted))
+                            .child(SharedString::from(tab_counts[i].to_string())),
+                    )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.set_ribbon(i);
                         cx.notify();
@@ -4255,6 +4291,7 @@ impl NanoShell {
             );
         }
 
+        // Empty library: quiet centered card with the two ways to add games.
         if n == 0 {
             let message = if self.ribbon == 2 {
                 "No favorites yet"
@@ -4264,280 +4301,376 @@ impl NanoShell {
                 "Your library is empty"
             };
             return div()
+                .relative()
                 .size_full()
-                .flex()
-                .flex_col()
+                .overflow_hidden()
+                .child(components::console::backdrop(None, 0.0, c))
                 .child(
                     div()
-                        .flex_1()
-                        .bg(hex(&components::buttons::zone_top(c)))
+                        .relative()
+                        .size_full()
                         .flex()
                         .flex_col()
-                        .items_center()
-                        .justify_center()
-                        .gap(self.spx(4.))
+                        .child(div().w_full().flex().justify_end().px(px(pad)).pt(px(4.)).child(tabs))
                         .child(
                             div()
-                                .text_size(gpui_kit::rems(40. * s / 16.))
-                                .text_color(hex(&c.text_primary))
-                                .child(message),
-                        )
-                        .child(
-                            div()
-                                .text_size(gpui_kit::rems(20. * s / 16.))
-                                .text_color(hex(&c.text_secondary))
-                                .child("Add game files (one or many), or drag them onto this window."),
-                        )
-                        .child(
-                            div()
+                                .flex_1()
                                 .flex()
-                                .gap(self.spx(3.))
-                                .child(primary_button("empty-add", "Add Games", c, cx).on_click(
-                                    cx.listener(|this, _, _, cx| {
-                                        this.pick_games(false);
-                                        cx.notify();
-                                    }),
-                                ))
-                                .child(pill_button("empty-folder", "Add Folder", false, c, cx).h(self.spx(52.)).on_click(
-                                    cx.listener(|this, _, _, cx| {
-                                        this.pick_games(true);
-                                        cx.notify();
-                                    }),
-                                )),
+                                .flex_col()
+                                .items_center()
+                                .justify_center()
+                                .gap(self.spx(4.))
+                                .child(
+                                    div()
+                                        .text_size(gpui_kit::rems(48. * s / 16.))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(hex(&c.text_primary))
+                                        .child(message),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(gpui_kit::rems(20. * s / 16.))
+                                        .text_color(hex(&c.text_secondary))
+                                        .child("Add game files (one or many), or drag them onto this window."),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .gap(self.spx(3.))
+                                        .child(primary_button("empty-add", "Add Games", c, cx).on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                this.pick_games(false);
+                                                cx.notify();
+                                            }),
+                                        ))
+                                        .child(pill_button("empty-folder", "Add Folder", false, c, cx).h(self.spx(52.)).on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                this.pick_games(true);
+                                                cx.notify();
+                                            }),
+                                        )),
+                                ),
                         ),
-                )
-                .child(
-                    div()
-                        .h(px(88.))
-                        .bg(hex(&c.bg_base))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(tabs),
                 )
                 .into_any_element();
         }
 
-        let game = self.games[self.focused].clone();
+        let hero_game = self.games[focused].clone();
 
-        // Hero cross-fade: the previous art sits on top and fades out over 150 ms
-        // (plan: 120-180 ms) while the new one is already underneath.
+        // Backdrop cross-fade: the previous game's art sits on top and fades out over 180 ms.
         let mut fade: Option<f32> = None;
         if let Some(started) = self.hero_fade_start {
             let elapsed = crate::ui::components::busy::anim_ms().saturating_sub(started);
-            if elapsed >= 150 {
+            if elapsed >= 180 {
                 self.hero_prev_game = None;
                 self.hero_fade_start = None;
             } else {
-                fade = Some(1.0 - elapsed as f32 / 150.0);
+                fade = Some(1.0 - elapsed as f32 / 180.0);
             }
         }
-        let art = |g: &Game| -> AnyElement {
-            let banner_or_cover = g
-                .backdrop_path
-                .as_ref()
-                .filter(|p| std::path::Path::new(p).exists())
-                .or_else(|| g.cover_path.as_ref().filter(|p| std::path::Path::new(p).exists()));
-            match banner_or_cover {
-                Some(p) => img(crate::rom::thumbs::hero_image(p))
-                    .size_full()
-                    .object_fit(ObjectFit::Cover)
-                    .into_any_element(),
-                None => div().size_full().bg(hex(&c.bg_elevated)).into_any_element(),
-            }
-        };
-
-        let content_w = (self.win_w - 2.0 * pad).max(320.0);
-        let hero_gap = 24.0 * s.min(1.5);
-        let hero_w = if self.win_w < 960.0 {
-            content_w.floor()
-        } else {
-            (content_w * 0.44).floor()
-        };
-        let hero_h = (hero_w * 9.0 / 16.0).floor();
-        let side_h = (hero_h * 0.88).floor();
-        let side_w = (side_h / 1.5).floor();
-
-        let hero_settle = fade.unwrap_or(0.0) * 10.0;
-        let mut hero = div()
-            .id("home-hero")
-            .relative()
-            .top(px(hero_settle))
-            .w(px(hero_w))
-            .h(px(hero_h))
-            .flex_none()
-            .rounded(px(8.))
+        let mut backdrop = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
             .overflow_hidden()
-            .cursor_pointer()
-            .bg(hex(&c.bg_elevated))
-            .border_3()
-            .border_color(hex(&c.focus_ring))
-            .shadow_lg()
-            .child(art(&game))
-            .on_click(cx.listener(|this, _, _, cx| {
-                let i = this.focused;
-                this.tile_clicked(i, cx);
-            }));
-        if let (Some(prev), Some(t)) = (self.hero_prev_game.as_ref(), fade) {
-            hero = hero.child(
-                div().absolute().top_0().left_0().size_full().opacity(t).child(art(prev)),
-            );
-        }
-
-        let mut side = div().flex().items_center().gap(px(18. * s.min(1.5))).flex_1().min_w_0().justify_end();
-        // Only render side cards that fit cleanly beside the hero without overflowing or clipping.
-        let avail_side_w = (content_w - hero_w - hero_gap).max(0.0);
-        let side_gap = 18.0 * s.min(1.5);
-        let max_side_cards = if self.win_w < 960.0 || avail_side_w < side_w {
-            0
-        } else {
-            (((avail_side_w + side_gap) / (side_w + side_gap)).floor() as usize).min(3)
-        };
-        let side_count = (n - 1).min(max_side_cards);
-        for k in 1..=side_count {
-            let idx = (self.focused + k) % n;
-            if let Some(g) = self.games.get(idx) {
-                side = side.child(
-                    components::cover_tile("home-side", idx, ("side", idx), g, side_w, side_h, false, false, c)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.tile_clicked(idx, cx);
-                        })),
-                );
-            }
-        }
-
-        let sub = if game.playtime_seconds >= 6000 {
-            format!("{} · {:.1} HOURS PLAYED", game.platform.to_uppercase(), game.playtime_seconds as f32 / 3600.0)
-        } else if game.playtime_seconds >= 60 {
-            format!("{} · {} MIN PLAYED", game.platform.to_uppercase(), game.playtime_seconds / 60)
-        } else {
-            format!("{} · NEW TO LIBRARY", game.platform.to_uppercase())
-        };
-        let play_game = game.clone();
-        let title_row = div()
-            .flex()
-            .items_center()
-            .gap_5()
-            .child(
+            .child(components::console::backdrop(components::console::game_art(&hero_game), 0.12, c));
+        if let (Some(prev), Some(t)) = (self.hero_prev_game.clone(), fade) {
+            backdrop = backdrop.child(
                 div()
-                    .id("play")
-                    .size(px(64. * s))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .bg(hex(&c.accent_primary))
-                    .text_color(hex(&c.on_fill(&c.accent_primary)))
-                    .hover(|st| st.opacity(0.85))
-                    .child(components::icons::icon(components::icons::Icon::Play, 32. * s, &c.on_fill(&c.accent_primary)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.global::<AudioPlayer>().play_launch();
-                        this.launch_game(play_game.clone());
-                        cx.notify();
-                    })),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .min_w_0()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .opacity(t)
                     .child(
-                        div()
-                            .text_size(gpui_kit::rems(34. * s / 16.))
-                            .text_color(hex(&c.text_primary))
-                            .child(SharedString::from(game.title.clone())),
-                    )
-                    .child(
-                        div()
-                            .text_size(gpui_kit::rems(18. * s / 16.))
-                            .text_color(hex(&c.text_secondary))
-                            .child(SharedString::from(sub)),
+                        components::console::backdrop(components::console::game_art(&prev), 0.12, c)
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full(),
                     ),
             );
-
-        let upper = div()
-            .w_full()
-            .flex_none()
-            .px(px(pad))
-            .pb(px(20.))
-            .bg(hex(&components::buttons::zone_top(c)))
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(
-                div()
-                    .pl_3()
-                    .text_size(gpui_kit::rems(28. * s / 16.))
-                    .text_color(hex(&c.text_primary))
-                    .child("Recent Games"),
-            )
-            .child(div().flex().items_center().gap(px(hero_gap)).child(hero).child(side))
-            .child(title_row);
-
-        // Grid of covers on Home: distribute available width across columns so rows fill cleanly
-        // without leaving awkward empty space on the right.
-        let grid_gap = 20.0 * s.min(1.5);
-        let target_tile_w = (190.0 * s).clamp(132.0, 240.0);
-        let home_cols = (((content_w + grid_gap) / (target_tile_w + grid_gap)).floor() as usize).max(2);
-        let tile_w = ((content_w - grid_gap * (home_cols as f32 - 1.0)) / home_cols as f32).floor();
-        let tile_h = (tile_w * 1.5).floor();
-        let mut grid = div()
-            .id("home-grid")
-            .w_full()
-            .flex()
-            .flex_wrap()
-            .px(px(pad))
-            .gap(px(grid_gap));
-        for i in 0..n {
-            grid = grid.child(
-                components::cover_tile("home-grid", i, ("tile", i), &self.games[i], tile_w, tile_h, i == self.focused, false, c)
-                    .on_mouse_down(
-                        gpui_kit::MouseButton::Right,
-                        cx.listener(move |this, ev: &gpui_kit::MouseDownEvent, _, cx| {
-                            this.open_card_menu(i, ev.position, cx);
-                        }),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.tile_clicked(i, cx);
-                    })),
-            );
         }
 
-        let lower = div()
-            .flex_none()
+        // ---- Title block above the shelf -------------------------------------------------
+        let fmt_playtime = |secs: u64| -> String {
+            if secs >= 6000 {
+                format!("{:.1} HOURS PLAYED", secs as f32 / 3600.0)
+            } else if secs >= 60 {
+                format!("{} MIN PLAYED", secs / 60)
+            } else {
+                String::new()
+            }
+        };
+        let last_played = |ts: Option<i64>| -> String {
+            let Some(ts) = ts else { return String::new() };
+            let Some(dt) = chrono::DateTime::from_timestamp(ts, 0) else { return String::new() };
+            let days = (chrono::Local::now().date_naive() - dt.with_timezone(&chrono::Local).date_naive()).num_days();
+            match days {
+                i64::MIN..=0 => "PLAYED TODAY".into(),
+                1 => "PLAYED YESTERDAY".into(),
+                d @ 2..=13 => format!("PLAYED {d} DAYS AGO"),
+                _ => format!("LAST PLAYED {}", dt.with_timezone(&chrono::Local).format("%b %-d, %Y").to_string().to_uppercase()),
+            }
+        };
+
+        let mut title_block = div()
             .w_full()
-            .pb(px(24.))
-            .bg(hex(&c.bg_base))
+            .px(px(pad))
+            .pb(px(12.))
             .flex()
             .flex_col()
-            .child(div().py_4().child(tabs))
+            .gap_2();
+
+        if self.focused < n {
+            let game = hero_game.clone();
+            let mut meta: Vec<String> = Vec::new();
+            let lp = last_played(game.last_played_at);
+            if game.playtime_seconds >= 60 {
+                meta.push(fmt_playtime(game.playtime_seconds));
+            }
+            if !lp.is_empty() {
+                meta.push(lp);
+            }
+            if meta.is_empty() {
+                meta.push("NEW TO LIBRARY".into());
+            }
+
+            let fg = c.on_fill(&c.accent_primary);
+            let play_hover = crate::ui::mix(&c.accent_primary, "#FFFFFF", 0.14);
+            let play_fg = fg.clone();
+            let play_game = game.clone();
+            let play_btn = div()
+                .id("home-play")
+                .h(px(56.))
+                .px(px(26.))
+                .rounded(px(28.))
+                .flex()
+                .items_center()
+                .gap_3()
+                .cursor_pointer()
+                .bg(hex(&c.accent_primary))
+                .text_color(hex(&fg))
+                .text_size(gpui_kit::rems(19. / 16.))
+                .font_weight(FontWeight::BOLD)
+                .hover(move |st| st.bg(hex(&play_hover)))
+                .child(components::icons::icon(components::icons::Icon::Play, 22., &play_fg))
+                .child("PLAY")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.global::<AudioPlayer>().play_launch();
+                    this.launch_game(play_game.clone());
+                    cx.notify();
+                }));
+
+            let more_hover = crate::ui::mix(&c.bg_elevated, &c.text_primary, 0.10);
+            let more_btn = div()
+                .id("home-more")
+                .size(px(56.))
+                .rounded(px(28.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .bg(hex(&crate::ui::components::buttons::alpha(&c.bg_elevated, "d9")))
+                .border_1()
+                .border_color(hex(&crate::ui::components::buttons::alpha(&c.line(), "cc")))
+                .text_size(gpui_kit::rems(22. / 16.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(hex(&c.text_primary))
+                .hover(move |st| st.bg(hex(&more_hover)))
+                .child("···")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let pos = gpui_kit::point(px((this.win_w * 0.5 - 120.0).max(24.0)), px(160.0));
+                    this.open_card_menu(focused, pos, cx);
+                }));
+
+            let meta_row = div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(components::console::meta_chip(game.platform.to_uppercase(), c))
+                .child(components::console::eyebrow(meta.join("  ·  "), c));
+
+            title_block = title_block
+                .child(meta_row)
+                .child(
+                    div()
+                        .max_w(px(980.))
+                        .w_full()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .text_size(gpui_kit::rems(52. * s / 16.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(hex(&c.text_primary))
+                        .child(SharedString::from(game.title.clone())),
+                )
+                .child(div().flex().items_center().gap_3().pt_1().child(play_btn).child(more_btn));
+        } else {
+            // A utility tile at the end of the shelf is focused: Library or Add games.
+            let library = self.focused == n;
+            let (title, meta, cta) = if library {
+                ("Library", "ALL YOUR GAMES IN ONE GRID", "OPEN LIBRARY")
+            } else {
+                ("Add Games", "ISO, CHD, CSO, ZIP, 7Z OR NANOPACK", "ADD GAMES")
+            };
+            let fg = c.on_fill(&c.accent_primary);
+            let hover = crate::ui::mix(&c.accent_primary, "#FFFFFF", 0.14);
+            let cta_btn = div()
+                .id("home-util-action")
+                .h(px(56.))
+                .px(px(26.))
+                .rounded(px(28.))
+                .flex()
+                .items_center()
+                .gap_3()
+                .cursor_pointer()
+                .bg(hex(&c.accent_primary))
+                .text_color(hex(&fg))
+                .text_size(gpui_kit::rems(19. / 16.))
+                .font_weight(FontWeight::BOLD)
+                .hover(move |st| st.bg(hex(&hover)))
+                .child(SharedString::from(cta))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if library {
+                        this.open_library(cx);
+                    } else {
+                        this.pick_games(false);
+                        cx.notify();
+                    }
+                }));
+            title_block = title_block
+                .child(div().flex().items_center().gap_3().child(components::console::meta_chip("NANO", c)).child(components::console::eyebrow(meta, c)))
+                .child(
+                    div()
+                        .text_size(gpui_kit::rems(52. * s / 16.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(hex(&c.text_primary))
+                        .child(SharedString::from(title)),
+                )
+                .child(div().flex().items_center().gap_3().pt_1().child(cta_btn));
+        }
+
+        // ---- Shelf: one horizontal row of 16:9 cards, ending with utility tiles -----------
+        let card_h = (160.0 * s).clamp(144.0, 220.0);
+        let card_w = (card_h * 16.0 / 9.0).floor();
+        let shelf_h = card_h + 34.0;
+        let gap = (18.0 * s).clamp(14.0, 26.0);
+
+        let mut shelf = div()
+            .id("home-shelf")
+            .w_full()
+            .h(px(shelf_h + 14.))
+            .flex()
+            .items_center()
+            .gap(px(gap))
+            .px(px(pad))
+            .overflow_x_scroll()
+            .track_scroll(&self.shelf_scroll);
+
+        for i in 0..n {
+            shelf = shelf.child(
+                components::console::shelf_card(
+                    "home-shelf",
+                    i,
+                    ("shelf-card", i),
+                    &self.games[i],
+                    card_w,
+                    card_h,
+                    self.focused == i,
+                    c,
+                )
+                .on_mouse_down(
+                    gpui_kit::MouseButton::Right,
+                    cx.listener(move |this, ev: &gpui_kit::MouseDownEvent, _, cx| {
+                        this.open_card_menu(i, ev.position, cx);
+                    }),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if components::swipe::click_is_guarded(this.drag_ended) {
+                        return;
+                    }
+                    if let Some(game) = this.games.get(i).cloned() {
+                        cx.global::<AudioPlayer>().play_select();
+                        this.focused = i;
+                        this.home_focus.set_focused(i);
+                        this.launch_game_hub(game, cx);
+                    }
+                    cx.notify();
+                })),
+            );
+        }
+        // PS5-style end tiles: Library then Add games, both reachable with the D-pad.
+        shelf = shelf.child(
+            components::console::utility_card(
+                n,
+                ("shelf-util", 0usize),
+                components::icons::Icon::Grid,
+                "Library",
+                &format!("{n} GAMES"),
+                self.focused == n,
+                card_w,
+                card_h,
+                c,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                if components::swipe::click_is_guarded(this.drag_ended) {
+                    return;
+                }
+                cx.global::<AudioPlayer>().play_tab();
+                this.focused = this.games.len();
+                this.home_focus.set_focused(this.focused);
+                this.open_library(cx);
+                cx.notify();
+            })),
+        );
+        shelf = shelf.child(
+            components::console::utility_card(
+                n + 1,
+                ("shelf-util", 1usize),
+                components::icons::Icon::Plus,
+                "Add Games",
+                "IMPORT ROMS",
+                self.focused == n + 1,
+                card_w,
+                card_h,
+                c,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                if components::swipe::click_is_guarded(this.drag_ended) {
+                    return;
+                }
+                this.focused = this.games.len() + 1;
+                this.home_focus.set_focused(this.focused);
+                this.pick_games(false);
+                cx.notify();
+            })),
+        );
+
+        // Trailing breathing room so the last focused tile, which grows, is never clipped.
+        shelf = shelf.child(div().w(px(34.)).h(px(1.)).flex_none());
+
+        div()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .child(backdrop)
             .child(
                 div()
-                    .px(px(pad + 12.))
-                    .pb_3()
-                    .text_size(gpui_kit::rems(26. * s / 16.))
-                    .text_color(hex(&c.text_primary))
-                    .child("From your library"),
+                    .relative()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .child(div().w_full().flex().justify_end().px(px(pad)).pt(px(4.)).child(tabs))
+                    .child(div().flex_1().min_h_0())
+                    .child(title_block)
+                    .child(shelf),
             )
-            .child(grid)
-            .relative();
-
-        // The whole page scrolls vertically so the grid stays reachable on small windows.
-        div()
-            .id("home-page")
-            .size_full()
-            .flex()
-            .flex_col()
-            .overflow_y_scroll()
-            .track_scroll(&self.home_scroll)
-            .bg(hex(&c.bg_base))
-            .child(upper)
-            .child(lower)
             .into_any_element()
     }
 
-    /// Library view: a grid of covers with the filter tabs on top, like a console library.
+    /// Library view: a grid of covers with captions over a dimmed wash of the focused game's
+    /// art, filter chips on top, like a console library.
     fn library_view(
         &mut self,
         c: &crate::ui::theme::SemanticColorTokens,
@@ -4565,6 +4698,7 @@ impl NanoShell {
         self.library_cols = cols;
         let tile_w = ((content_w - gap * (cols as f32 - 1.0)) / cols as f32).floor();
         let tile_h = (tile_w * 1.5).floor();
+        let caption_h = 76.0 * s.min(1.4);
 
         let pad_type = components::glyphs::detect_controller_type(
             &cx.global::<Gamepad>().state().controller_name,
@@ -4574,27 +4708,23 @@ impl NanoShell {
         let (lb, rb) = (parts.next().unwrap_or("LB").to_string(), parts.last().unwrap_or("RB").to_string());
         let badge = |text: String| {
             div()
-                .min_w(px(44.))
-                .h(px(40.))
+                .min_w(px(40.))
+                .h(px(34.))
                 .px_2()
-                .rounded(px(4.))
+                .rounded(px(10.))
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(hex(&c.text_primary))
-                .text_color(hex(&c.on_fill(&c.text_primary)))
-                .text_size(gpui_kit::rems(18. / 16.))
+                .bg(hex(&crate::ui::components::buttons::alpha(&c.text_primary, "1a")))
+                .text_color(hex(&c.text_primary))
+                .text_size(gpui_kit::rems(15. / 16.))
                 .font_weight(FontWeight::BOLD)
                 .child(SharedString::from(text))
         };
 
+        // Filter chips, left aligned under the page title.
         let labels = ["All Games", "PS2", "PSP", "Favorites", "Recently Played"];
-        let mut tabs = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_center()
-            .gap_2();
+        let mut tabs = div().flex().flex_wrap().items_center().gap_2();
         for (i, label) in labels.iter().enumerate() {
             tabs = tabs.child(
                 components::buttons::chip_tab(("lib-tab", i), label, Some(counts[i]), i == active, true, c)
@@ -4606,97 +4736,106 @@ impl NanoShell {
                     })),
             );
         }
-        // Search button sits right after the "Recently Played" tab. It opens the search
-        // dialog: a centred modal card with the on-screen keyboard docked at the bottom.
-        let icon_color = hex(&c.text_primary);
-        let magnifier = div()
-            .relative()
-            .flex_none()
-            .w(px(24.))
-            .h(px(24.))
-            .child(
-                div()
-                    .absolute()
-                    .left(px(2.))
-                    .top(px(2.))
-                    .size(px(16.))
-                    .rounded(px(8.))
-                    .border_2()
-                    .border_color(icon_color),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left(px(16.))
-                    .top(px(17.))
-                    .w(px(8.))
-                    .h(px(3.))
-                    .rounded(px(2.))
-                    .bg(icon_color),
-            );
-        let search_hover = crate::ui::mix(&c.bg_elevated, &c.text_primary, 0.08);
+
+        // Search pill on the right of the title row.
+        let search_hover = crate::ui::mix(&c.bg_elevated, &c.text_primary, 0.10);
+        let search_border = c.accent_secondary.clone();
         let show_label = self.win_w >= 1000.0;
         let search_button = div()
             .id("lib-search")
-            .h(px(48.))
+            .h(px(44.))
             .px_4()
             .flex_none()
             .flex()
             .items_center()
             .gap_2()
-            .rounded(px(24.))
+            .rounded(px(22.))
             .border_1()
-            .border_color(hex(&c.line()))
-            .bg(hex(&c.bg_elevated))
+            .border_color(hex(&crate::ui::components::buttons::alpha(&c.line(), "cc")))
+            .bg(hex(&crate::ui::components::buttons::alpha(&c.bg_elevated, "d9")))
             .text_color(hex(&c.text_primary))
-            .text_size(gpui_kit::rems(20. / 16.))
+            .text_size(gpui_kit::rems(17. / 16.))
             .font_weight(FontWeight::MEDIUM)
             .cursor_pointer()
-            .hover(move |st| st.bg(hex(&search_hover)))
-            .child(magnifier)
+            .hover(move |st| st.bg(hex(&search_hover)).border_color(hex(&search_border)))
+            .child(components::icons::icon(components::icons::Icon::Search, 20., &c.text_primary))
             .when(show_label, |d| d.child("Search"))
             .on_click(cx.listener(|this, _, _, cx| this.open_search(cx)));
 
-        let heading = if searching {
+        let subtitle = if searching {
             format!("Results for “{}”", self.library_state.query)
+        } else if n == 0 {
+            "Nothing here yet".to_string()
         } else {
-            format!("From your library · sorted by {}", sort_label.to_lowercase())
+            format!(
+                "{} {} · sorted by {}",
+                n,
+                if n == 1 { "game" } else { "games" },
+                sort_label.to_lowercase()
+            )
         };
+
         let header = div()
             .w_full()
             .flex_none()
             .px(px(pad))
-            .pt_4()
-            .pb_2()
+            .pt(px(6.))
+            .pb_3()
             .flex()
             .flex_col()
-            .gap_3()
+            .gap_4()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_6()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .min_w_0()
+                            .child(components::console::eyebrow("LIBRARY", c))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_4()
+                                    .child(
+                                        div()
+                                            .text_size(gpui_kit::rems(40. * s / 16.))
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(hex(&c.text_primary))
+                                            .child("Library"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(gpui_kit::rems(16. / 16.))
+                                            .text_color(hex(&c.text_secondary))
+                                            .child(SharedString::from(subtitle)),
+                                    ),
+                            ),
+                    )
+                    .child(search_button),
+            )
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_3()
-                    .when(self.win_w >= 1000.0, |d| d.child(badge(lb)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .justify_center()
-                            .gap_3()
-                            .child(tabs)
-                            .child(search_button),
-                    )
-                    .when(self.win_w >= 1000.0, |d| d.child(badge(rb))),
-            )
-            .child(
-                div()
-                    .pl_2()
-                    .text_size(gpui_kit::rems(24. * s / 16.))
-                    .text_color(hex(&c.text_primary))
-                    .child(SharedString::from(heading)),
+                    .child(tabs)
+                    .child(div().flex_1())
+                    .when(self.win_w >= 1000.0, |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(badge(lb))
+                                .child(badge(rb)),
+                        )
+                    }),
             );
 
         // Only when focus, column count or filter result changes: scroll that row into view.
@@ -4707,6 +4846,7 @@ impl NanoShell {
             self.library_scrolled_to = Some(scroll_key);
             self.library_scroll.scroll_to_item(focused / cols, gpui_kit::ScrollStrategy::Nearest);
         }
+        let row_h = tile_h + caption_h + gap;
         // Virtual list: one list row = one row of tiles, so only the rows on screen are built.
         let row_count = n.div_ceil(cols);
         let list = gpui_kit::uniform_list(
@@ -4719,26 +4859,35 @@ impl NanoShell {
                     .map(|r| {
                         let mut row = div()
                             .w_full()
-                            .h(px(tile_h + gap))
+                            .h(px(row_h))
                             .px(px(pad))
                             .flex()
                             .gap(px(gap));
                         for i in (r * cols)..((r + 1) * cols).min(games.len()) {
                             let colors = this.theme.colors.clone();
                             row = row.child(
-                                components::cover_tile("library", i, format!("lib-tile-{i}"), &games[i], tile_w, tile_h, i == focused, false, &colors)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if components::swipe::click_is_guarded(this.drag_ended) {
-                                            return;
-                                        }
-                                        // A click opens the game right away (no select-first step).
-                                        if let Some(game) = this.library_state.games.get(i).cloned() {
-                                            cx.global::<AudioPlayer>().play_select();
-                                            this.library_state.focused = i;
-                                            this.launch_game_hub(game, cx);
-                                        }
-                                        cx.notify();
-                                    })),
+                                components::console::library_tile(
+                                    "library",
+                                    i,
+                                    format!("lib-tile-{i}"),
+                                    &games[i],
+                                    tile_w,
+                                    tile_h,
+                                    i == focused,
+                                    &colors,
+                                )
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if components::swipe::click_is_guarded(this.drag_ended) {
+                                        return;
+                                    }
+                                    // A click opens the game right away (no select-first step).
+                                    if let Some(game) = this.library_state.games.get(i).cloned() {
+                                        cx.global::<AudioPlayer>().play_select();
+                                        this.library_state.focused = i;
+                                        this.launch_game_hub(game, cx);
+                                    }
+                                    cx.notify();
+                                })),
                             );
                         }
                         row
@@ -4796,15 +4945,25 @@ impl NanoShell {
             list.into_any_element()
         };
 
+        // Dimmed wash of the focused game's art behind the grid.
+        let art = self.library_state.games.get(focused).and_then(components::console::game_art);
         div()
+            .relative()
             .size_full()
-            .flex()
-            .flex_col()
-            .bg(hex(&c.bg_base))
-            .child(header)
-            .child(body)
+            .overflow_hidden()
+            .child(components::console::backdrop(art, 0.62, c))
+            .child(
+                div()
+                    .relative()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .child(header)
+                    .child(body),
+            )
             .into_any_element()
     }
+
 }
 
 pub fn run() {

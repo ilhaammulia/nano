@@ -43,7 +43,7 @@ pub fn guide_overlay(ty: ControllerType, c: &Colors) -> impl IntoElement {
                         .min_w(px(110.))
                         .h(px(32.))
                         .px_3()
-                        .rounded(px(4.))
+                        .rounded(px(10.))
                         .bg(hex(&c.bg_surface))
                         .border_1()
                         .border_color(hex(&c.line()))
