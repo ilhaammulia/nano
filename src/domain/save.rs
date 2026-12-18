@@ -82,23 +82,40 @@ pub(crate) fn extract_serial_norm(text: &str) -> Option<String> {
     None
 }
 
-/// Whether a save name matches a game's disc serial / id or title.
-pub fn matches_game(save_name: &str, game: &Game) -> bool {
-    let id = norm(&game.id);
-    if id.is_empty() {
-        return false;
+/// The disc serial of a game, normalised. Ids are normally the serial, but a game added
+/// without one carries `FILE-<hash>`, and a duplicate dump `<serial>-<hash>`; fall back to
+/// the serial in the ROM file name so its saves still match.
+pub(crate) fn game_serial(game: &Game) -> Option<String> {
+    if !game.id.to_ascii_uppercase().starts_with("FILE-") {
+        if let Some(serial) = extract_serial_norm(&game.id) {
+            return Some(serial);
+        }
     }
+    let file = std::path::Path::new(&game.rom_path)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    extract_serial_norm(&file)
+}
+
+/// Whether a save name matches a game's disc serial / id / ROM file name / title.
+pub fn matches_game(save_name: &str, game: &Game) -> bool {
     // Exact serial match takes priority; if the game has a serial, don't let
     // loose substring/title checks cross-match another game's save.
-    if let Some(id_serial) = extract_serial_norm(&game.id) {
-        return extract_serial_norm(save_name).as_deref() == Some(id_serial.as_str());
+    if let Some(serial) = game_serial(game) {
+        return extract_serial_norm(save_name).as_deref() == Some(serial.as_str());
     }
     let s = norm(save_name);
-    if s == id {
-        return true;
+    if s.is_empty() {
+        return false;
     }
+    let id = norm(&game.id);
     let title = norm(&game.title);
-    !title.is_empty() && s == title
+    let stem = std::path::Path::new(&game.rom_path)
+        .file_stem()
+        .map(|n| norm(&n.to_string_lossy()))
+        .unwrap_or_default();
+    s == id || (!title.is_empty() && s == title) || (!stem.is_empty() && s == stem)
 }
 
 pub fn human_size(bytes: u64) -> String {
@@ -128,5 +145,58 @@ pub fn ago(t: Option<SystemTime>) -> String {
         60..=3599 => format!("{} min ago", secs / 60),
         3600..=86399 => format!("{} h ago", secs / 3600),
         _ => format!("{} days ago", secs / 86400),
+    }
+}
+
+#[cfg(test)]
+mod match_tests {
+    use super::*;
+
+    fn game(id: &str, title: &str, rom: &str) -> Game {
+        Game {
+            id: id.into(),
+            igdb_id: None,
+            title: title.into(),
+            summary: None,
+            genres: vec![],
+            release_year: None,
+            rating: None,
+            platform: "PSP".into(),
+            rom_path: rom.into(),
+            emulator_id: "ppsspp".into(),
+            cover_path: None,
+            backdrop_path: None,
+            is_favorite: false,
+            playtime_seconds: 0,
+            last_played_at: None,
+        }
+    }
+
+    #[test]
+    fn serial_id_matches_save_with_suffix() {
+        let g = game("ULUS-10041", "Crisis Core", "/r/crisis.iso");
+        assert!(matches_game("ULUS10041DATA00", &g));
+        assert!(!matches_game("ULUS10042DATA00", &g));
+    }
+
+    #[test]
+    fn hashed_duplicate_id_still_matches_serial() {
+        let g = game("ULUS-10041-a1b2c3d4", "Crisis Core", "/r/crisis.iso");
+        assert!(matches_game("ULUS10041DATA00", &g));
+    }
+
+    #[test]
+    fn file_id_falls_back_to_rom_name_serial() {
+        let g = game("FILE-12345abc", "Crisis Core", "/r/ULUS10041 - Crisis Core.iso");
+        assert!(matches_game("ULUS10041DATA00", &g));
+        assert!(!matches_game("ULUS99999DATA00", &g));
+    }
+
+    #[test]
+    fn file_id_without_serial_matches_title_or_rom_stem() {
+        let g = game("FILE-ffff0000", "Some Game", "/r/some_game.iso");
+        assert!(matches_game("Some Game", &g));
+        assert!(matches_game("some-game", &g));
+        assert!(!matches_game("Other", &g));
     }
 }

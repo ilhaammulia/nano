@@ -18,7 +18,7 @@ pub const HUB_CONTEXT_ITEMS: [&str; 5] = [
     "Choose metadata from RAWG",
     "Find game in folder",
     "Favorite / unfavorite",
-    "Remove from library",
+    "Remove game (keeps saves)",
 ];
 
 /// Props for the game detail view.
@@ -81,14 +81,14 @@ pub fn game_detail_view(
     // Left column sizing: the art keeps 16:9 and shrinks so the art plus the three
     // action buttons always fit inside the window without scrolling.
     let avail_h = (props.win_h - 127.0).max(360.0); // minus title bar and bottom bar
-    let col_pad = 24.0;
+    let col_pad = 32.0;
     let back_h = 40.0;
     let gaps = 12.0 + 16.0; // back -> art, art -> buttons
     let rows_h = 64.0 * HUB_ACTIONS as f32 + 8.0 * (HUB_ACTIONS as f32 - 1.0);
     let max_col_w = (props.win_w * 0.46).clamp(300.0, 860.0);
-    let art_h = (avail_h - 2.0 * col_pad - back_h - gaps - rows_h).max(140.0);
+    let art_h = (avail_h - 2.0 * col_pad - back_h - gaps - rows_h).max(96.0);
     let art_h = art_h.min(max_col_w * 9.0 / 16.0);
-    let art_w = (art_h * 16.0 / 9.0).min(max_col_w);
+    let art_w = (art_h * 16.0 / 9.0).max(300.0).min(max_col_w);
 
     let art_path = game
         .cover_path

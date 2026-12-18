@@ -264,7 +264,6 @@ pub fn emulators_view(
         .flex_col()
         .gap_3()
         .w_full()
-        .max_w(px(780.))
         .children(card_list)
         .child(
             div()

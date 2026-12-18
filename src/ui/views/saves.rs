@@ -265,43 +265,36 @@ fn save_card(
             .border_color(hex(&edge))
             .child(icon(Icon::Cloud, 44.0, &glyph))
             .into_any_element()
-    } else if let Some(game) = state.groups.get(index - 1).and_then(|g| g.game.as_ref()) {
-        let core_game = crate::core::models::Game {
-            id: game.id.clone(),
-            igdb_id: game.igdb_id,
-            title: game.title.clone(),
-            summary: game.summary.clone(),
-            genres: game.genres.clone(),
-            release_year: game.release_year,
-            rating: game.rating,
-            platform: game.platform.clone(),
-            rom_path: game.rom_path.clone(),
-            emulator_id: game.emulator_id.clone(),
-            cover_path: game.cover_path.clone(),
-            backdrop_path: game.backdrop_path.clone(),
-            is_favorite: game.is_favorite,
-            playtime_seconds: game.playtime_seconds,
-            last_played_at: game.last_played_at,
-        };
-        crate::ui::components::cover_tile("saves-thumb", index, format!("save-thumb-{index}"), &core_game, 84.0, 112.0, false, false, c)
-            .into_any_element()
+    } else if let Some(group) = state.groups.get(index - 1) {
+        // The game's cover when it has one; otherwise the emulator the save belongs to.
+        let cover = group
+            .game
+            .as_ref()
+            .filter(|g| g.cover_path.as_deref().is_some_and(|p| Path::new(p).is_file()));
+        match (cover, &group.game) {
+            (Some(game), _) => {
+                crate::ui::components::cover_tile("saves-thumb", index, format!("save-thumb-{index}"), game, 84.0, 112.0, false, false, c)
+                    .into_any_element()
+            }
+            _ => {
+                let emu = group_emulator(group);
+                div()
+                    .w(px(84.))
+                    .h(px(112.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(10.))
+                    .bg(hex(&c.bg_elevated))
+                    .border_1()
+                    .border_color(hex(&c.line()))
+                    .child(crate::ui::components::icons::emulator_logo(emu, 56.0))
+                    .into_any_element()
+            }
+        }
     } else {
-        div()
-            .w(px(84.))
-            .h(px(112.))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(10.))
-            .bg(hex(&c.bg_elevated))
-            .border_1()
-            .border_color(hex(&c.line()))
-            .text_size(gpui_kit::rems(36. / 16.))
-            .font_weight(FontWeight::BOLD)
-            .text_color(hex(&c.accent_secondary))
-            .child("?")
-            .into_any_element()
+        div().w(px(84.)).h(px(112.)).flex_none().into_any_element()
     };
 
     let (title, line1, line2): (String, String, String) = if index == 0 {
@@ -814,5 +807,16 @@ mod tests {
         assert_eq!(state.focused, 0);
         state.move_focus(-1, 0, 2);
         assert_eq!(state.focused, 3); // wraps backwards too
+    }
+}
+
+/// Which emulator a save group belongs to: the game's own, else the kind of its first save.
+fn group_emulator(group: &SaveGroup) -> &str {
+    if let Some(g) = &group.game {
+        return if g.emulator_id.is_empty() { &g.platform } else { &g.emulator_id };
+    }
+    match group.saves.first().map(|s| s.kind) {
+        Some(k) if k.starts_with("psp") => "ppsspp",
+        _ => "pcsx2",
     }
 }

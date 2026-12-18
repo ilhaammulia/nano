@@ -254,7 +254,7 @@ pub fn file_browser_view(
         .gap_3()
         .px_4()
         .mb_3()
-        .rounded(px(6.))
+        .rounded(px(10.))
         .bg(hex(&c.bg_surface))
         .border_1()
         .border_color(hex(&c.line()))
@@ -345,7 +345,7 @@ pub fn file_browser_view(
                 .gap_1()
                 .child(
                     div()
-                        .text_size(gpui_kit::rems(40. / 16.))
+                        .text_size(gpui_kit::rems(38. / 16.))
                         .text_color(hex(&c.text_primary))
                         .child("Add Games"),
                 )

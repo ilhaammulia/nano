@@ -206,7 +206,7 @@ pub fn scan_groups(games: &[Game]) -> Vec<SaveGroup> {
                 .map(|serial| {
                     games
                         .iter()
-                        .filter(|g| crate::domain::save::extract_serial_norm(&g.id).as_ref() == Some(serial))
+                        .filter(|g| crate::domain::save::game_serial(g).as_ref() == Some(serial))
                         .collect()
                 })
                 .unwrap_or_default();

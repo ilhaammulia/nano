@@ -312,6 +312,7 @@ pub struct NanoShell {
     launch_started: Option<u128>,
     /// Window width in px, set every frame (the Library grid sizes its tiles from it).
     win_w: f32,
+    win_h: f32,
     /// Tiles per row in the Library grid.
     library_cols: usize,
     /// Focused row in the Game Details action list.
@@ -513,6 +514,7 @@ impl NanoShell {
             game_menu_status: String::new(),
             launch_started: None,
             win_w: 1280.0,
+            win_h: 800.0,
             library_cols: 5,
             hub_focus: 0,
             quick_menu_opened: None,
@@ -628,8 +630,15 @@ impl NanoShell {
         games
     }
 
-    /// Take a game out of the library. Only the database entry goes; files stay on disk.
+    /// Remove a game: its ROM file and its library entry go. Save files, save states,
+    /// memory cards and the emulator settings are never touched.
     fn remove_game(&mut self, game: Game, cx: &mut Context<Self>) {
+        let rom = std::path::Path::new(&game.rom_path);
+        let rom_note = match std::fs::remove_file(rom) {
+            Ok(()) => "ROM deleted",
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => "ROM was already gone",
+            Err(_) => "ROM file could not be deleted",
+        };
         let result = match self.db.lock() {
             Ok(conn) => {
                 let repo = crate::infrastructure::database::SqliteGameRepository(&conn);
@@ -641,7 +650,7 @@ impl NanoShell {
             Ok(_) => {
                 self.after_library_change();
                 self.announce(&format!(
-                    "Removed {} from the library. Its files are still on disk.",
+                    "Removed {} from the library. {rom_note}; saves are kept.",
                     game.title
                 ));
             }
@@ -3605,6 +3614,7 @@ impl Render for NanoShell {
         // UI scale: 1.0 at 800p handheld, rising to 2.0 at 4K.
         self.ui_scale = (height / 800.0).clamp(1.0, 2.0);
         self.win_w = width;
+        self.win_h = height;
         self.grid_cols = (((width - 64. + 16.) / (180. * self.ui_scale + 16.)).floor() as usize).max(1);
         if self.nav.current() == Some(&View::Home) && !self.games.is_empty() {
             // Games first, then the two utility tiles (Library, Add games).
@@ -4501,11 +4511,12 @@ impl NanoShell {
                 }
             })
             .unwrap_or("Favorite / unfavorite");
-        let labels = [
+        let labels: [&str; 5] = [
             "Update info & cover",
             "Choose metadata from RAWG",
+            "Find game in folder",
             fav_label,
-            "Remove from library",
+            "Remove game (keeps saves)",
         ];
 
         let mut list = div()
@@ -4682,7 +4693,7 @@ impl NanoShell {
                     .child(item(2, "ctx-play", "Play").on_click(cx.listener(move |this, _, _, cx| {
                         this.activate_card_menu_item(index, 2, cx);
                     })))
-                    .child(item(3, "ctx-remove", "Remove from library").on_click(cx.listener(
+                    .child(item(3, "ctx-remove", "Remove game (keeps saves)").on_click(cx.listener(
                         move |this, _, _, cx| {
                             this.activate_card_menu_item(index, 3, cx);
                         },
@@ -4702,7 +4713,7 @@ impl NanoShell {
     ) -> AnyElement {
         let s = self.ui_scale;
         let n = self.games.len();
-        let pad = (40.0 * s).min(56.0);
+        let pad = 32.0 * s.min(1.5);
         let focused = self.focused.min(n.saturating_sub(1));
         let counts = self.library_state.counts;
         let tab_counts = [counts[0], counts[4], counts[3]];
@@ -4917,28 +4928,6 @@ impl NanoShell {
                     cx.notify();
                 }));
 
-            let more_hover = crate::ui::mix(&c.bg_elevated, &c.text_primary, 0.10);
-            let more_btn = div()
-                .id("home-more")
-                .size(px(56.))
-                .rounded(px(28.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .bg(hex(&crate::ui::components::buttons::alpha(&c.bg_elevated, "d9")))
-                .border_1()
-                .border_color(hex(&crate::ui::components::buttons::alpha(&c.line(), "cc")))
-                .text_size(gpui_kit::rems(22. / 16.))
-                .font_weight(FontWeight::BOLD)
-                .text_color(hex(&c.text_primary))
-                .hover(move |st| st.bg(hex(&more_hover)))
-                .child("···")
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let pos = gpui_kit::point(px((this.win_w * 0.5 - 120.0).max(24.0)), px(160.0));
-                    this.open_card_menu(focused, pos, cx);
-                }));
-
             let meta_row = div()
                 .flex()
                 .items_center()
@@ -4959,7 +4948,7 @@ impl NanoShell {
                         .text_color(hex(&c.text_primary))
                         .child(SharedString::from(game.title.clone())),
                 )
-                .child(div().flex().items_center().gap_3().pt_1().child(play_btn).child(more_btn));
+                .child(div().flex().items_center().gap_3().pt_1().child(play_btn));
         } else {
             // A utility tile at the end of the shelf is focused: Library or Add games.
             let library = self.focused == n;
@@ -5148,11 +5137,27 @@ impl NanoShell {
         let pad = 32.0 * s.min(1.5);
         let gap = 24.0 * s.min(1.5);
         let content_w = (self.win_w - 2.0 * pad).max(320.0);
-        let cols = (((content_w + gap) / (200.0 * s + gap)).floor() as usize).max(2);
-        self.library_cols = cols;
-        let tile_w = ((content_w - gap * (cols as f32 - 1.0)) / cols as f32).floor();
-        let tile_h = (tile_w * 1.5).floor();
         let caption_h = 76.0 * s.min(1.4);
+        // Title bar, header with filter tabs and action bar take roughly this much; the
+        // filter tabs wrap onto a second line in a narrow window.
+        let chrome_h = 63.0 + 170.0 * s + 70.0 * s + if self.win_w < 1100.0 { 50.0 } else { 0.0 };
+        let viewport_h = (self.win_h - chrome_h).max(200.0);
+        let mut cols = (((content_w + gap) / (200.0 * s + gap)).floor() as usize).max(2);
+        let tile_size = |cols: usize| {
+            let w = ((content_w - gap * (cols as f32 - 1.0)) / cols as f32).floor();
+            (w, (w * 1.5).floor())
+        };
+        // In a short window one row of tiles taller than the list would lose its top or its
+        // caption: add columns (smaller tiles) until a whole row fits.
+        while cols < 12 {
+            let (w, h) = tile_size(cols);
+            if h + caption_h + gap <= viewport_h || w <= 120.0 {
+                break;
+            }
+            cols += 1;
+        }
+        self.library_cols = cols;
+        let (tile_w, tile_h) = tile_size(cols);
 
         let pad_type = components::glyphs::current_type(cx.global::<Gamepad>().state());
         let shoulders = components::glyphs::hint_key_glyph("LB RB", pad_type);
@@ -5241,8 +5246,8 @@ impl NanoShell {
         let header = div()
             .w_full()
             .flex_none()
-            .px(px(pad))
-            .pt(px(6.))
+            .px(px(32.))
+            .pt_6()
             .pb_3()
             .flex()
             .flex_col()
@@ -5267,7 +5272,7 @@ impl NanoShell {
                                     .gap_4()
                                     .child(
                                         div()
-                                            .text_size(gpui_kit::rems(40. * s / 16.))
+                                            .text_size(gpui_kit::rems(38. / 16.))
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(hex(&c.text_primary))
                                             .child("Library"),
@@ -5305,11 +5310,17 @@ impl NanoShell {
         // Doing this every frame snapped the grid back to the focused tile on every repaint,
         // which stopped the mouse wheel and drag from scrolling down the list.
         let scroll_key = (focused, cols, n);
+        let row_h = tile_h + caption_h + gap;
         if self.library_scrolled_to != Some(scroll_key) {
             self.library_scrolled_to = Some(scroll_key);
-            self.library_scroll.scroll_to_item(focused / cols, gpui_kit::ScrollStrategy::Nearest);
+            // A row taller than the list would be pushed up and lose its top edge: align its top.
+            let strategy = if row_h > viewport_h {
+                gpui_kit::ScrollStrategy::Top
+            } else {
+                gpui_kit::ScrollStrategy::Nearest
+            };
+            self.library_scroll.scroll_to_item(focused / cols, strategy);
         }
-        let row_h = tile_h + caption_h + gap;
         // Virtual list: one list row = one row of tiles, so only the rows on screen are built.
         let row_count = n.div_ceil(cols);
         let list = gpui_kit::uniform_list(
@@ -5512,7 +5523,14 @@ pub fn run() {
                     // global on every poll would repaint the whole UI 60 times a second.
                     let mut events = Vec::new();
                     if let Some(g) = gilrs.as_mut() {
-                        while let Some(e) = g.next_event() {
+                        // Some pads report the D-pad as buttons and others as two axes: turn
+                        // the axes into buttons so both work, and let a held D-pad repeat.
+                        use gilrs::ev::filter::{axis_dpad_to_button, Filter, Repeat};
+                        while let Some(e) = g
+                            .next_event()
+                            .filter_ev(&axis_dpad_to_button, g)
+                            .filter_ev(&Repeat { after: Duration::from_millis(400), every: Duration::from_millis(110) }, g)
+                        {
                             events.push(e);
                         }
                     }
@@ -5543,7 +5561,18 @@ pub fn run() {
         })
         .detach();
 
-        let bounds = Bounds::centered(None, size(px(1280.), px(720.)), cx);
+        // Open big (1600x900), but never larger than 92% of the screen.
+        let (win_w, win_h) = match cx.primary_display() {
+            Some(d) => {
+                let b = d.bounds().size;
+                (
+                    (f32::from(b.width) * 0.92).min(1600.0).max(1000.0),
+                    (f32::from(b.height) * 0.92).min(900.0).max(640.0),
+                )
+            }
+            None => (1600.0, 900.0),
+        };
+        let bounds = Bounds::centered(None, size(px(win_w), px(win_h)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             // Hide the OS caption; Nano draws its own title strip with window buttons.
@@ -5554,7 +5583,7 @@ pub fn run() {
             }),
             ..Default::default()
         };
-        eprintln!("nano: opening window (1280x720)");
+        eprintln!("nano: opening window ({win_w}x{win_h})");
         let window_ctx = gpui_kit::open_window(options, cx, move |_, cx| {
             let engine = engine.take().expect("shell is built once");
             let config = config.clone();

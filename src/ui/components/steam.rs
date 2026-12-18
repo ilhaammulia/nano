@@ -203,9 +203,10 @@ pub fn page(
                                 .child(SharedString::from(title.to_string())),
                         ),
                 )
-                .child(pill_button("page-back", "←  Back", false, c, cx).on_click(cx.listener(
-                    |this, _, _, cx| this.go_back(cx),
-                ))),
+                .children((!matches!(title, "Settings" | "Emulators" | "Saves")).then(|| {
+                    pill_button("page-back", "←  Back", false, c, cx)
+                        .on_click(cx.listener(|this, _, _, cx| this.go_back(cx)))
+                })),
         )
         .child(
             div()

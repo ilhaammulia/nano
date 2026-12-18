@@ -333,7 +333,7 @@ pub fn keyboard_view(
         .bg(hex(&c.bg_elevated))
         .border_1()
         .border_color(hex(&c.line()))
-        .rounded(px(6.))
+        .rounded(px(10.))
         .shadow_2xl()
         .px_8()
         .py_6()

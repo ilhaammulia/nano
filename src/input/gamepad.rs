@@ -85,8 +85,15 @@ impl Gamepad {
                     EventType::ButtonReleased(btn, _) => {
                         self.state.buttons.remove(&btn);
                     }
+                    // A held D-pad keeps moving the selection; held face buttons must not
+                    // fire again (a held A would launch twice).
                     EventType::ButtonRepeated(btn, _) => {
-                        self.state.just_pressed.push(btn);
+                        if matches!(
+                            btn,
+                            Button::DPadUp | Button::DPadDown | Button::DPadLeft | Button::DPadRight
+                        ) {
+                            self.state.just_pressed.push(btn);
+                        }
                     }
                     EventType::AxisChanged(axis, value, _) => {
                         match axis {

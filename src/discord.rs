@@ -1,4 +1,5 @@
-//! Discord Rich Presence: shows "Playing <game>" on your Discord profile.
+//! Discord Rich Presence: shows "Playing <game>" on your Discord profile, or "Idling in Nano"
+//! while Nano is open with no game running.
 //!
 //! A background thread owns the connection to the Discord app (so the UI never waits) and
 //! reconnects by itself when Discord is started later. Nano's own Discord application is
@@ -39,6 +40,10 @@ impl Presence {
         let (tx, rx) = mpsc::channel::<Msg>();
         thread::spawn(move || {
             let mut id = String::new();
+            let started = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
             let mut client: Option<DiscordIpcClient> = None;
             let mut current: Option<(String, String, i64)> = None;
             loop {
@@ -55,13 +60,13 @@ impl Presence {
                     Ok(Msg::Clear) => current = None,
                     // Timeout: retry below in case Discord was started after the game.
                     Err(RecvTimeoutError::Timeout) => {
-                        if client.is_some() || current.is_none() {
+                        if client.is_some() {
                             continue;
                         }
                     }
                     Err(RecvTimeoutError::Disconnected) => return,
                 }
-                apply(&id, &mut client, &current);
+                apply(&id, &started, &mut client, &current);
             }
         });
         Self { tx }
@@ -81,7 +86,7 @@ impl Presence {
     }
 }
 
-fn apply(id: &str, client: &mut Option<DiscordIpcClient>, current: &Option<(String, String, i64)>) {
+fn apply(id: &str, started: &i64, client: &mut Option<DiscordIpcClient>, current: &Option<(String, String, i64)>) {
     if id.is_empty() {
         if let Some(mut c) = client.take() {
             let _ = c.close();
@@ -89,10 +94,6 @@ fn apply(id: &str, client: &mut Option<DiscordIpcClient>, current: &Option<(Stri
         return;
     }
     if client.is_none() {
-        // Nothing to show yet: do not bother Discord until a game starts.
-        if current.is_none() {
-            return;
-        }
         let mut c = DiscordIpcClient::new(id);
         if c.connect().is_err() {
             return; // Discord is not running; try again on the next tick.
@@ -115,7 +116,15 @@ fn apply(id: &str, client: &mut Option<DiscordIpcClient>, current: &Option<(Stri
                 )
                 .buttons(vec![activity::Button::new("Get Nano", "https://github.com/ilhaammulia/nano")]),
         ),
-        None => c.clear_activity(),
+        // Nano is open but no game is running.
+        None => c.set_activity(
+            activity::Activity::new()
+                .details("Idling in Nano")
+                .state("Browsing the game library")
+                .timestamps(activity::Timestamps::new().start(*started))
+                .assets(activity::Assets::new().large_image("nano").large_text("Nano game launcher"))
+                .buttons(vec![activity::Button::new("Get Nano", "https://github.com/ilhaammulia/nano")]),
+        ),
     };
     if result.is_err() {
         // Discord closed: drop the connection and reconnect next time.

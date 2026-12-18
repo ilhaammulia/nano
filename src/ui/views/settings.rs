@@ -447,9 +447,9 @@ pub fn settings_view(
                 div()
                     .id(("set-opt", i))
                     .w_full()
+                    .h(px(64.))
                     .px_4()
-                    .py_3()
-                    .rounded(px(6.))
+                    .rounded(px(10.))
                     .cursor_pointer()
                     .bg(hex(&if focused { c.bg_elevated.clone() } else { c.bg_surface.clone() }))
                     .border_3()
@@ -463,8 +463,9 @@ pub fn settings_view(
                     }))
                     .child(
                         div()
+                            .text_size(gpui_kit::rems(24. / 16.))
                             .text_color(hex(&c.text_primary))
-                            .font_weight(if focused { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                            .font_weight(FontWeight::MEDIUM)
                             .child(opt.label.clone()),
                     )
                     .child(
@@ -483,7 +484,7 @@ pub fn settings_view(
                             } else {
                                 c.line()
                             }))
-                            .text_xs()
+                            .text_size(gpui_kit::rems(16. / 16.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(hex(&if is_on || opt.label == "Theme" {
                                 c.bg_base.clone()
