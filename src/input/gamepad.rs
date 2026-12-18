@@ -26,6 +26,8 @@ pub struct GamepadState {
     pub exit_requested: bool,
     /// Name of the connected controller as reported by the OS (e.g. "Xbox Wireless Controller").
     pub controller_name: String,
+    /// USB vendor id of the controller, when the OS reports one (used to tell brands apart).
+    pub vendor_id: Option<u16>,
 }
 
 impl GamepadState {
@@ -62,9 +64,11 @@ impl Gamepad {
         }
     }
 
-    /// Remember the connected controller's name so glyphs can match its brand.
-    pub fn set_controller_name(&mut self, name: String) {
+    /// Remember the connected controller's name and vendor so glyphs can match its brand.
+    pub fn set_controller(&mut self, name: String, vendor_id: Option<u16>) {
         self.state.controller_name = name;
+        self.state.vendor_id = vendor_id;
+        self.state.connected = true;
     }
 
     /// Called by the foreground poll task once per frame.

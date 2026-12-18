@@ -132,9 +132,13 @@ pub fn game_detail_view(
             .px_3()
             .py_1()
             .rounded(px(10.))
+            .flex()
+            .items_center()
+            .gap_2()
             .bg(hex(&crate::ui::components::buttons::alpha(&c.bg_base, "99")))
             .text_size(gpui_kit::rems(1.))
             .text_color(hex(&c.text_primary))
+            .child(crate::ui::components::icons::emulator_logo(&game.platform, 18.))
             .child(SharedString::from(game.platform.to_uppercase())),
     );
 
@@ -292,6 +296,7 @@ pub fn game_detail_view(
                         .text_size(gpui_kit::rems(17. / 16.))
                         .font_weight(FontWeight::BOLD)
                         .text_color(hex(&c.accent_secondary))
+                        .child(crate::ui::components::icons::emulator_logo(&game.platform, 22.))
                         .child(SharedString::from(format!("{} · INSTALLED", game.platform.to_uppercase())))
                         .when(game.is_favorite, |d| d.child(
                             div()

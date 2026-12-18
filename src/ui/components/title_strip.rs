@@ -28,6 +28,8 @@ fn logo(size: f32) -> impl IntoElement {
 
 pub fn title_strip(
     section: &str,
+    active_tab: usize,
+    narrow: bool,
     clock: &str,
     sync: &str,
     syncing: bool,
@@ -74,14 +76,55 @@ pub fn title_strip(
                         .text_color(hex(&c.text_primary))
                         .child("NANO"),
                 )
-                .child(div().w(px(1.)).h(px(18.)).bg(hex(&alpha(&c.line(), "cc"))))
-                .child(
+                .child(div().w(px(1.)).h(px(18.)).bg(hex(&alpha(&c.line(), "cc")))),
+        )
+        .child(
+            div()
+                .h_full()
+                .flex()
+                .items_center()
+                .gap_1()
+                .children(crate::ui::TABS.iter().enumerate().map(|(i, (label, icon))| {
+                    let on = i == active_tab;
+                    let hover = alpha(&c.text_primary, "14");
                     div()
-                        .text_size(gpui_kit::rems(13. / 16.))
+                        .id(("nav-tab", i))
+                        .h(px(38.))
+                        .px_3()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .rounded(px(10.))
+                        .cursor_pointer()
+                        .text_size(gpui_kit::rems(15. / 16.))
                         .font_weight(FontWeight::BOLD)
-                        .text_color(hex(&c.text_secondary))
-                        .child(SharedString::from(section.to_uppercase())),
-                ),
+                        .when(on, |d| {
+                            d.bg(hex(&alpha(&c.accent_primary, "33")))
+                                .text_color(hex(&c.text_primary))
+                                .border_b_2()
+                                .border_color(hex(&c.accent_primary))
+                        })
+                        .when(!on, |d| {
+                            d.text_color(hex(&c.text_secondary))
+                                .hover(move |s| s.bg(hex(&hover)))
+                        })
+                        .child(crate::ui::components::icons::icon(
+                            *icon,
+                            18.,
+                            if on { &c.accent_primary } else { &c.text_secondary },
+                        ))
+                        .when(!narrow, |d| d.child(*label))
+                        .on_click(_cx.listener(move |this, _, _, cx| this.goto_tab(i, cx)))
+                }))
+                .when(!section.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .pl_3()
+                            .text_size(gpui_kit::rems(13. / 16.))
+                            .text_color(hex(&c.text_muted))
+                            .child(SharedString::from(format!("› {section}"))),
+                    )
+                }),
         )
         .child(
             div()
@@ -97,7 +140,7 @@ pub fn title_strip(
                 .items_center()
                 .gap_5()
                 .pr_4()
-                .child(
+                .when(!narrow, |d| d.child(
                     div()
                         .flex()
                         .items_center()
@@ -109,7 +152,7 @@ pub fn title_strip(
                                 .text_color(hex(&c.text_secondary))
                                 .child(SharedString::from(sync.to_string())),
                         ),
-                )
+                ))
                 .child(
                     div()
                         .text_size(gpui_kit::rems(17. / 16.))

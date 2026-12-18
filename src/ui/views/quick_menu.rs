@@ -174,7 +174,8 @@ fn menu_row(
         .relative()
         .left(px(if focused { (1.0 - pop) * 12.0 } else { 0.0 }))
         .w_full()
-        .h(px(72.))
+        .h(px(54.))
+        .flex_none()
         .flex()
         .items_center()
         .gap_4()
@@ -269,7 +270,7 @@ pub fn quick_menu_view(
             first_row_in_section = true;
         }
         if !first_row_in_section {
-            children.push(div().h(px(10.)).into_any_element());
+            children.push(div().flex_none().h(px(10.)).into_any_element());
         }
         first_row_in_section = false;
 

@@ -60,8 +60,8 @@ pub fn action_bar(
             this.open_quick_menu(cx);
             cx.notify();
         }));
-    let pad_type = crate::ui::components::glyphs::detect_controller_type(
-        &cx.global::<crate::input::gamepad::Gamepad>().state().controller_name,
+    let pad_type = crate::ui::components::glyphs::current_type(
+        cx.global::<crate::input::gamepad::Gamepad>().state(),
     );
     let lib_glyph = crate::ui::components::glyphs::hint_key_glyph("X", pad_type);
     let library = pill_shell("act-library".into(), c)

@@ -207,6 +207,17 @@ pub fn emulators_view(
                                 .gap_3()
                                 .child(
                                     div()
+                                        .size(px(44.))
+                                        .flex_none()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(px(10.))
+                                        .bg(hex(&c.bg_base))
+                                        .child(crate::ui::components::icons::emulator_logo(&card.id, 28.)),
+                                )
+                                .child(
+                                    div()
                                         .text_size(gpui_kit::rems(22. / 16.))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(hex(&c.text_primary))

@@ -365,6 +365,7 @@ impl NanopackBundle {
         let mut cover_path: Option<String> = None;
         let mut cover_note: Option<String> = None;
         match &best.cover {
+            _ if !crate::rom::rawg::download_covers() => {}
             Some(image) => {
                 let cache_dir = crate::rom::rawg::data_dir();
                 match crate::rom::rawg::download_cover_art(image, game_id, &cache_dir).await {

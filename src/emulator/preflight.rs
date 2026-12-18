@@ -105,3 +105,8 @@ pub fn patch_pcsx2_ini(ini_path: &str) -> io::Result<()> {
 pub fn patch_ppsspp_ini(ini_path: &str) -> io::Result<()> {
     patch_ini_file(ini_path, "Settings", PPSSPP_KEYS)
 }
+
+/// Make PCSX2 keep a resume state when it is closed, so the next launch continues there.
+pub fn enable_pcsx2_resume(ini_path: &str) -> io::Result<()> {
+    patch_ini_file(ini_path, "EmuCore", &[("SaveStateOnShutdown", "true")])
+}

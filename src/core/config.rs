@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NanoConfig {
     #[serde(default)]
     pub theme: String,
@@ -25,6 +25,35 @@ pub struct NanoConfig {
     /// Scale all text up by 25% (accessibility).
     #[serde(default)]
     pub large_text: bool,
+    /// Look new games up on RAWG (covers and info) right after they are added, and fill in
+    /// anything still missing when Nano starts.
+    #[serde(default = "yes")]
+    pub auto_scan: bool,
+    /// Download cover pictures from RAWG. Off keeps only the text info.
+    #[serde(default = "yes")]
+    pub download_covers: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Default for NanoConfig {
+    fn default() -> Self {
+        Self {
+            theme: String::new(),
+            device_name: String::new(),
+            device_id: String::new(),
+            rawg: RawgConfig::default(),
+            cloud: CloudConfig::default(),
+            discord: DiscordConfig::default(),
+            ui_sounds: false,
+            reduce_motion: false,
+            large_text: false,
+            auto_scan: true,
+            download_covers: true,
+        }
+    }
 }
 
 impl NanoConfig {
@@ -72,10 +101,61 @@ pub struct CloudConfig {
     pub token: String,
 }
 
-/// Discord Rich Presence. Leave `client_id` empty to turn it off.
+/// Discord Rich Presence.
+///
+/// Nano ships with its own Discord application, so turning it on needs no setup. A custom
+/// `client_id` (from https://discord.com/developers/applications) is optional and shows
+/// your own application's name after "Playing".
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct DiscordConfig {
-    /// Application ID from https://discord.com/developers/applications
+    /// On or off. Missing in older files: a saved custom ID meant "on".
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    /// Optional custom Application ID. Empty uses Nano's own application.
     #[serde(default)]
     pub client_id: String,
+}
+
+impl DiscordConfig {
+    /// Is Rich Presence switched on?
+    pub fn is_on(&self) -> bool {
+        self.enabled.unwrap_or(!self.client_id.trim().is_empty())
+    }
+
+    /// The Application ID to connect with: the custom one, else Nano's built-in one.
+    /// Empty when presence is off or no ID is available.
+    pub fn effective_id(&self) -> String {
+        if !self.is_on() {
+            return String::new();
+        }
+        let custom = self.client_id.trim();
+        if custom.is_empty() {
+            crate::discord::DEFAULT_APP_ID.to_string()
+        } else {
+            custom.to_string()
+        }
+    }
+}
+
+#[cfg(test)]
+mod discord_tests {
+    use super::*;
+
+    #[test]
+    fn discord_follows_custom_id_unless_switched() {
+        let mut d = DiscordConfig::default();
+        assert!(!d.is_on());
+        d.client_id = "123456789012345678".into();
+        assert!(d.is_on());
+        assert_eq!(d.effective_id(), "123456789012345678");
+        d.enabled = Some(false);
+        assert!(!d.is_on());
+        assert_eq!(d.effective_id(), "");
+    }
+
+    #[test]
+    fn new_config_scans_and_downloads_covers() {
+        let c = NanoConfig::default();
+        assert!(c.auto_scan && c.download_covers);
+    }
 }

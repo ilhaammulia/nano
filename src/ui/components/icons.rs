@@ -22,6 +22,10 @@ pub enum Icon {
     Download,
     Gamepad,
     Disc,
+    /// Handheld with screen and buttons (PPSSPP).
+    Handheld,
+    /// Upright console with a disc slot (PCSX2).
+    Console,
 }
 
 fn path(icon: Icon) -> &'static str {
@@ -39,6 +43,8 @@ fn path(icon: Icon) -> &'static str {
         Icon::Check => r#"<path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="C" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>"#,
         Icon::Download => r#"<g fill="none" stroke="C" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="M7.5 11L12 15.5 16.5 11"/><path d="M4.5 19.5h15"/></g>"#,
         Icon::Gamepad => r#"<g fill="none" stroke="C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 7h11a4 4 0 0 1 3.9 3.1l1.1 5.4a2.6 2.6 0 0 1-4.5 2.2L16.5 16h-9l-1.5 1.7a2.6 2.6 0 0 1-4.5-2.2l1.1-5.4A4 4 0 0 1 6.5 7z"/><path d="M8 10.5v4M6 12.5h4"/><circle cx="15.5" cy="11.5" r=".6" fill="C"/><circle cx="17.8" cy="13.5" r=".6" fill="C"/></g>"#,
+        Icon::Handheld => r#"<g fill="none" stroke="C" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="6.5" width="21" height="11" rx="4"/><rect x="7.5" y="8.5" width="9" height="7" rx="1.2"/><path d="M4 10.5v3M2.5 12h3"/><circle cx="19" cy="11" r=".5" fill="C"/><circle cx="19" cy="13.2" r=".5" fill="C"/></g>"#,
+        Icon::Console => r#"<g fill="none" stroke="C" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M9.5 7h5M9.5 10h5"/><circle cx="12" cy="16.2" r="1.6"/></g>"#,
         Icon::Disc => r#"<g fill="none" stroke="C" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></g>"#,
     }
 }
@@ -62,4 +68,37 @@ fn image(icon: Icon, color: &str) -> Arc<Image> {
 /// An icon `size` px square in the given `#RRGGBB` colour.
 pub fn icon(icon: Icon, size: f32, color: &str) -> gpui_kit::Img {
     img(image(icon, color)).size(px(size)).flex_none()
+}
+
+/// The icon for an emulator, by its id (`ppsspp`, `pcsx2`) or the platform it plays.
+pub fn emulator_icon(id_or_platform: &str) -> Icon {
+    match id_or_platform.to_lowercase().as_str() {
+        "ppsspp" | "psp" => Icon::Handheld,
+        "pcsx2" | "ps2" => Icon::Console,
+        _ => Icon::Gamepad,
+    }
+}
+
+/// The emulator's own logo, `size` px square. Falls back to a gamepad for unknown ones.
+pub fn emulator_logo(id_or_platform: &str, size: f32) -> gpui_kit::Img {
+    static PCSX2: OnceLock<Arc<Image>> = OnceLock::new();
+    static PPSSPP: OnceLock<Arc<Image>> = OnceLock::new();
+    let logo = match id_or_platform.to_lowercase().as_str() {
+        "pcsx2" | "ps2" => PCSX2
+            .get_or_init(|| {
+                Arc::new(Image::from_bytes(ImageFormat::Png, include_bytes!("../../../assets/emulators/pcsx2.png").to_vec()))
+            })
+            .clone(),
+        "ppsspp" | "psp" => PPSSPP
+            .get_or_init(|| {
+                {
+                    // The renderer drops the whole logo when it meets the drop-shadow filter.
+                    let svg = include_str!("../../../assets/emulators/ppsspp.svg").replace(";filter:url(#cvfj)", "");
+                    Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes()))
+                }
+            })
+            .clone(),
+        _ => return img(image(Icon::Gamepad, "#FFFFFF")).size(px(size)).flex_none(),
+    };
+    img(logo).size(px(size)).flex_none()
 }

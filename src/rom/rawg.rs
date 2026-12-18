@@ -12,6 +12,18 @@ use std::path::Path;
 
 const BASE: &str = "https://api.rawg.io/api";
 
+static DOWNLOAD_COVERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Turn cover downloads on or off for every lookup (the "Download covers" setting).
+pub fn set_download_covers(on: bool) {
+    DOWNLOAD_COVERS.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Are covers downloaded right now?
+pub fn download_covers() -> bool {
+    DOWNLOAD_COVERS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// RAWG client configured with the user's API key.
 #[derive(Debug, Clone)]
 pub struct RawgClient {

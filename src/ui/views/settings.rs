@@ -67,6 +67,10 @@ pub enum SettingsAction {
     ToggleVibration,
     ToggleAutoScan,
     ToggleDownloadCovers,
+    /// Type the RAWG API key (opens the on-screen keyboard).
+    EditRawgKey,
+    /// Turn Discord Rich Presence on or off.
+    ToggleDiscord,
     /// Check GitHub Releases for a newer Nano and install it if there is one.
     CheckForUpdates,
     /// Open the Nano server sign-in screen, optionally focusing a field (0 host, 1 user, 2 password).
@@ -75,6 +79,16 @@ pub enum SettingsAction {
     SyncCloudNow,
     OpenEmulators,
     OpenDiscord,
+}
+
+/// Show a secret as "Not set" or dots plus its last 4 characters.
+pub fn mask_key(key: &str) -> String {
+    let key = key.trim();
+    if key.is_empty() {
+        return "Not set".into();
+    }
+    let tail: String = key.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect();
+    format!("••••{tail}")
 }
 
 /// State for the two-pane settings view.
@@ -98,6 +112,10 @@ pub struct SettingsState {
     pub cloud_username: String,
     pub cloud_signed_in: bool,
     pub discord_enabled: bool,
+    /// Custom Discord Application ID (empty = Nano's own).
+    pub discord_custom_id: String,
+    /// The saved RAWG key (shown masked).
+    pub rawg_key: String,
     pub status: String,
 }
 
@@ -124,13 +142,15 @@ impl SettingsState {
             reduce_motion: config.reduce_motion,
             large_text: config.large_text,
             vibration: false,
-            auto_scan: false,
-            download_covers: true,
+            auto_scan: config.auto_scan,
+            download_covers: config.download_covers,
             cloud_server: config.cloud.server_url.clone(),
             cloud_username: config.cloud.username.clone(),
             cloud_signed_in: !config.cloud.server_url.trim().is_empty()
                 && !config.cloud.token.trim().is_empty(),
-            discord_enabled: !config.discord.client_id.trim().is_empty(),
+            discord_enabled: config.discord.is_on(),
+            discord_custom_id: config.discord.client_id.trim().to_string(),
+            rawg_key: config.rawg.api_key.trim().to_string(),
             status: String::new(),
         }
     }
@@ -198,8 +218,13 @@ impl SettingsState {
             }
             SettingsCategory::Discord => vec![
                 SettingsOption { label: "Rich presence".into(), value: if self.discord_enabled { "On" } else { "Off" }.into() },
+                SettingsOption {
+                    label: "Custom application".into(),
+                    value: if self.discord_custom_id.is_empty() { "Nano (built-in)".into() } else { self.discord_custom_id.clone() },
+                },
             ],
             SettingsCategory::Library => vec![
+                SettingsOption { label: "RAWG API key".into(), value: mask_key(&self.rawg_key) },
                 SettingsOption { label: "Auto-scan on start".into(), value: if self.auto_scan { "On" } else { "Off" }.into() },
                 SettingsOption { label: "Download covers".into(), value: if self.download_covers { "On" } else { "Off" }.into() },
             ],
@@ -242,7 +267,9 @@ impl SettingsState {
             "Sync now" => Some(SettingsAction::SyncCloudNow),
             "Sign out" => Some(SettingsAction::SignOutCloud),
             "PCSX2 path" | "PPSSPP path" => Some(SettingsAction::OpenEmulators),
-            "Rich presence" => Some(SettingsAction::OpenDiscord),
+            "Rich presence" => Some(SettingsAction::ToggleDiscord),
+            "Custom application" => Some(SettingsAction::OpenDiscord),
+            "RAWG API key" => Some(SettingsAction::EditRawgKey),
             "Check for updates" => Some(SettingsAction::CheckForUpdates),
             _ => None,
         }
@@ -411,7 +438,7 @@ pub fn settings_view(
             let focused = state.option_focused == i && state.in_category;
             let is_pill = matches!(opt.value.as_str(), "On" | "Off") || opt.label == "Theme";
             let is_on = opt.value == "On";
-            if is_pill {
+            let row: gpui_kit::AnyElement = if is_pill {
                 let value_text = if opt.label == "Theme" {
                     format!("‹  {}  ›", opt.value)
                 } else {
@@ -481,6 +508,33 @@ pub fn settings_view(
                     this.settings_option_click(i, cx);
                 }))
                 .into_any_element()
+            };
+            // Emulator rows carry the emulator's icon.
+            let emu = match opt.label.as_str() {
+                "PCSX2 path" => Some("pcsx2"),
+                "PPSSPP path" => Some("ppsspp"),
+                _ => None,
+            };
+            match emu {
+                Some(id) => div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .size(px(48.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(10.))
+                            .bg(hex(&c.bg_surface))
+                            .child(crate::ui::components::icons::emulator_logo(id, 28.)),
+                    )
+                    .child(div().flex_1().min_w_0().child(row))
+                    .into_any_element(),
+                None => row,
             }
         })
         .collect();
@@ -576,4 +630,15 @@ pub fn settings_view(
         cx,
     )
     .into_any_element()
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::mask_key;
+
+    #[test]
+    fn key_is_hidden_except_last_four() {
+        assert_eq!(mask_key(""), "Not set");
+        assert_eq!(mask_key(" abcdef1234 "), "••••1234");
+    }
 }

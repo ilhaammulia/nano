@@ -71,6 +71,15 @@ pub(crate) enum View {
     FileBrowser,
 }
 
+/// The main sections shown as tabs in the title bar, in order.
+pub(crate) const TABS: [(&str, components::icons::Icon); 5] = [
+    ("Home", components::icons::Icon::Grid),
+    ("Library", components::icons::Icon::Disc),
+    ("Emulators", components::icons::Icon::Gamepad),
+    ("Saves", components::icons::Icon::Cloud),
+    ("Settings", components::icons::Icon::Gear),
+];
+
 /// Which text field the on-screen keyboard is editing.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum KeyboardTarget {
@@ -80,6 +89,8 @@ pub(crate) enum KeyboardTarget {
     DiscordId,
     LibrarySearch,
     RawgQuery,
+    /// The RAWG API key typed from Settings → Library.
+    RawgKey,
 }
 
 /// What the keyboard is currently editing (view + field).
@@ -283,6 +294,10 @@ pub struct NanoShell {
     discord_state: crate::ui::views::discord_setup::DiscordState,
     /// A game waiting for the pre-launch sync to finish.
     pending_launch: Option<Game>,
+    /// Set while the emulator is saving and closing in the background.
+    closing: Arc<std::sync::atomic::AtomicBool>,
+    /// Bring Nano back to the front once the emulator is gone.
+    pending_refocus: bool,
     /// Notification cards in the top-right corner (newest last, max 3 shown).
     notifications: Vec<components::Notification>,
     /// Guide button overlay (controller legend) is open.
@@ -309,6 +324,8 @@ pub struct NanoShell {
     context_menu_focus: usize,
     /// Active RAWG metadata picker modal, if open.
     rawg_picker: Option<RawgPickerState>,
+    /// Text typed for the RAWG API key while its keyboard is open.
+    rawg_key_draft: String,
     /// Cards per row, measured from the window width each frame.
     grid_cols: usize,
     /// Scroll handle for the horizontal home shelf.
@@ -414,6 +431,8 @@ impl NanoShell {
                     Button::Mode => keys.push("guide"),
                     Button::LeftTrigger => keys.push("lb"),
                     Button::RightTrigger => keys.push("rb"),
+                    Button::LeftTrigger2 => keys.push("tab_prev"),
+                    Button::RightTrigger2 => keys.push("tab_next"),
                     _ => {}
                 }
             }
@@ -482,6 +501,8 @@ impl NanoShell {
             syncing: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             last_sync_at: None,
             pending_launch: None,
+            closing: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            pending_refocus: false,
             watch_flag: None,
             presence: crate::discord::Presence::new(),
             discord_state: Default::default(),
@@ -498,6 +519,7 @@ impl NanoShell {
             context_menu: None,
             context_menu_focus: 0,
             rawg_picker: None,
+            rawg_key_draft: String::new(),
             grid_cols: 6,
             shelf_scroll: ScrollHandle::new(),
             home_scroll: ScrollHandle::new(),
@@ -539,8 +561,12 @@ impl NanoShell {
         };
         shell.apply_theme(&initial, cx);
         shell.settings_state.status.clear();
-        let discord_id = shell.cfg().discord.client_id;
-        shell.presence.set_client_id(&discord_id);
+        shell.apply_discord_config();
+        crate::rom::rawg::set_download_covers(config_ref.download_covers);
+        // Fill in covers and info for games that never got them, once the window is up.
+        if config_ref.auto_scan {
+            shell.scan_missing(cx);
+        }
         // Boot chime, played once at startup.
         let audio = cx.global::<AudioPlayer>();
         audio.play_boot();
@@ -762,6 +788,62 @@ impl NanoShell {
             cx.global::<AudioPlayer>().play_tab();
         }
         cx.notify();
+    }
+
+    /// Which title-bar tab the current screen belongs to (the deepest main section in the stack).
+    fn active_tab(&self) -> usize {
+        self.nav
+            .as_slice()
+            .iter()
+            .rev()
+            .find_map(|v| match v {
+                View::Home => Some(0),
+                View::Library => Some(1),
+                View::Emulators => Some(2),
+                View::Saves => Some(3),
+                View::Settings => Some(4),
+                _ => None,
+            })
+            .unwrap_or(0)
+    }
+
+    /// Jump straight to a main section from anywhere (title-bar tab, LT/RT, Ctrl+Tab, Alt+1..5).
+    pub(crate) fn goto_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+        let target = match index {
+            0 => View::Home,
+            1 => View::Library,
+            2 => View::Emulators,
+            3 => View::Saves,
+            _ => View::Settings,
+        };
+        if self.nav.len() == 1 && self.nav.current() == Some(&target) {
+            return;
+        }
+        if self.nav.current() == Some(&target) {
+            return;
+        }
+        self.context_menu = None;
+        self.in_game_menu = None;
+        self.nav.clear_to_home();
+        cx.global::<AudioPlayer>().play_tab();
+        match target {
+            View::Library => {
+                self.refresh_library();
+                self.nav.push(View::Library);
+            }
+            View::Saves => self.open_saves(),
+            View::Home => {}
+            other => {
+                self.nav.push(other);
+            }
+        }
+        cx.notify();
+    }
+
+    fn cycle_tab(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let n = TABS.len() as isize;
+        let next = (self.active_tab() as isize + delta).rem_euclid(n) as usize;
+        self.goto_tab(next, cx);
     }
 
     pub(crate) fn open_search(&mut self, cx: &mut Context<Self>) {
@@ -1030,6 +1112,9 @@ impl NanoShell {
                     p.query_dirty = true;
                 }
             }
+            KeyboardTarget::RawgKey => {
+                self.rawg_key_draft.extend(text.chars().filter(|c| !c.is_whitespace() && !c.is_control()));
+            }
         }
     }
 
@@ -1052,6 +1137,9 @@ impl NanoShell {
                     p.query.pop();
                     p.query_dirty = true;
                 }
+            }
+            KeyboardTarget::RawgKey => {
+                self.rawg_key_draft.pop();
             }
         }
     }
@@ -1232,13 +1320,59 @@ impl NanoShell {
             SettingsAction::ToggleAutoScan => {
                 self.settings_state.auto_scan = !self.settings_state.auto_scan;
                 let on = self.settings_state.auto_scan;
-                self.settings_state.status = format!("Auto-scan on start: {}", if on { "On" } else { "Off" });
+                let path = self.data_dir.join("nano.toml");
+                let _ = crate::application::SettingsUseCase::update_and_save(
+                    &self.config,
+                    &path,
+                    |cfg| cfg.auto_scan = on,
+                );
+                self.settings_state.status = if on {
+                    "Auto-scan: On. New games get covers and info from RAWG".into()
+                } else {
+                    "Auto-scan: Off. Use Update games to fetch covers and info".into()
+                };
+                if on {
+                    self.scan_missing(cx);
+                }
                 cx.notify();
             }
             SettingsAction::ToggleDownloadCovers => {
                 self.settings_state.download_covers = !self.settings_state.download_covers;
                 let on = self.settings_state.download_covers;
+                let path = self.data_dir.join("nano.toml");
+                let _ = crate::application::SettingsUseCase::update_and_save(
+                    &self.config,
+                    &path,
+                    |cfg| cfg.download_covers = on,
+                );
+                crate::rom::rawg::set_download_covers(on);
                 self.settings_state.status = format!("Download covers: {}", if on { "On" } else { "Off" });
+                cx.notify();
+            }
+            SettingsAction::EditRawgKey => {
+                self.rawg_key_draft = self.cfg().rawg.api_key;
+                self.keyboard_state = Some(KeyboardState::default());
+                self.keyboard_edit = Some(KeyboardEdit { target: KeyboardTarget::RawgKey, field: 0 });
+                cx.global::<AudioPlayer>().play_modal(true);
+                cx.notify();
+            }
+            SettingsAction::ToggleDiscord => {
+                let on = !self.cfg().discord.is_on();
+                let path = self.data_dir.join("nano.toml");
+                let _ = crate::application::SettingsUseCase::update_and_save(
+                    &self.config,
+                    &path,
+                    |cfg| cfg.discord.enabled = Some(on),
+                );
+                self.apply_discord_config();
+                let cfg = self.cfg();
+                self.settings_state.status = if !on {
+                    "Discord status turned off".into()
+                } else if cfg.discord.effective_id().is_empty() {
+                    "Discord status needs an Application ID: open Custom application".into()
+                } else {
+                    "Discord status is on. It shows when you play a game".into()
+                };
                 cx.notify();
             }
             SettingsAction::OpenCloudLogin(field) => self.open_cloud_login_at(field),
@@ -1557,12 +1691,19 @@ impl NanoShell {
             self.clock_minute = minute;
             changed = true;
         }
+        // Esc inside the emulator: save a state, close it and come back to Nano.
+        let esc = self.launch_handle.as_mut().map(|h| h.esc_pressed()).unwrap_or(false);
+        if esc {
+            self.stop_emulator();
+            changed = true;
+        }
         let exited = self
             .launch_handle
             .as_mut()
             .map(|h| h.try_wait().is_some())
             .unwrap_or(false);
         if exited {
+            self.pending_refocus = true;
             self.launch_handle = None;
             self.in_game_menu = None;
             self.finish_play_session();
@@ -1570,7 +1711,20 @@ impl NanoShell {
             self.start_cloud_sync(2, None);
             changed = true;
         }
+        if self.pending_refocus && !self.closing.load(std::sync::atomic::Ordering::SeqCst) {
+            self.pending_refocus = false;
+            self.focus_nano(cx);
+            changed = true;
+        }
         changed
+    }
+
+    /// Bring the Nano window back to the front, un-minimizing it if needed.
+    fn focus_nano(&mut self, cx: &mut Context<Self>) {
+        if let Some(handle) = self.app_window {
+            let _ = handle.update(cx, |_, window, _| window.activate_window());
+        }
+        cx.activate(true);
     }
 
     fn poll_background(&mut self, cx: &mut Context<Self>) -> bool {
@@ -1618,7 +1772,7 @@ impl NanoShell {
             let text = report.summary();
             self.announce(&text);
             self.after_library_change();
-            if !report.added_ids.is_empty() {
+            if !report.added_ids.is_empty() && self.cfg().auto_scan {
                 self.fetch_metadata(report.added_ids.clone(), cx);
             }
         }
@@ -1825,16 +1979,31 @@ impl NanoShell {
         self.presence.clear();
     }
 
-    /// Open the Discord setup screen, prefilled with the current Application ID.
+    /// Push the saved Discord settings to the presence worker and the Settings screen.
+    fn apply_discord_config(&mut self) {
+        let cfg = self.cfg().discord;
+        self.presence.set_client_id(&cfg.effective_id());
+        self.settings_state.discord_enabled = cfg.is_on();
+        self.settings_state.discord_custom_id = cfg.client_id.trim().to_string();
+    }
+
+    /// Open the Discord setup screen, prefilled with the saved settings.
     fn open_discord_setup(&mut self) {
-        let id = self.cfg().discord.client_id;
-        self.discord_state = crate::ui::views::discord_setup::DiscordState { id, focused: 0, status: String::new() };
+        let cfg = self.cfg().discord;
+        self.discord_state = crate::ui::views::discord_setup::DiscordState {
+            enabled: cfg.is_on(),
+            id: cfg.client_id.trim().to_string(),
+            builtin: !crate::discord::DEFAULT_APP_ID.is_empty(),
+            focused: 0,
+            status: String::new(),
+        };
         self.nav.push(View::Discord);
     }
 
     fn save_discord(&mut self, cx: &mut Context<Self>) {
         let id = self.discord_state.id.trim().to_string();
-        if !id.is_empty() && !(id.chars().all(|c| c.is_ascii_digit()) && id.len() >= 15) {
+        let enabled = self.discord_state.enabled;
+        if !id.is_empty() && !crate::discord::valid_app_id(&id) {
             self.discord_state.status = "The Application ID is a long number (about 18 digits)".into();
             return;
         }
@@ -1842,14 +2011,65 @@ impl NanoShell {
         let _ = crate::application::SettingsUseCase::update_and_save(
             &self.config,
             &path,
-            |cfg| cfg.discord.client_id = id.clone(),
+            |cfg| {
+                cfg.discord.client_id = id.clone();
+                cfg.discord.enabled = Some(enabled);
+            },
         );
-        self.presence.set_client_id(&id);
-        self.settings_state.discord_enabled = !id.is_empty();
-        self.settings_state.status =
-            if id.is_empty() { "Discord status turned off".into() } else { "Discord status is on. It shows when you play a game".into() };
+        self.apply_discord_config();
+        let usable = !self.cfg().discord.effective_id().is_empty();
+        self.settings_state.status = if !enabled {
+            "Discord status turned off".into()
+        } else if !usable {
+            "Discord status is on but needs an Application ID to connect".into()
+        } else {
+            "Discord status is on. It shows when you play a game".into()
+        };
         let _ = self.nav.pop();
         cx.notify();
+    }
+
+    /// Save the RAWG key typed in Settings → Library and use it right away.
+    fn save_rawg_key(&mut self, cx: &mut Context<Self>) {
+        let key = std::mem::take(&mut self.rawg_key_draft).trim().to_string();
+        let path = self.data_dir.join("nano.toml");
+        let _ = crate::application::SettingsUseCase::update_and_save(
+            &self.config,
+            &path,
+            |cfg| cfg.rawg.api_key = key.clone(),
+        );
+        cx.set_global(RawgClient::new(key.clone()));
+        self.settings_state.rawg_key = key.clone();
+        if key.is_empty() {
+            self.settings_state.status = "RAWG key removed. Covers and info are off".into();
+        } else {
+            self.settings_state.status = "RAWG key saved".into();
+            if self.cfg().auto_scan {
+                self.scan_missing(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Look up games that still have no cover or info (new games, or ones added before a RAWG
+    /// key existed). Quiet when there is nothing to do or no key.
+    pub(crate) fn scan_missing(&mut self, cx: &mut Context<Self>) {
+        if cx.global::<RawgClient>().api_key.trim().is_empty() {
+            return;
+        }
+        let ids: Vec<String> = self
+            .db
+            .lock()
+            .ok()
+            .map(|c| {
+                c.prepare("SELECT id FROM games WHERE (cover_path IS NULL OR cover_path = '') AND igdb_id IS NULL")
+                    .and_then(|mut st| st.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>())
+                    .unwrap_or_default()
+            })
+            .unwrap_or_default();
+        if !ids.is_empty() {
+            self.fetch_metadata(ids, cx);
+        }
     }
 
     pub(crate) fn discord_state_focus(&mut self, i: usize) {
@@ -1864,37 +2084,56 @@ impl NanoShell {
         let _ = self.nav.pop();
     }
 
+    /// Focus order on the Discord screen: 0 switch, 1 custom ID field, 2 save, 3 back.
+    const DISCORD_ROWS: usize = 4;
+
+    pub(crate) fn discord_toggle(&mut self) {
+        self.discord_state.enabled = !self.discord_state.enabled;
+    }
+
+    pub(crate) fn discord_open_keyboard(&mut self, cx: &mut Context<Self>) {
+        self.discord_state.focused = 1;
+        self.keyboard_state = Some(KeyboardState::default());
+        self.keyboard_edit = Some(KeyboardEdit { target: KeyboardTarget::DiscordId, field: 0 });
+        cx.notify();
+    }
+
     fn discord_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
         let key = ev.keystroke.key.as_str();
         let m = &ev.keystroke.modifiers;
-        let st = &mut self.discord_state;
-        // X opens the on-screen keyboard for the Discord ID field.
-        if key == "x" && st.focused == 0 {
-            self.keyboard_state = Some(KeyboardState::default());
-            self.keyboard_edit = Some(KeyboardEdit { target: KeyboardTarget::DiscordId, field: 0 });
-            cx.notify();
+        // X opens the on-screen keyboard for the custom ID field.
+        if key == "x" && self.discord_state.focused == 1 {
+            self.discord_open_keyboard(cx);
             return;
         }
         match key {
             "escape" => { let _ = self.nav.pop(); }
-            "tab" | "down" => st.focused = (st.focused + 1) % 3,
-            "up" => st.focused = (st.focused + 2) % 3,
-            "enter" => match st.focused {
-                2 => { let _ = self.nav.pop(); }
+            "tab" | "down" => {
+                self.discord_state.focused = (self.discord_state.focused + 1) % Self::DISCORD_ROWS
+            }
+            "up" => {
+                self.discord_state.focused =
+                    (self.discord_state.focused + Self::DISCORD_ROWS - 1) % Self::DISCORD_ROWS
+            }
+            "enter" => match self.discord_state.focused {
+                0 => self.discord_toggle(),
+                1 => self.discord_open_keyboard(cx),
+                3 => { let _ = self.nav.pop(); }
                 _ => self.save_discord(cx),
             },
-            "backspace" if st.focused == 0 => {
-                st.id.pop();
+            " " | "space" if self.discord_state.focused == 0 => self.discord_toggle(),
+            "backspace" if self.discord_state.focused == 1 => {
+                self.discord_state.id.pop();
             }
-            "v" if (m.control || m.platform) && st.focused == 0 => {
+            "v" if (m.control || m.platform) && self.discord_state.focused == 1 => {
                 if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
-                    st.id.push_str(&text.chars().filter(|c| !c.is_whitespace() && !c.is_control()).collect::<String>());
+                    self.discord_state.type_text(&text);
                 }
             }
             _ => {
-                if st.focused == 0 && !(m.control || m.platform || m.alt) {
+                if self.discord_state.focused == 1 && !(m.control || m.platform || m.alt) {
                     if let Some(t) = ev.keystroke.key_char.clone() {
-                        st.id.push_str(&t.chars().filter(|c| !c.is_whitespace() && !c.is_control()).collect::<String>());
+                        self.discord_state.type_text(&t);
                     }
                 }
             }
@@ -2303,7 +2542,7 @@ impl NanoShell {
                     cx.notify();
                 });
                 let message = if igdb.api_key.trim().is_empty() {
-                    format!("{serial_note}. No RAWG key: add api_key under [rawg] in data/nano.toml (free at rawg.io/apidocs)")
+                    format!("{serial_note}. No RAWG key: add it in Settings → Library (free at rawg.io/apidocs)")
                 } else {
                     let mut igdb = igdb;
                     match crate::application::RomUseCase::enrich_with_rawg(&id, db, &mut igdb).await {
@@ -2358,10 +2597,8 @@ impl NanoShell {
         }
         let igdb = cx.global::<RawgClient>().clone();
         if igdb.api_key.trim().is_empty() {
-            let msg = "Covers and info need a RAWG key: add api_key under [rawg] in data/nano.toml (free at rawg.io/apidocs)";
-            self.notice.push_str(&format!("  ·  {msg}"));
-            self.quick_menu_state.status = msg.into();
-            self.rom_manager_state.status = msg.into();
+            let msg = "Covers and info need a RAWG key: add it in Settings → Library (free at rawg.io/apidocs)";
+            self.announce(msg);
             return;
         }
         let msg = format!("Fetching covers and info for {} game(s)...", ids.len());
@@ -2545,8 +2782,15 @@ impl NanoShell {
                                     self.keyboard_edit.map(|e| e.target),
                                     Some(KeyboardTarget::RawgQuery)
                                 );
+                                let was_key = matches!(
+                                    self.keyboard_edit.map(|e| e.target),
+                                    Some(KeyboardTarget::RawgKey)
+                                );
                                 self.keyboard_state = None;
                                 self.keyboard_edit = None;
+                                if was_key {
+                                    self.save_rawg_key(cx);
+                                }
                                 if was_rawg {
                                     if let Some(q) = self.rawg_picker.as_ref().map(|p| p.query.clone()) {
                                         self.run_rawg_search(q, cx);
@@ -2619,6 +2863,58 @@ impl NanoShell {
             cx.notify();
             return;
         }
+        // Game options menu (card menu or Game Hub "More"): the D-pad, stick and keyboard move
+        // inside it, A / Enter runs the highlighted entry, B / Esc / Menu closes it.
+        if let Some((idx, _)) = self.context_menu {
+            let in_hub = self.nav.current() == Some(&View::GameHub) && self.current_game.is_some();
+            let menu_count = if in_hub {
+                crate::ui::views::game_detail::HUB_CONTEXT_ITEMS.len()
+            } else {
+                5
+            };
+            match key {
+                "up" => {
+                    self.context_menu_focus = if self.context_menu_focus == 0 {
+                        menu_count - 1
+                    } else {
+                        self.context_menu_focus - 1
+                    };
+                }
+                "down" => {
+                    self.context_menu_focus = (self.context_menu_focus + 1) % menu_count;
+                }
+                "enter" => {
+                    let focus = self.context_menu_focus;
+                    if in_hub {
+                        if let Some(game) = self.current_game.clone() {
+                            self.run_detail_context_item(game, focus, cx);
+                        } else {
+                            self.context_menu = None;
+                        }
+                    } else {
+                        self.activate_card_menu_item(idx, focus, cx);
+                    }
+                }
+                "escape" | "menu" => self.context_menu = None,
+                // Anything else is ignored while the menu is open, so a stray button never
+                // acts on the screen behind it.
+                _ => {}
+            }
+            cx.notify();
+            return;
+        }
+        match key {
+            "tab_prev" => {
+                self.cycle_tab(-1, cx);
+                return;
+            }
+            "tab_next" => {
+                self.cycle_tab(1, cx);
+                return;
+            }
+            _ => {}
+        }
+
         match self.nav.current() {
             Some(View::Home) => match key {
                 "right" => {
@@ -2789,19 +3085,21 @@ impl NanoShell {
                 _ => return,
             },
             Some(View::Discord) => match key {
-                "up" => self.discord_state.focused = (self.discord_state.focused + 2) % 3,
-                "down" | "tab" => self.discord_state.focused = (self.discord_state.focused + 1) % 3,
-                "x" if self.discord_state.focused == 0 => {
-                    self.keyboard_state = Some(KeyboardState::default());
-                    self.keyboard_edit = Some(KeyboardEdit {
-                        target: KeyboardTarget::DiscordId,
-                        field: 0,
-                    });
+                "up" => {
+                    self.discord_state.focused =
+                        (self.discord_state.focused + Self::DISCORD_ROWS - 1) % Self::DISCORD_ROWS
                 }
-                "enter" | "start" => match self.discord_state.focused {
-                    2 => { let _ = self.nav.pop(); }
+                "down" | "tab" => {
+                    self.discord_state.focused = (self.discord_state.focused + 1) % Self::DISCORD_ROWS
+                }
+                "x" if self.discord_state.focused == 1 => self.discord_open_keyboard(cx),
+                "enter" => match self.discord_state.focused {
+                    0 => self.discord_toggle(),
+                    1 => self.discord_open_keyboard(cx),
+                    3 => { let _ = self.nav.pop(); }
                     _ => self.save_discord(cx),
                 },
+                "start" => self.save_discord(cx),
                 "escape" | "menu" => { let _ = self.nav.pop(); }
                 _ => return,
             },
@@ -2887,6 +3185,22 @@ impl NanoShell {
             }
             return;
         }
+        // Section shortcuts: Ctrl+Tab / Ctrl+Shift+Tab cycle, Alt+1..5 jump.
+        if self.rawg_picker.is_none() && self.keyboard_state.is_none() && self.context_menu.is_none() {
+            let m = &ev.keystroke.modifiers;
+            if m.control && key == "tab" {
+                self.cycle_tab(if m.shift { -1 } else { 1 }, cx);
+                return;
+            }
+            if m.alt {
+                if let Some(d) = key.chars().next().and_then(|ch| ch.to_digit(10)) {
+                    if key.len() == 1 && (1..=TABS.len() as u32).contains(&d) {
+                        self.goto_tab(d as usize - 1, cx);
+                        return;
+                    }
+                }
+            }
+        }
         // When the RAWG picker modal is open (and the on-screen keyboard is not), route navigation to it.
         if self.rawg_picker.is_some() && self.keyboard_state.is_none() {
             let m = &ev.keystroke.modifiers;
@@ -2964,51 +3278,6 @@ impl NanoShell {
             }
             return;
         }
-        // When the card context menu is open, allow controller/keyboard navigation.
-        if let Some((idx, _)) = self.context_menu {
-            let in_hub = self.nav.current() == Some(&View::GameHub) && self.current_game.is_some();
-            let menu_count = if in_hub {
-                crate::ui::views::game_detail::HUB_CONTEXT_ITEMS.len()
-            } else {
-                5
-            };
-            match key {
-                "up" => {
-                    self.context_menu_focus = if self.context_menu_focus == 0 {
-                        menu_count - 1
-                    } else {
-                        self.context_menu_focus - 1
-                    };
-                    cx.notify();
-                    return;
-                }
-                "down" => {
-                    self.context_menu_focus = (self.context_menu_focus + 1) % menu_count;
-                    cx.notify();
-                    return;
-                }
-                "enter" => {
-                    let focus = self.context_menu_focus;
-                    if in_hub {
-                        if let Some(game) = self.current_game.clone() {
-                            self.run_detail_context_item(game, focus, cx);
-                        }
-                    } else {
-                        self.activate_card_menu_item(idx, focus, cx);
-                    }
-                    return;
-                }
-                "escape" | "menu" => {
-                    self.context_menu = None;
-                    cx.notify();
-                    return;
-                }
-                _ => {
-                    self.context_menu = None;
-                    cx.notify();
-                }
-            }
-        }
         // When the on-screen keyboard is active, route all input to it.
         if self.keyboard_state.is_some() {
             // A physical keyboard types and deletes directly into the active field.
@@ -3024,6 +3293,11 @@ impl NanoShell {
                         self.library_state.query.clear();
                         self.library_state.focused = 0;
                         self.refresh_library();
+                        cx.notify();
+                        return;
+                    }
+                    "delete" if edit.target == KeyboardTarget::RawgKey => {
+                        self.rawg_key_draft.clear();
                         cx.notify();
                         return;
                     }
@@ -3247,11 +3521,15 @@ impl NanoShell {
     }
 
     fn stop_emulator_inner(&mut self, reopen_nano: bool) {
-        if let Some(mut handle) = self.launch_handle.take() {
-            handle.terminate();
+        if let Some(handle) = self.launch_handle.take() {
+            // Saving a state and closing can take a few seconds, so do it off the UI thread.
+            let closing = self.closing.clone();
+            closing.store(true, std::sync::atomic::Ordering::SeqCst);
             thread::spawn(move || {
-                let _ = handle.wait();
+                handle.shutdown();
+                closing.store(false, std::sync::atomic::Ordering::SeqCst);
             });
+            self.pending_refocus = true;
         }
         self.finish_play_session();
         if reopen_nano {
@@ -3414,7 +3692,7 @@ impl Render for NanoShell {
 
         // Per-screen controller hints shown in the bottom action bar (SteamOS/PS5 style).
         let hints: &[(&str, &str)] = match self.nav.current() {
-            Some(View::Home) => &[("A", "Open"), ("Y", "Favorite"), ("LB RB", "Tabs"), ("≡", "Menu")],
+            Some(View::Home) => &[("A", "Open"), ("Y", "Favorite"), ("LB RB", "Tabs"), ("LT RT", "Sections"), ("≡", "Menu")],
             Some(View::GameHub) => &[("A", "Play / Select"), ("B", "Back")],
             Some(View::Library) => &[("LB RB", "Filter"), ("X", "Search"), ("Y", "Sort"), ("A", "Open"), ("B", "Back")],
             Some(View::QuickMenu) => &[("↑ ↓", "Move"), ("A", "Select"), ("B", "Close")],
@@ -3427,9 +3705,7 @@ impl Render for NanoShell {
             None => &[],
         };
         // Show the glyphs of the connected controller (PlayStation, Nintendo, Xbox).
-        let pad_type = components::glyphs::detect_controller_type(
-            &cx.global::<Gamepad>().state().controller_name,
-        );
+        let pad_type = components::glyphs::current_type(cx.global::<Gamepad>().state());
         let hint_glyphs: Vec<(String, &str)> = hints
             .iter()
             .map(|(key, text)| (components::glyphs::hint_key_glyph(key, pad_type), *text))
@@ -3470,20 +3746,17 @@ impl Render for NanoShell {
                 cx.notify();
             }))
             .child(components::title_strip(
-                &match self.nav.current() {
-                    Some(View::Home) => "Home",
+                match self.nav.current() {
                     Some(View::GameHub) => "Game",
-                    Some(View::Library) => "Library",
-                    Some(View::Settings) => "Settings",
                     Some(View::QuickMenu) => "Quick Menu",
                     Some(View::RomManager) => "ROM Manager",
-                    Some(View::Emulators) => "Emulators",
-                    Some(View::Saves) => "Saves & Cloud",
                     Some(View::CloudLogin) => "Cloud sign-in",
                     Some(View::Discord) => "Discord",
                     Some(View::FileBrowser) => "Add games",
-                    None => "",
+                    _ => "",
                 },
+                self.active_tab(),
+                self.win_w < 1150.0,
                 &chrono::Local::now().format("%-I:%M %p").to_string(),
                 &sync_label,
                 self.syncing.load(std::sync::atomic::Ordering::Relaxed),
@@ -3563,7 +3836,7 @@ impl Render for NanoShell {
             root = root.child(components::in_game_menu(index, &title, &self.game_menu_status, &c, cx));
         }
         if self.show_guide {
-            let controller = components::glyphs::detect_controller_type(&cx.global::<Gamepad>().state().controller_name);
+            let controller = components::glyphs::current_type(cx.global::<Gamepad>().state());
             root = root.child(components::guide_overlay(controller, &c));
         }
 
@@ -3627,7 +3900,8 @@ impl Render for NanoShell {
                 Some(KeyboardTarget::CloudServer) => ("Server address", kb.text.clone()),
                 Some(KeyboardTarget::CloudUsername) => ("Username", kb.text.clone()),
                 Some(KeyboardTarget::CloudPassword) => ("Password", kb.text.clone()),
-                Some(KeyboardTarget::DiscordId) => ("Discord user ID", kb.text.clone()),
+                Some(KeyboardTarget::DiscordId) => ("Discord Application ID", self.discord_state.id.clone()),
+                Some(KeyboardTarget::RawgKey) => ("RAWG API key", self.rawg_key_draft.clone()),
                 None => ("Type", kb.text.clone()),
             };
             root = root.child(keyboard_view(kb, title, &text, &c, cx));
@@ -3676,7 +3950,7 @@ impl NanoShell {
     fn open_rawg_picker(&mut self, game: crate::core::models::Game, cx: &mut Context<Self>) {
         let client = cx.global::<RawgClient>().clone();
         if client.api_key.trim().is_empty() {
-            self.announce("RAWG key missing: set api_key under [rawg] in data/nano.toml");
+            self.announce("RAWG key missing: add it in Settings → Library");
             cx.notify();
             return;
         }
@@ -3709,7 +3983,7 @@ impl NanoShell {
 
         let client = cx.global::<RawgClient>().clone();
         if client.api_key.trim().is_empty() {
-            self.announce("RAWG key missing: set api_key under [rawg] in data/nano.toml");
+            self.announce("RAWG key missing: add it in Settings → Library");
             cx.notify();
             return;
         }
@@ -4880,9 +5154,7 @@ impl NanoShell {
         let tile_h = (tile_w * 1.5).floor();
         let caption_h = 76.0 * s.min(1.4);
 
-        let pad_type = components::glyphs::detect_controller_type(
-            &cx.global::<Gamepad>().state().controller_name,
-        );
+        let pad_type = components::glyphs::current_type(cx.global::<Gamepad>().state());
         let shoulders = components::glyphs::hint_key_glyph("LB RB", pad_type);
         let mut parts = shoulders.split_whitespace();
         let (lb, rb) = (parts.next().unwrap_or("LB").to_string(), parts.last().unwrap_or("RB").to_string());
@@ -4939,7 +5211,18 @@ impl NanoShell {
             .cursor_pointer()
             .hover(move |st| st.bg(hex(&search_hover)).border_color(hex(&search_border)))
             .child(components::icons::icon(components::icons::Icon::Search, 20., &c.text_primary))
-            .when(show_label, |d| d.child("Search"))
+            .when(searching, |d| d.border_color(hex(&c.accent_secondary)))
+            .when(searching, |d| {
+                d.child(
+                    div()
+                        .max_w(px(260.))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(SharedString::from(self.library_state.query.clone())),
+                )
+            })
+            .when(!searching && show_label, |d| d.child("Search"))
             .on_click(cx.listener(|this, _, _, cx| this.open_search(cx)));
 
         let subtitle = if searching {
@@ -5214,6 +5497,16 @@ pub fn run() {
             async move {
                 let mut gilrs = gilrs::Gilrs::new().ok();
                 let mut chord = false;
+                // Which controller is in the player's hands, so button pictures match it.
+                let pad_info = |g: &gilrs::Gilrs, id: gilrs::GamepadId| {
+                    let pad = g.gamepad(id);
+                    (pad.name().to_string(), pad.vendor_id())
+                };
+                let mut last_info: Option<(String, Option<u16>)> = None;
+                // A pad that was already plugged in before Nano started.
+                let mut announce_info: Option<(String, Option<u16>)> = gilrs
+                    .as_ref()
+                    .and_then(|g| g.gamepads().find(|(_, p)| p.is_connected()).map(|(id, _)| pad_info(g, id)));
                 loop {
                     // Only wake the window when the controller did something. Updating the
                     // global on every poll would repaint the whole UI 60 times a second.
@@ -5223,18 +5516,21 @@ pub fn run() {
                             events.push(e);
                         }
                     }
-                    // On (re)connect, read the device name so glyphs match the brand.
-                    let connected_name = gilrs.as_ref().and_then(|g| {
-                        events
-                            .iter()
-                            .rev()
-                            .find(|e| matches!(e.event, gilrs::EventType::Connected))
-                            .map(|e| g.gamepad(e.id).name().to_string())
-                    });
-                    if !events.is_empty() || chord {
+                    if let (Some(g), Some(e)) = (gilrs.as_ref(), events.last()) {
+                        // The pad that was just used is the one to draw buttons for.
+                        let info = pad_info(g, e.id);
+                        if last_info.as_ref() != Some(&info) {
+                            announce_info = Some(info);
+                        }
+                    }
+                    if !events.is_empty() || chord || announce_info.is_some() {
+                        let info = announce_info.take();
+                        if let Some(i) = &info {
+                            last_info = Some(i.clone());
+                        }
                         chord = app.update_global::<Gamepad, bool>(|gp, _app| {
-                            if let Some(name) = connected_name {
-                                gp.set_controller_name(name);
+                            if let Some((name, vendor)) = info {
+                                gp.set_controller(name, vendor);
                             }
                             gp.tick(events);
                             gp.chord_pending()
