@@ -47,6 +47,12 @@ CREATE TABLE IF NOT EXISTS sync_records (
 
 pub fn open(path: &str) -> rusqlite::Result<Connection> {
     let conn = Connection::open(path)?;
+    conn.execute_batch(
+        "PRAGMA journal_mode = WAL;
+         PRAGMA synchronous = NORMAL;
+         PRAGMA temp_store = MEMORY;
+         PRAGMA cache_size = -8000;",
+    )?;
     conn.execute_batch(SCHEMA)?;
     Ok(conn)
 }
@@ -58,7 +64,7 @@ pub fn load_games(conn: &Connection, platform: Option<&str>) -> rusqlite::Result
     } else {
         "SELECT id, igdb_id, title, summary, genres, release_year, rating, platform, rom_path, emulator_id, cover_path, backdrop_path, screenshot_path, is_favorite, playtime_seconds, last_played_at FROM games ORDER BY title"
     };
-    let mut stmt = conn.prepare(sql)?;
+    let mut stmt = conn.prepare_cached(sql)?;
     let map_row = |row: &rusqlite::Row| {
         Ok(Game {
             id: row.get(0)?,

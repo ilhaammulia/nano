@@ -66,6 +66,8 @@ pub struct SavesState {
     pub status: String,
     /// One card per game that has saves; an unmatched "Other saves" group may follow.
     pub groups: Vec<SaveGroup>,
+    /// Cached `(total_size, newest)` per group in `groups`, computed in `refresh()`.
+    pub group_stats: Vec<(u64, Option<std::time::SystemTime>)>,
     /// `Some(username)` when signed in to a Nano server (the name may be empty).
     pub account: Option<String>,
     pub backups: PathBuf,
@@ -109,6 +111,11 @@ impl SavesState {
             .load_games(None)
             .unwrap_or_default();
         self.groups = SavesUseCase::scan_groups(&games);
+        self.group_stats = self
+            .groups
+            .iter()
+            .map(|g| (g.total_size(), g.newest()))
+            .collect();
         self.account = account.map(|s| s.to_string());
         self.backups = backups.to_path_buf();
         let n = self.card_count();
@@ -322,7 +329,12 @@ fn save_card(
                     None => "Not matched to a library game".to_string(),
                 };
                 let line1 = format!("{sub} · {n} save file{}", if n == 1 { "" } else { "s" });
-                let line2 = format!("{} · changed {}", human_size(g.total_size()), ago(g.newest()));
+                let (total_size, newest) = state
+                    .group_stats
+                    .get(index - 1)
+                    .copied()
+                    .unwrap_or_else(|| (g.total_size(), g.newest()));
+                let line2 = format!("{} · changed {}", human_size(total_size), ago(newest));
                 (g.title(), line1, line2)
             }
             None => (String::new(), String::new(), String::new()),

@@ -237,8 +237,8 @@ pub fn game_detail_view(
             )
     };
 
-    // Size of the game files on disk (a cue sheet counts its tracks too).
-    let game_size = crate::rom::library::rom_size_bytes(&game.rom_path)
+    // Size of the game files on disk (cached per path so animations don't re-stat every frame).
+    let game_size = cached_rom_size(&game.rom_path)
         .map(size_text)
         .unwrap_or_else(|| "Unknown".into());
 
@@ -404,4 +404,22 @@ pub fn game_detail_view(
                 .child(left)
                 .child(info),
         )
+}
+
+/// Cached ROM size lookup so `game_detail_view` avoids walking the filesystem every frame.
+fn cached_rom_size(rom_path: &str) -> Option<u64> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<String, Option<u64>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Ok(map) = cache.lock() {
+        if let Some(&val) = map.get(rom_path) {
+            return val;
+        }
+    }
+    let val = crate::rom::library::rom_size_bytes(rom_path);
+    if let Ok(mut map) = cache.lock() {
+        map.insert(rom_path.to_string(), val);
+    }
+    val
 }
