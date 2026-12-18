@@ -67,6 +67,8 @@ pub enum SettingsAction {
     ToggleVibration,
     ToggleAutoScan,
     ToggleDownloadCovers,
+    /// Check GitHub Releases for a newer Nano and install it if there is one.
+    CheckForUpdates,
     /// Open the Nano server sign-in screen, optionally focusing a field (0 host, 1 user, 2 password).
     OpenCloudLogin(Option<usize>),
     SignOutCloud,
@@ -202,7 +204,8 @@ impl SettingsState {
                 SettingsOption { label: "Download covers".into(), value: if self.download_covers { "On" } else { "Off" }.into() },
             ],
             SettingsCategory::About => vec![
-                SettingsOption { label: "Version".into(), value: env!("CARGO_PKG_VERSION").into() },
+                SettingsOption { label: "Version".into(), value: format!("v{}", env!("CARGO_PKG_VERSION")) },
+                SettingsOption { label: "Check for updates".into(), value: crate::updater::state().short_value() },
                 SettingsOption { label: "License".into(), value: "MIT".into() },
             ],
         }
@@ -240,6 +243,7 @@ impl SettingsState {
             "Sign out" => Some(SettingsAction::SignOutCloud),
             "PCSX2 path" | "PPSSPP path" => Some(SettingsAction::OpenEmulators),
             "Rich presence" => Some(SettingsAction::OpenDiscord),
+            "Check for updates" => Some(SettingsAction::CheckForUpdates),
             _ => None,
         }
     }
@@ -281,6 +285,91 @@ impl Default for SettingsState {
     }
 }
 
+/// Card under About > License showing what the updater is doing right now.
+fn update_card(c: &crate::ui::theme::SemanticColorTokens) -> gpui_kit::AnyElement {
+    use crate::ui::components::buttons::alpha;
+    use crate::ui::components::icons::{self, Icon};
+    use crate::updater::UpdateState;
+
+    let st = crate::updater::state();
+    let tone = match &st {
+        UpdateState::UpToDate { .. } => c.status_success.clone(),
+        UpdateState::Failed(_) => c.status_danger.clone(),
+        UpdateState::Idle => c.accent_secondary.clone(),
+        _ => c.accent_primary.clone(),
+    };
+    let glyph = match &st {
+        UpdateState::UpToDate { .. } => Icon::Check,
+        _ => Icon::Download,
+    };
+    let headline = crate::ui::components::busy::dots(&st.headline());
+    let detail = st.detail();
+    let progress = st.progress();
+
+    div()
+        .id("about-update-card")
+        .w_full()
+        .p_4()
+        .rounded(px(12.))
+        .bg(hex(&alpha(&c.bg_surface, "e6")))
+        .border_1()
+        .border_color(hex(&alpha(&c.line(), "99")))
+        .flex()
+        .items_center()
+        .gap_4()
+        .child(
+            div()
+                .size(px(46.))
+                .flex_none()
+                .rounded(px(23.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(hex(&alpha(&tone, "26")))
+                .child(icons::icon(glyph, 24., &tone)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_size(gpui_kit::rems(18. / 16.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(hex(&c.text_primary))
+                        .child(headline),
+                )
+                .child(
+                    div()
+                        .text_size(gpui_kit::rems(13. / 16.))
+                        .text_color(hex(&c.text_secondary))
+                        .child(detail),
+                )
+                .when_some(progress, |d, fraction| {
+                    d.child(
+                        div()
+                            .mt_2()
+                            .w_full()
+                            .h(px(6.))
+                            .rounded(px(3.))
+                            .bg(hex(&c.bg_base))
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .h_full()
+                                    .w(gpui_kit::relative(fraction))
+                                    .rounded(px(3.))
+                                    .bg(hex(&tone)),
+                            ),
+                    )
+                }),
+        )
+        .into_any_element()
+}
+
 /// Render the two-pane settings view.
 pub fn settings_view(
     state: &SettingsState,
@@ -315,7 +404,7 @@ pub fn settings_view(
         .collect();
 
     // Right pane: options for the focused category (always previewed, highlighted when in_category).
-    let option_rows: Vec<_> = options
+    let mut option_rows: Vec<_> = options
         .iter()
         .enumerate()
         .map(|(i, opt)| {
@@ -395,6 +484,20 @@ pub fn settings_view(
             }
         })
         .collect();
+
+    // Settings > About: live update status under the rows, so checking, downloading
+    // and installing are visible at a glance (and on the controller without reading).
+    if current_cat == Some(SettingsCategory::About) {
+        option_rows.push(
+            div()
+                .w_full()
+                .px(px(8.))
+                .pt_2()
+                .pb_1()
+                .child(update_card(c))
+                .into_any_element(),
+        );
+    }
 
     let left = div()
         .id("settings-categories")

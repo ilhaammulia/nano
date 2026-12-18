@@ -1262,6 +1262,14 @@ impl NanoShell {
                 }
                 cx.notify();
             }
+            SettingsAction::CheckForUpdates => {
+                if crate::updater::is_busy() {
+                    self.settings_state.status = "An update is already in progress".into();
+                } else if let Err(e) = crate::updater::start(&self.data_dir) {
+                    self.settings_state.status = format!("Update failed: {e}");
+                }
+                cx.notify();
+            }
             SettingsAction::OpenEmulators => { self.nav.push(View::Emulators); }
             SettingsAction::OpenDiscord => self.open_discord_setup(),
         }
@@ -1410,6 +1418,7 @@ impl NanoShell {
             || self.pending_launch.is_some()
             || self.progress.lock().map(|p| p.active).unwrap_or(false)
             || ["pcsx2", "ppsspp"].iter().any(|id| installer::state(id).is_busy())
+            || crate::updater::is_busy()
     }
 
     /// Runs on a timer: collects results of background jobs and reaps a finished emulator.

@@ -16,6 +16,7 @@ mod discord;
 mod sync;
 mod input;
 mod ui;
+mod updater;
 
 fn main() {
     // Phase 1: GPUI borderless fullscreen window, ThemeEngine, gamepad bridge.

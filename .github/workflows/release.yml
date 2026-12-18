@@ -1,0 +1,84 @@
+name: Release (Windows)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows-release:
+    runs-on: windows-latest
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Read the version from the tag
+        id: version
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq "tag") {
+            $tag = $env:GITHUB_REF_NAME
+            $version = $tag -replace '^v', ''
+            if ($version -notmatch '^\d+\.\d+\.\d+([-.][0-9A-Za-z.-]+)?$') {
+              throw "Release tags must look like v1.2.3 (got '$tag')"
+            }
+            "tag=$tag" >> $env:GITHUB_OUTPUT
+            "version=$version" >> $env:GITHUB_OUTPUT
+          } else {
+            "tag=" >> $env:GITHUB_OUTPUT
+            "version=" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Stamp the version into Cargo.toml
+        if: steps.version.outputs.version != ''
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          $cargo = Get-Content Cargo.toml -Raw
+          $cargo = [regex]::Replace($cargo, '(?m)^version = "[^"]+"', "version = `"$version`"")
+          Set-Content Cargo.toml $cargo -NoNewline
+          Select-String -Path Cargo.toml -Pattern '^version'
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache build files
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build release
+        run: cargo build --release
+
+      - name: Package the Windows app
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/nano.exe dist/nano.exe
+          Copy-Item target/release/nano.exe dist/nano-windows-x64.exe
+          Compress-Archive -Path dist/nano.exe -DestinationPath dist/nano-windows-x64.zip -Force
+          Remove-Item dist/nano.exe
+          Get-FileHash dist/nano-windows-x64.exe -Algorithm SHA256 | Format-List
+
+      - name: Save the build as a workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nano-windows-x64
+          path: dist/*
+
+      - name: Publish GitHub release
+        if: steps.version.outputs.tag != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ steps.version.outputs.tag }}"
+          $existing = gh release list --limit 200 --json tagName | ConvertFrom-Json | ForEach-Object { $_.tagName }
+          if ($existing -contains $tag) {
+            gh release upload $tag dist/nano-windows-x64.exe dist/nano-windows-x64.zip --clobber
+          } else {
+            gh release create $tag dist/nano-windows-x64.exe dist/nano-windows-x64.zip --title "Nano $tag" --generate-notes --verify-tag
+          }
+          if ($LASTEXITCODE -ne 0) { throw "Publishing the GitHub release failed" }
