@@ -9,8 +9,16 @@ use crate::ui::NanoShell;
 use gpui_kit::prelude::*;
 use gpui_kit::{div, img, px, Context, FontWeight, ObjectFit, SharedString};
 
-/// Number of rows in the action list: Play, Favorite, Saves.
-pub const HUB_ACTIONS: usize = 3;
+/// Number of rows in the action list: Play, Favorite, Saves & Cloud, Game Options.
+pub const HUB_ACTIONS: usize = 4;
+
+/// Menu items shown when opening the Game Options submenu under Saves & Cloud.
+pub const HUB_CONTEXT_ITEMS: [&str; 4] = [
+    "Update info & cover",
+    "Choose metadata from RAWG",
+    "Favorite / unfavorite",
+    "Remove from library",
+];
 
 /// Props for the game detail view.
 pub struct GameDetailProps {
@@ -143,7 +151,12 @@ pub fn game_detail_view(
     // Action buttons stacked directly under the art, same width as the art.
     let fav_label = if game.is_favorite { "Remove from Favorites" } else { "Add to Favorites" };
     let fav_icon = if game.is_favorite { Icon::Star } else { Icon::StarOutline };
-    let rows: [(Icon, &str); HUB_ACTIONS] = [(Icon::Play, "Play"), (fav_icon, fav_label), (Icon::Cloud, "Saves & Cloud")];
+    let rows: [(Icon, &str); HUB_ACTIONS] = [
+        (Icon::Play, "Play"),
+        (fav_icon, fav_label),
+        (Icon::Cloud, "Saves & Cloud"),
+        (Icon::Gear, "Game Options"),
+    ];
     let mut buttons = div().w(px(art_w)).flex().flex_col().gap_2();
     for (i, (glyph, label)) in rows.into_iter().enumerate() {
         let focused = i == props.focused;
@@ -155,6 +168,11 @@ pub fn game_detail_view(
         let fg = if focused { c.on_fill(&c.accent_primary) } else { c.text_primary.clone() };
         let border = if focused { c.focus_ring.clone() } else { crate::ui::components::buttons::alpha(&c.bg_base, "00") };
         let fill = if focused { c.accent_primary.clone() } else { zone_top(c) };
+        let row_label = if i == 3 {
+            format!("{label}  ▸")
+        } else {
+            label.to_string()
+        };
         buttons = buttons.child(
             div()
                 .id(("hub-action", i))
@@ -180,7 +198,7 @@ pub fn game_detail_view(
                 .text_size(gpui_kit::rems(22. / 16.))
                 .font_weight(FontWeight::MEDIUM)
                 .child(icon(glyph, 26., &if focused { c.on_fill(&c.accent_primary) } else { c.text_primary.clone() }))
-                .child(SharedString::from(label.to_string()))
+                .child(SharedString::from(row_label))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.hub_focus = i;
                     this.hub_activate(i, cx);
@@ -242,43 +260,56 @@ pub fn game_detail_view(
         .h_full()
         .overflow_y_scroll()
         .px(px(28.))
-        .py(px(28.))
+        .pt(px(44.))
+        .pb(px(28.))
         .flex()
         .flex_col()
-        .gap_5()
+        .gap_4()
         .child(
             div()
-                .text_size(gpui_kit::rems(44. / 16.))
-                .font_weight(FontWeight::BOLD)
-                .text_color(hex(&c.text_primary))
-                .child(SharedString::from(game.title.clone())),
-        )
-        .child(
-            div()
+                .px_5()
+                .py_4()
+                .rounded(px(8.))
+                .bg(hex(&crate::ui::components::buttons::alpha(&c.bg_elevated, "b8")))
+                .border_1()
+                .border_color(hex(&crate::ui::components::buttons::alpha(&c.line(), "80")))
                 .flex()
-                .items_center()
+                .flex_col()
                 .gap_3()
-                .text_size(gpui_kit::rems(18. / 16.))
-                .font_weight(FontWeight::BOLD)
-                .text_color(hex(&c.accent_secondary))
-                .child(SharedString::from(format!("{} · INSTALLED", game.platform.to_uppercase())))
-                .when(game.is_favorite, |d| d.child(
+                .child(
                     div()
-                        .text_color(hex(&c.text_muted))
-                        .child("· FAVORITE"),
-                )),
+                        .text_size(gpui_kit::rems(42. / 16.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(hex(&c.text_primary))
+                        .child(SharedString::from(game.title.clone())),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .text_size(gpui_kit::rems(17. / 16.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(hex(&c.accent_secondary))
+                        .child(SharedString::from(format!("{} · INSTALLED", game.platform.to_uppercase())))
+                        .when(game.is_favorite, |d| d.child(
+                            div()
+                                .text_color(hex(&c.text_muted))
+                                .child("· FAVORITE"),
+                        )),
+                )
+                .child(
+                    div()
+                        .pt_1()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_10()
+                        .child(stat("LAST PLAYED", last_played_text(game.last_played_at)))
+                        .child(stat("PLAY TIME", playtime_text(game.playtime_seconds)))
+                        .child(stat("GAME SIZE", game_size)),
+                ),
         )
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_10()
-                .child(stat("LAST PLAYED", last_played_text(game.last_played_at)))
-                .child(stat("PLAY TIME", playtime_text(game.playtime_seconds)))
-                .child(stat("GAME SIZE", game_size)),
-        )
-        .child(div().h(px(1.)).w_full().bg(hex(&c.line())))
         .when(!facts.is_empty(), |d| {
             d.child(
                 div()

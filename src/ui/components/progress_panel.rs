@@ -2,6 +2,7 @@
 
 use crate::rom::library::ProgressState;
 use crate::ui::components::buttons::hex;
+use gpui_kit::component::progress::Progress;
 use gpui_kit::prelude::*;
 use gpui_kit::{div, px, FontWeight, SharedString};
 
@@ -12,7 +13,7 @@ pub fn progress_panel(
     c: &crate::ui::theme::SemanticColorTokens,
 ) -> impl IntoElement {
     let known = job.total > 0;
-    let fraction = (job.done as f32 / job.total.max(1) as f32).clamp(0., 1.);
+    let percent = ((job.done as f32 / job.total.max(1) as f32) * 100.).clamp(0., 100.);
     let count = if known {
         format!("{} of {}", job.done.min(job.total), job.total)
     } else {
@@ -53,23 +54,13 @@ pub fn progress_panel(
                                 .child(SharedString::from(count)),
                         ),
                 )
-                .child(if known {
-                    div()
+                .child(
+                    Progress::new("nano-progress-bar")
                         .w(px(BAR_WIDTH))
-                        .h(px(8.))
-                        .rounded(px(4.))
-                        .bg(hex(&c.bg_base))
-                        .child(
-                            div()
-                                .h_full()
-                                .w(px(BAR_WIDTH * fraction))
-                                .rounded(px(4.))
-                                .bg(hex(&c.accent_secondary)),
-                        )
-                        .into_any_element()
-                } else {
-                    crate::ui::components::busy::sliding_bar(BAR_WIDTH, 8., c).into_any_element()
-                })
+                        .color(hex(&c.accent_secondary))
+                        .loading(!known)
+                        .value(percent),
+                )
                 .child(
                     div()
                         .h(px(18.))

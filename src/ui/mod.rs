@@ -8,12 +8,11 @@ use crate::core::config::NanoConfig;
 use crate::core::database;
 use crate::core::models::Game;
 use crate::emulator::installer;
-use crate::emulator::{registry, runner};
+use crate::emulator::runner;
 use crate::input::audio::AudioPlayer;
 use crate::input::gamepad::{Button, Gamepad};
 use crate::ui::focus::{FocusItem, FocusNav, MoveDir};
 use crate::ui::nav::NavStack;
-use crate::rom::bundler::NanopackBundle;
 use crate::rom::rawg::RawgClient;
 use crate::ui::components::buttons::{hex, pill_button, primary_button};
 use crate::ui::components::file_browser::{FileBrowserState, file_browser_view};
@@ -22,9 +21,7 @@ use crate::ui::views::cloud_login::{cloud_login_view, CloudLoginState};
 use crate::ui::views::emulators::{emulators_view, EmuAction, EmulatorsState};
 use crate::ui::views::saves::{saves_view, SaveAction, SaveMenu, SavesState};
 use crate::ui::views::quick_menu::{QuickAction, QuickMenuState, quick_menu_view};
-use crate::ui::views::rom_manager::{
-    RomManagerState, export_nanopack, fix_match, import_nanopack, rom_manager_view,
-};
+use crate::ui::views::rom_manager::{RomManagerState, rom_manager_view};
 use crate::ui::views::settings::{SettingsAction, SettingsState, settings_view};
 use gpui_kit::{
     AnyElement, App, AsyncApp, Bounds, Context, Entity, FocusHandle, Focusable,
@@ -82,6 +79,7 @@ pub(crate) enum KeyboardTarget {
     CloudPassword,
     DiscordId,
     LibrarySearch,
+    RawgQuery,
 }
 
 /// What the keyboard is currently editing (view + field).
@@ -233,9 +231,12 @@ impl LibraryState {
     }
 }
 
-/// State for the RAWG metadata picker modal opened from a game card's context menu.
+/// State for the RAWG metadata picker modal opened from a game card's context menu or Game Options.
 struct RawgPickerState {
     game: Game,
+    query: String,
+    query_dirty: bool,
+    search_seq: u64,
     results: Vec<crate::rom::rawg::RawgGame>,
     focused: usize,
     loading: bool,
@@ -400,8 +401,10 @@ impl NanoShell {
                     Button::DPadDown => keys.push("down"),
                     Button::DPadLeft => keys.push("left"),
                     Button::DPadRight => keys.push("right"),
-                    Button::South | Button::Start => keys.push("enter"),
+                    Button::South => keys.push("enter"),
+                    Button::Start => keys.push("start"),
                     Button::East => keys.push("escape"),
+                    Button::West => keys.push("x"),
                     Button::North => keys.push("y"),
                     Button::Select => keys.push("menu"),
                     Button::Mode => keys.push("guide"),
@@ -576,7 +579,12 @@ impl NanoShell {
         let mut games = db
             .lock()
             .ok()
-            .and_then(|conn| database::load_games(&conn, None).ok())
+            .and_then(|conn| {
+                let repo = crate::infrastructure::database::SqliteGameRepository(&conn);
+                crate::application::LibraryUseCase::new(&repo)
+                    .load_games(None)
+                    .ok()
+            })
             .unwrap_or_default();
         match ribbon {
             1 => {
@@ -592,7 +600,10 @@ impl NanoShell {
     /// Take a game out of the library. Only the database entry goes; files stay on disk.
     fn remove_game(&mut self, game: Game, cx: &mut Context<Self>) {
         let result = match self.db.lock() {
-            Ok(conn) => database::delete_game(&conn, &game.id).map_err(|e| e.to_string()),
+            Ok(conn) => {
+                let repo = crate::infrastructure::database::SqliteGameRepository(&conn);
+                crate::application::LibraryUseCase::new(&repo).delete_game(&game.id)
+            }
             Err(_) => Err("database is busy".to_string()),
         };
         match result {
@@ -621,7 +632,13 @@ impl NanoShell {
     fn refresh_library(&mut self) {
         self.library_scrolled_to = None;
         if let Ok(conn) = self.db.lock() {
-            if let Ok(all) = database::load_games(&conn, None) {
+            let repo = crate::infrastructure::database::SqliteGameRepository(&conn);
+            if let Ok(all) = crate::application::LibraryUseCase::new(&repo).load_games(None) {
+                if let Some(cur_id) = self.current_game.as_ref().map(|g| g.id.as_str()) {
+                    if let Some(updated) = all.iter().find(|g| g.id == cur_id) {
+                        self.current_game = Some(updated.clone());
+                    }
+                }
                 self.library_state.refresh(&all);
             }
         }
@@ -673,12 +690,10 @@ impl NanoShell {
         };
         let now_fav = !game.is_favorite;
         let result = match self.db.lock() {
-            Ok(conn) => conn
-                .execute(
-                    "UPDATE games SET is_favorite = ?1 WHERE id = ?2",
-                    rusqlite::params![now_fav as i64, game.id],
-                )
-                .map_err(|e| e.to_string()),
+            Ok(conn) => {
+                let repo = crate::infrastructure::database::SqliteGameRepository(&conn);
+                crate::application::LibraryUseCase::new(&repo).set_favorite(&game.id, now_fav)
+            }
             Err(e) => Err(e.to_string()),
         };
         match result {
@@ -770,7 +785,44 @@ impl NanoShell {
                 }
             }
             1 => self.hub_toggle_favorite(cx),
-            _ => self.open_saves(),
+            2 => self.open_saves(),
+            _ => self.open_detail_context_menu(cx),
+        }
+        cx.notify();
+    }
+
+    fn open_detail_context_menu(&mut self, cx: &mut Context<Self>) {
+        let Some(ref game) = self.current_game else { return };
+        if let Some(idx) = self.games.iter().position(|g| g.id == game.id) {
+            self.context_menu_focus = 0;
+            let pos = gpui_kit::point(px(320.0), px(340.0));
+            self.context_menu = Some((idx, pos));
+            cx.global::<AudioPlayer>().play_select();
+            cx.notify();
+        }
+    }
+
+    fn run_detail_context_item(&mut self, game: Game, item_idx: usize, cx: &mut Context<Self>) {
+        self.context_menu = None;
+        match item_idx {
+            0 => self.fix_match_game(game, cx),
+            1 => self.open_rawg_picker(game, cx),
+            2 => {
+                if self.current_game.as_ref().map(|g| g.id.as_str()) == Some(game.id.as_str()) {
+                    self.hub_toggle_favorite(cx);
+                } else if let Some(idx) = self.games.iter().position(|g| g.id == game.id) {
+                    self.focused = idx;
+                    self.toggle_favorite();
+                }
+            }
+            3 => {
+                self.remove_game(game, cx);
+                if self.nav.current() == Some(&View::GameHub) {
+                    self.nav.pop();
+                }
+                self.current_game = None;
+            }
+            _ => {}
         }
         cx.notify();
     }
@@ -780,12 +832,12 @@ impl NanoShell {
         let Some(game) = self.current_game.clone() else { return };
         let now_fav = !game.is_favorite;
         let saved = match self.db.lock() {
-            Ok(conn) => conn
-                .execute(
-                    "UPDATE games SET is_favorite = ?1 WHERE id = ?2",
-                    rusqlite::params![now_fav as i64, game.id],
-                )
-                .is_ok(),
+            Ok(conn) => {
+                let repo = crate::infrastructure::database::SqliteGameRepository(&conn);
+                crate::application::LibraryUseCase::new(&repo)
+                    .set_favorite(&game.id, now_fav)
+                    .is_ok()
+            }
             Err(_) => false,
         };
         if saved {
@@ -838,7 +890,7 @@ impl NanoShell {
             while flag.swap(true, std::sync::atomic::Ordering::SeqCst) {
                 thread::sleep(std::time::Duration::from_millis(300));
             }
-            let text = match crate::sync::cloud::sync_all(&cfg, &data_dir, false) {
+            let text = match crate::application::CloudSyncUseCase::sync_all(&cfg, &data_dir, false) {
                 Ok(report) => report.summary(),
                 Err(e) => format!("Cloud sync failed: {e}"),
             };
@@ -850,14 +902,14 @@ impl NanoShell {
     }
 
     fn launch_game(&mut self, game: Game) {
-        let Some(engine) = registry::default_profiles()
+        let Some(engine) = crate::application::EmulatorUseCase::default_profiles()
             .into_iter()
             .find(|e| e.id == game.emulator_id)
         else {
             self.notice = format!("No emulator profile for '{}'", game.emulator_id);
             return;
         };
-        if !registry::is_available(&engine) {
+        if !crate::application::EmulatorUseCase::is_available(&engine) {
             // Games can be added before any emulator exists: send the user to the installer.
             let cards = crate::ui::views::emulators::cards();
             self.emulators_state.focused = cards
@@ -872,17 +924,15 @@ impl NanoShell {
             self.nav.push(View::Emulators);
             return;
         }
-        match runner::launch(&engine, &game.rom_path) {
+        match crate::application::EmulatorUseCase::launch(&engine, &game.rom_path) {
             Ok(handle) => {
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_secs() as i64)
                     .unwrap_or(0);
                 if let Ok(conn) = self.db.lock() {
-                    let _ = conn.execute(
-                        "UPDATE games SET last_played_at = ?1 WHERE id = ?2",
-                        rusqlite::params![now, game.id],
-                    );
+                    let repo = crate::infrastructure::database::SqliteGameRepository(&conn);
+                    let _ = crate::application::LibraryUseCase::new(&repo).record_launch(&game.id, now);
                 }
                 self.notice.clear();
                 self.play_started_at = Some(std::time::Instant::now());
@@ -896,7 +946,7 @@ impl NanoShell {
                 if cloud.is_set() {
                     // Upload saves the moment you save in the emulator, so a crash loses nothing.
                     let running = Arc::new(std::sync::atomic::AtomicBool::new(true));
-                    crate::sync::cloud::watch(
+                    crate::application::CloudSyncUseCase::watch(
                         cloud,
                         self.data_dir.clone(),
                         running.clone(),
@@ -961,6 +1011,12 @@ impl NanoShell {
                 self.library_state.focused = 0;
                 self.refresh_library();
             }
+            KeyboardTarget::RawgQuery => {
+                if let Some(ref mut p) = self.rawg_picker {
+                    p.query.push_str(text);
+                    p.query_dirty = true;
+                }
+            }
         }
     }
 
@@ -977,6 +1033,12 @@ impl NanoShell {
                 self.library_state.query.pop();
                 self.library_state.focused = 0;
                 self.refresh_library();
+            }
+            KeyboardTarget::RawgQuery => {
+                if let Some(ref mut p) = self.rawg_picker {
+                    p.query.pop();
+                    p.query_dirty = true;
+                }
             }
         }
     }
@@ -1103,11 +1165,12 @@ impl NanoShell {
 
     fn run_settings_action(&mut self, action: SettingsAction, cx: &mut Context<Self>) {
         match action {
-            SettingsAction::Back => self.nav.clear_to_home(),
+            SettingsAction::Back => { let _ = self.nav.pop(); }
             SettingsAction::SaveConfig => {
                 let path = self.data_dir.join("nano.toml");
                 let result = match self.config.lock() {
-                    Ok(cfg) => cfg.save(&path).map_err(|e| e.to_string()),
+                    Ok(cfg) => crate::application::SettingsUseCase::save(&cfg, &path)
+                        .map_err(|e| e.to_string()),
                     Err(e) => Err(e.to_string()),
                 };
                 self.settings_state.status = match result {
@@ -1126,10 +1189,11 @@ impl NanoShell {
             SettingsAction::ToggleReduceMotion => {
                 let on = self.settings_state.toggle_reduce_motion();
                 let path = self.data_dir.join("nano.toml");
-                if let Ok(mut cfg) = self.config.lock() {
-                    cfg.reduce_motion = on;
-                    let _ = cfg.save(&path);
-                }
+                let _ = crate::application::SettingsUseCase::update_and_save(
+                    &self.config,
+                    &path,
+                    |cfg| cfg.reduce_motion = on,
+                );
                 crate::ui::components::busy::set_reduce_motion(on);
                 self.settings_state.status = format!("Reduce motion: {}", if on { "On" } else { "Off" });
                 cx.notify();
@@ -1137,10 +1201,11 @@ impl NanoShell {
             SettingsAction::ToggleLargeText => {
                 let on = self.settings_state.toggle_large_text();
                 let path = self.data_dir.join("nano.toml");
-                if let Ok(mut cfg) = self.config.lock() {
-                    cfg.large_text = on;
-                    let _ = cfg.save(&path);
-                }
+                let _ = crate::application::SettingsUseCase::update_and_save(
+                    &self.config,
+                    &path,
+                    |cfg| cfg.large_text = on,
+                );
                 self.text_scale = if on { 1.25 } else { 1.0 };
                 self.settings_state.status = format!("Large text: {}", if on { "On" } else { "Off" });
                 cx.notify();
@@ -1165,13 +1230,12 @@ impl NanoShell {
             }
             SettingsAction::OpenCloudLogin(field) => self.open_cloud_login_at(field),
             SettingsAction::SignOutCloud => {
-                if let Ok(mut cfg) = self.config.lock() {
-                    cfg.cloud.token.clear();
-                }
                 let path = self.data_dir.join("nano.toml");
-                if let Ok(cfg) = self.config.lock() {
-                    let _ = cfg.save(&path);
-                }
+                let _ = crate::application::SettingsUseCase::update_and_save(
+                    &self.config,
+                    &path,
+                    |cfg| cfg.cloud.token.clear(),
+                );
                 self.settings_state.status = "Signed out. Saves on this device are untouched".into();
                 self.refresh_saves();
                 self.update_cloud_status();
@@ -1210,7 +1274,7 @@ impl NanoShell {
             2 => self.import_nanopacks(),
             3 => self.export_selected(),
             4 => self.fix_match_all(cx),
-            _ => self.nav.clear_to_home(),
+            _ => { let _ = self.nav.pop(); }
         }
     }
 
@@ -1259,7 +1323,7 @@ impl NanoShell {
             let report = match db.lock() {
                 Ok(conn) => {
                     let p = progress.clone();
-                    crate::rom::library::add_games_with(&paths, &conn, &data_dir, move |done, total, name| {
+                    crate::application::RomUseCase::add_games_with(&paths, &conn, &data_dir, move |done, total, name| {
                         set_progress(&p, "Adding games", done, total, name);
                     })
                 }
@@ -1448,7 +1512,7 @@ impl NanoShell {
                 };
             }
             EmuAction::Back => {
-                self.nav.clear_to_home();
+                let _ = self.nav.pop();
                 self.emulators_state.status.clear();
             }
         }
@@ -1499,7 +1563,7 @@ impl NanoShell {
         let (server, user, pass) = (st.server.clone(), st.username.clone(), st.password.clone());
         let slot = self.login_result.clone();
         thread::spawn(move || {
-            let result = crate::sync::cloud::login(&server, &user, &pass)
+            let result = crate::application::CloudSyncUseCase::login(&server, &user, &pass)
                 .map(|(token, created)| (token, created, server.trim().to_string(), user.trim().to_string()));
             if let Ok(mut s) = slot.lock() {
                 *s = Some(result);
@@ -1526,7 +1590,7 @@ impl NanoShell {
         }
         match key {
             "escape" => {
-                self.open_saves();
+                let _ = self.nav.pop();
             }
             "tab" if m.shift => self.cloud_login_state.move_focus(-1),
             "tab" | "down" => self.cloud_login_state.move_focus(1),
@@ -1537,7 +1601,7 @@ impl NanoShell {
                     self.cloud_login_state.focused = 3;
                     self.submit_cloud_login(cx);
                 }
-                _ => self.open_saves(),
+                _ => { let _ = self.nav.pop(); }
             },
             "backspace" => self.cloud_login_state.backspace(),
             "v" if m.control || m.platform => {
@@ -1609,18 +1673,17 @@ impl NanoShell {
             self.discord_state.status = "The Application ID is a long number (about 18 digits)".into();
             return;
         }
-        if let Ok(mut cfg) = self.config.lock() {
-            cfg.discord.client_id = id.clone();
-        }
         let path = self.data_dir.join("nano.toml");
-        if let Ok(cfg) = self.config.lock() {
-            let _ = cfg.save(&path);
-        }
+        let _ = crate::application::SettingsUseCase::update_and_save(
+            &self.config,
+            &path,
+            |cfg| cfg.discord.client_id = id.clone(),
+        );
         self.presence.set_client_id(&id);
         self.settings_state.discord_enabled = !id.is_empty();
         self.settings_state.status =
             if id.is_empty() { "Discord status turned off".into() } else { "Discord status is on. It shows when you play a game".into() };
-        self.nav.push(View::Settings);
+        let _ = self.nav.pop();
         cx.notify();
     }
 
@@ -1633,7 +1696,7 @@ impl NanoShell {
     }
 
     pub(crate) fn discord_back(&mut self) {
-        self.nav.push(View::Settings);
+        let _ = self.nav.pop();
     }
 
     fn discord_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
@@ -1648,11 +1711,11 @@ impl NanoShell {
             return;
         }
         match key {
-            "escape" => { self.nav.push(View::Settings); }
+            "escape" => { let _ = self.nav.pop(); }
             "tab" | "down" => st.focused = (st.focused + 1) % 3,
             "up" => st.focused = (st.focused + 2) % 3,
             "enter" => match st.focused {
-                2 => { self.nav.push(View::Settings); }
+                2 => { let _ = self.nav.pop(); }
                 _ => self.save_discord(cx),
             },
             "backspace" if st.focused == 0 => {
@@ -1721,12 +1784,12 @@ impl NanoShell {
         self.saves_state.status = match action {
             SaveAction::Open(dir) => {
                 let _ = fs::create_dir_all(&dir);
-                match crate::ui::views::saves::open_folder(&dir) {
+                match crate::application::SavesUseCase::open_folder(&dir) {
                     Ok(()) => format!("Opened {}", dir.display()),
                     Err(e) => format!("Could not open the folder: {e}"),
                 }
             }
-            SaveAction::Backup(path) => match crate::ui::views::saves::backup(&path, &backups) {
+            SaveAction::Backup(path) => match crate::application::SavesUseCase::backup(&path, &backups) {
                 Ok(dest) => {
                     self.refresh_saves();
                     format!("Backed up to {}", dest.display())
@@ -1739,7 +1802,7 @@ impl NanoShell {
                 let mut dest_dir = None;
                 let mut first_error = None;
                 for path in &paths {
-                    match crate::ui::views::saves::backup(path, &backups) {
+                    match crate::application::SavesUseCase::backup(path, &backups) {
                         Ok(dest) => {
                             done += 1;
                             dest_dir = dest.parent().map(|p| p.display().to_string());
@@ -1769,13 +1832,12 @@ impl NanoShell {
                 String::new()
             }
             SaveAction::SignOut => {
-                if let Ok(mut cfg) = self.config.lock() {
-                    cfg.cloud.token.clear();
-                }
                 let path = self.data_dir.join("nano.toml");
-                if let Ok(cfg) = self.config.lock() {
-                    let _ = cfg.save(&path);
-                }
+                let _ = crate::application::SettingsUseCase::update_and_save(
+                    &self.config,
+                    &path,
+                    |cfg| cfg.cloud.token.clear(),
+                );
                 self.refresh_saves();
                 self.update_cloud_status();
                 self.refresh_quick_menu(None);
@@ -1794,7 +1856,7 @@ impl NanoShell {
             }
             SaveAction::None => String::new(),
             SaveAction::Back => {
-                self.nav.clear_to_home();
+                let _ = self.nav.pop();
                 String::new()
             }
         };
@@ -1844,10 +1906,7 @@ impl NanoShell {
                     let name = file.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
                     set_progress(&progress, "Importing", n, total, &name);
                     let result = match db.lock() {
-                        Ok(conn) => {
-                            let _ = database::ensure_emulators(&conn);
-                            import_nanopack(file, &conn, &data_dir)
-                        }
+                        Ok(conn) => crate::application::RomUseCase::import_nanopack(file, &conn, &data_dir),
                         Err(e) => Err(e.to_string()),
                     };
                     match result {
@@ -1900,7 +1959,7 @@ impl NanoShell {
                 Some(out) => {
                     set_progress(&progress, "Exporting (big games take a while)", 0, 0, &game.title);
                     let result = match db.lock() {
-                        Ok(conn) => export_nanopack(&game, &conn, &out),
+                        Ok(conn) => crate::application::RomUseCase::export_nanopack(&game, &conn, &out),
                         Err(e) => Err(e.to_string()),
                     };
                     match result {
@@ -1955,7 +2014,12 @@ impl NanoShell {
             .db
             .lock()
             .ok()
-            .and_then(|c| database::load_games(&c, None).ok())
+            .and_then(|c| {
+                let repo = crate::infrastructure::database::SqliteGameRepository(&c);
+                crate::application::LibraryUseCase::new(&repo)
+                    .load_games(None)
+                    .ok()
+            })
             .unwrap_or_default();
         if games.is_empty() {
             self.announce("No games to update yet");
@@ -1977,7 +2041,7 @@ impl NanoShell {
                             set_progress(&progress, "Re-reading discs", n, total, &game.title);
                             let original = game.id.clone();
                             let id = match db.lock() {
-                                Ok(conn) => fix_match(&mut game, &conn).unwrap_or(original),
+                                Ok(conn) => crate::application::RomUseCase::fix_match(&mut game, &conn).unwrap_or(original),
                                 Err(_) => original,
                             };
                             ids.push(id);
@@ -2012,7 +2076,7 @@ impl NanoShell {
                     .spawn(async move {
                         let mut game = game;
                         match worker_db.lock() {
-                            Ok(conn) => fix_match(&mut game, &conn),
+                            Ok(conn) => crate::application::RomUseCase::fix_match(&mut game, &conn),
                             Err(e) => Err(e.to_string()),
                         }
                     })
@@ -2031,7 +2095,7 @@ impl NanoShell {
                     format!("{serial_note}. No RAWG key: add api_key under [rawg] in data/nano.toml (free at rawg.io/apidocs)")
                 } else {
                     let mut igdb = igdb;
-                    match NanopackBundle::enrich_with_rawg(&id, db, &mut igdb).await {
+                    match crate::application::RomUseCase::enrich_with_rawg(&id, db, &mut igdb).await {
                         Ok(Some(m)) => match m.cover_note {
                             None => format!("{serial_note}. Matched \"{}\" on RAWG, info and cover updated", m.title),
                             Some(n) => format!("{serial_note}. Matched \"{}\" on RAWG, info updated but {n}", m.title),
@@ -2056,7 +2120,12 @@ impl NanoShell {
             .db
             .lock()
             .ok()
-            .and_then(|c| database::load_games(&c, None).ok())
+            .and_then(|c| {
+                let repo = crate::infrastructure::database::SqliteGameRepository(&c);
+                crate::application::LibraryUseCase::new(&repo)
+                    .load_games(None)
+                    .ok()
+            })
             .map(|games| games.into_iter().map(|g| g.id).collect())
             .unwrap_or_default();
         if ids.is_empty() {
@@ -2107,7 +2176,7 @@ impl NanoShell {
                                 c.query_row("SELECT title FROM games WHERE id = ?1", [&id], |r| r.get::<_, String>(0)).ok()
                             })
                             .unwrap_or_else(|| id.clone());
-                        let out = NanopackBundle::enrich_with_rawg(&id, db, &mut igdb).await;
+                        let out = crate::application::RomUseCase::enrich_with_rawg(&id, db, &mut igdb).await;
                         let n = finished.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
                         set_progress(&progress, "Fetching covers and info", n, total, &title);
                         out.map(|o| o.map(|m| (m.title, m.cover_note))).map_err(|e| e.to_string())
@@ -2183,8 +2252,8 @@ impl NanoShell {
                 "enter" => audio.play_select(),
                 "escape" | "menu" | "tab" if keyboard_open => {} // the keyboard branch closes with its own clip
                 "escape" | "menu" | "tab" if in_quick_menu => audio.play_side_menu(false),
-                "menu" | "tab" => {} // open_quick_menu plays the slide-in clip itself
-                "escape" => audio.play_back(),
+                "menu" | "tab" if self.nav.current() == Some(&View::Home) => {} // open_quick_menu plays the slide-in clip itself
+                "escape" | "menu" => audio.play_back(),
                 "guide" => audio.play_modal(!self.show_guide),
                 "up" | "down" | "left" | "right" => audio.play_navigate(),
                 "lb" | "rb" | "pageup" | "pagedown" => audio.play_tab(),
@@ -2253,8 +2322,17 @@ impl NanoShell {
                         match action {
                             KeyboardAction::Done => {
                                 cx.global::<AudioPlayer>().play_modal(false);
+                                let was_rawg = matches!(
+                                    self.keyboard_edit.map(|e| e.target),
+                                    Some(KeyboardTarget::RawgQuery)
+                                );
                                 self.keyboard_state = None;
                                 self.keyboard_edit = None;
+                                if was_rawg {
+                                    if let Some(q) = self.rawg_picker.as_ref().map(|p| p.query.clone()) {
+                                        self.run_rawg_search(q, cx);
+                                    }
+                                }
                             }
                             KeyboardAction::Backspace => {
                                 if let Some(edit) = self.keyboard_edit {
@@ -2277,6 +2355,46 @@ impl NanoShell {
                     self.keyboard_edit = None;
                     cx.global::<AudioPlayer>().play_modal(false);
                 }
+                _ => return,
+            }
+            cx.notify();
+            return;
+        }
+        // Gamepad/controller navigation for the RAWG picker modal when the OSK is closed.
+        if self.rawg_picker.is_some() && self.keyboard_state.is_none() {
+            match key {
+                "up" => {
+                    if let Some(p) = self.rawg_picker.as_mut() {
+                        if !p.results.is_empty() {
+                            p.focused = p.focused.saturating_sub(1);
+                        }
+                    }
+                }
+                "down" => {
+                    if let Some(p) = self.rawg_picker.as_mut() {
+                        if !p.results.is_empty() {
+                            p.focused = (p.focused + 1).min(p.results.len() - 1);
+                        }
+                    }
+                }
+                "x" => self.open_rawg_query_keyboard(cx),
+                "enter" => {
+                    let action = self.rawg_picker.as_ref().map(|p| {
+                        if p.query_dirty || p.results.is_empty() {
+                            (Some(p.query.clone()), None)
+                        } else if !p.loading {
+                            (None, p.results.get(p.focused).cloned().map(|h| (p.game.clone(), h)))
+                        } else {
+                            (None, None)
+                        }
+                    });
+                    if let Some((Some(q), _)) = action {
+                        self.run_rawg_search(q, cx);
+                    } else if let Some((_, Some((target, match_game)))) = action {
+                        self.apply_rawg_match(target, match_game, cx);
+                    }
+                }
+                "escape" | "menu" => self.rawg_picker = None,
                 _ => return,
             }
             cx.notify();
@@ -2406,7 +2524,7 @@ impl NanoShell {
                     if self.settings_state.in_category {
                         self.settings_state.in_category = false;
                     } else {
-                        self.nav.clear_to_home();
+                        let _ = self.nav.pop();
                     }
                 }
                 _ => return,
@@ -2419,13 +2537,54 @@ impl NanoShell {
                     if self.emulators_state.menu.is_some() {
                         self.emulators_state.menu = None;
                     } else {
-                        self.nav.clear_to_home();
+                        let _ = self.nav.pop();
                     }
                 }
                 _ => return,
             },
-            Some(View::CloudLogin) => return,
-            Some(View::Discord) => return,
+            Some(View::CloudLogin) => match key {
+                "up" => self.cloud_login_state.move_focus(-1),
+                "down" | "tab" => self.cloud_login_state.move_focus(1),
+                "x" if self.cloud_login_state.focused < 3 => {
+                    let target = match self.cloud_login_state.focused {
+                        0 => KeyboardTarget::CloudServer,
+                        1 => KeyboardTarget::CloudUsername,
+                        _ => KeyboardTarget::CloudPassword,
+                    };
+                    self.keyboard_state = Some(KeyboardState::default());
+                    self.keyboard_edit = Some(KeyboardEdit {
+                        target,
+                        field: self.cloud_login_state.focused,
+                    });
+                }
+                "enter" | "start" => match self.cloud_login_state.focused {
+                    0..=1 => self.cloud_login_state.move_focus(1),
+                    2 | 3 => {
+                        self.cloud_login_state.focused = 3;
+                        self.submit_cloud_login(cx);
+                    }
+                    _ => { let _ = self.nav.pop(); }
+                },
+                "escape" | "menu" => { let _ = self.nav.pop(); }
+                _ => return,
+            },
+            Some(View::Discord) => match key {
+                "up" => self.discord_state.focused = (self.discord_state.focused + 2) % 3,
+                "down" | "tab" => self.discord_state.focused = (self.discord_state.focused + 1) % 3,
+                "x" if self.discord_state.focused == 0 => {
+                    self.keyboard_state = Some(KeyboardState::default());
+                    self.keyboard_edit = Some(KeyboardEdit {
+                        target: KeyboardTarget::DiscordId,
+                        field: 0,
+                    });
+                }
+                "enter" | "start" => match self.discord_state.focused {
+                    2 => { let _ = self.nav.pop(); }
+                    _ => self.save_discord(cx),
+                },
+                "escape" | "menu" => { let _ = self.nav.pop(); }
+                _ => return,
+            },
             Some(View::Saves) => {
                 if let Some(menu) = self.saves_state.menu.clone() {
                     // The save options popup is open: move inside it, Enter runs the entry.
@@ -2452,12 +2611,12 @@ impl NanoShell {
                         "down" => self.saves_state.move_focus(0, 1, cols),
                         "left" => self.saves_state.move_focus(-1, 0, cols),
                         "right" => self.saves_state.move_focus(1, 0, cols),
-                        // A, Enter, the gamepad Options button (Select) or Y open what you can do.
-                        "enter" | "menu" | "y" => {
+                        // A, Enter, or Y open what you can do; B / Menu go back.
+                        "enter" | "y" => {
                             let card = self.saves_state.focused;
                             self.open_save_menu(card, None, cx);
                         }
-                        "escape" => self.nav.clear_to_home(),
+                        "escape" | "menu" => { let _ = self.nav.pop(); }
                         _ => return,
                     }
                 }
@@ -2470,7 +2629,7 @@ impl NanoShell {
                 "lb" => self.rom_manager_state.cycle_filter(-1),
                 "rb" => self.rom_manager_state.cycle_filter(1),
                 "enter" => self.run_rom_action(cx),
-                "escape" | "menu" => self.nav.clear_to_home(),
+                "escape" | "menu" => { let _ = self.nav.pop(); }
                 _ => return,
             },
             Some(View::FileBrowser) => match key {
@@ -2503,13 +2662,14 @@ impl NanoShell {
             }
             return;
         }
-        // When the RAWG picker modal is open, route navigation to it.
-        if self.rawg_picker.is_some() {
+        // When the RAWG picker modal is open (and the on-screen keyboard is not), route navigation to it.
+        if self.rawg_picker.is_some() && self.keyboard_state.is_none() {
+            let m = &ev.keystroke.modifiers;
             match key {
                 "up" => {
                     if let Some(p) = self.rawg_picker.as_mut() {
                         if !p.results.is_empty() {
-                            p.focused = if p.focused == 0 { p.results.len() - 1 } else { p.focused - 1 };
+                            p.focused = p.focused.saturating_sub(1);
                         }
                     }
                     cx.notify();
@@ -2517,34 +2677,80 @@ impl NanoShell {
                 "down" => {
                     if let Some(p) = self.rawg_picker.as_mut() {
                         if !p.results.is_empty() {
-                            p.focused = (p.focused + 1) % p.results.len();
+                            p.focused = (p.focused + 1).min(p.results.len() - 1);
                         }
                     }
                     cx.notify();
                 }
-                "enter" => {
-                    if let Some(p) = self.rawg_picker.as_ref() {
-                        if let Some(match_game) = p.results.get(p.focused).cloned() {
-                            let target = p.game.clone();
-                            self.apply_rawg_match(target, match_game, cx);
+                "backspace" => {
+                    if let Some(p) = self.rawg_picker.as_mut() {
+                        p.query.pop();
+                        p.query_dirty = true;
+                    }
+                    cx.notify();
+                }
+                "delete" => {
+                    if let Some(p) = self.rawg_picker.as_mut() {
+                        p.query.clear();
+                        p.query_dirty = true;
+                    }
+                    cx.notify();
+                }
+                "v" if m.control || m.platform => {
+                    if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                        if let Some(p) = self.rawg_picker.as_mut() {
+                            p.query.push_str(&text);
+                            p.query_dirty = true;
                         }
+                        cx.notify();
+                    }
+                }
+                "enter" => {
+                    let action = self.rawg_picker.as_ref().map(|p| {
+                        if p.query_dirty || p.results.is_empty() {
+                            (Some(p.query.clone()), None)
+                        } else if !p.loading {
+                            (None, p.results.get(p.focused).cloned().map(|h| (p.game.clone(), h)))
+                        } else {
+                            (None, None)
+                        }
+                    });
+                    if let Some((Some(q), _)) = action {
+                        self.run_rawg_search(q, cx);
+                    } else if let Some((_, Some((target, match_game)))) = action {
+                        self.apply_rawg_match(target, match_game, cx);
                     }
                 }
                 "escape" | "menu" => {
                     self.rawg_picker = None;
                     cx.notify();
                 }
-                _ => {}
+                _ => {
+                    if !(m.control || m.platform || m.alt) {
+                        if let Some(text) = ev.keystroke.key_char.clone().filter(|t| !t.is_empty()) {
+                            if let Some(p) = self.rawg_picker.as_mut() {
+                                p.query.push_str(&text);
+                                p.query_dirty = true;
+                            }
+                            cx.notify();
+                        }
+                    }
+                }
             }
             return;
         }
         // When the card context menu is open, allow controller/keyboard navigation.
         if let Some((idx, _)) = self.context_menu {
-            const MENU_COUNT: usize = 5;
+            let in_hub = self.nav.current() == Some(&View::GameHub) && self.current_game.is_some();
+            let menu_count = if in_hub {
+                crate::ui::views::game_detail::HUB_CONTEXT_ITEMS.len()
+            } else {
+                5
+            };
             match key {
                 "up" => {
                     self.context_menu_focus = if self.context_menu_focus == 0 {
-                        MENU_COUNT - 1
+                        menu_count - 1
                     } else {
                         self.context_menu_focus - 1
                     };
@@ -2552,13 +2758,19 @@ impl NanoShell {
                     return;
                 }
                 "down" => {
-                    self.context_menu_focus = (self.context_menu_focus + 1) % MENU_COUNT;
+                    self.context_menu_focus = (self.context_menu_focus + 1) % menu_count;
                     cx.notify();
                     return;
                 }
                 "enter" => {
                     let focus = self.context_menu_focus;
-                    self.activate_card_menu_item(idx, focus, cx);
+                    if in_hub {
+                        if let Some(game) = self.current_game.clone() {
+                            self.run_detail_context_item(game, focus, cx);
+                        }
+                    } else {
+                        self.activate_card_menu_item(idx, focus, cx);
+                    }
                     return;
                 }
                 "escape" | "menu" => {
@@ -2587,6 +2799,14 @@ impl NanoShell {
                         self.library_state.query.clear();
                         self.library_state.focused = 0;
                         self.refresh_library();
+                        cx.notify();
+                        return;
+                    }
+                    "delete" if edit.target == KeyboardTarget::RawgQuery => {
+                        if let Some(ref mut p) = self.rawg_picker {
+                            p.query.clear();
+                            p.query_dirty = true;
+                        }
                         cx.notify();
                         return;
                     }
@@ -2646,7 +2866,18 @@ impl NanoShell {
         cx.notify();
     }
 
-    /// Back to the home screen (Back buttons, closing overlays).
+    /// Back one screen in the navigation stack (Back buttons).
+    pub(crate) fn go_back(&mut self, cx: &mut Context<Self>) {
+        if self.nav.current() == Some(&View::QuickMenu) {
+            cx.global::<AudioPlayer>().play_side_menu(false);
+        } else {
+            cx.global::<AudioPlayer>().play_back();
+        }
+        let _ = self.nav.pop();
+        cx.notify();
+    }
+
+    /// Back to the home screen (closing QuickMenu or explicit Home actions).
     pub(crate) fn go_home(&mut self, cx: &mut Context<Self>) {
         if self.nav.current() == Some(&View::QuickMenu) {
             cx.global::<AudioPlayer>().play_side_menu(false);
@@ -2819,10 +3050,9 @@ impl NanoShell {
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
         if let Ok(conn) = self.db.lock() {
-            let _ = conn.execute(
-                "UPDATE games SET playtime_seconds = playtime_seconds + ?1, last_played_at = ?2 WHERE id = ?3",
-                rusqlite::params![secs as i64, now, game.id],
-            );
+            let repo = crate::infrastructure::database::SqliteGameRepository(&conn);
+            let _ = crate::application::LibraryUseCase::new(&repo)
+                .record_play_session(&game.id, secs as i64, now);
         }
         if let Some(cur) = self.current_game.as_mut() {
             if cur.id == game.id {
@@ -2943,10 +3173,10 @@ impl Render for NanoShell {
             Some(View::QuickMenu) => &[("↑ ↓", "Move"), ("A", "Select"), ("B", "Back")],
             Some(View::Settings) => &[("↑ ↓", "Move"), ("← →", "In / Out"), ("A", "Select"), ("B", "Back")],
             Some(View::Emulators) => &[("↑ ↓", "Move"), ("A", "Select"), ("B", "Back")],
-            Some(View::Saves) => &[("↑ ↓ ← →", "Move"), ("A / ≡", "Save options"), ("B", "Back")],
+            Some(View::Saves) => &[("↑ ↓ ← →", "Move"), ("A / Y", "Save options"), ("B", "Back")],
             Some(View::RomManager) => &[("↑ ↓", "Move"), ("← →", "Pane"), ("LB RB", "Filter"), ("A", "Select"), ("B", "Back")],
             Some(View::FileBrowser) => &[("↑ ↓", "Move"), ("A", "Pick"), ("Start", "Add"), ("X", "All"), ("Y", "Select"), ("B", "Back")],
-            Some(View::CloudLogin) | Some(View::Discord) => &[("B", "Back")],
+            Some(View::CloudLogin) | Some(View::Discord) => &[("↑ ↓", "Move"), ("X", "Keyboard"), ("A", "Select"), ("B", "Back")],
             None => &[],
         };
         // Show the glyphs of the connected controller (PlayStation, Nintendo, Xbox).
@@ -3018,7 +3248,10 @@ impl Render for NanoShell {
             root = root.child(quick_menu_view(&self.quick_menu_state, &c, slide, self.ui_scale, cx));
         }
         if let Some((index, pos)) = self.context_menu {
-            if self.games.get(index).is_some() && self.nav.current() == Some(&View::Home) {
+            let in_hub = self.nav.current() == Some(&View::GameHub) && self.current_game.is_some();
+            if in_hub {
+                root = root.child(self.detail_context_menu(pos, &c, cx));
+            } else if self.games.get(index).is_some() && self.nav.current() == Some(&View::Home) {
                 root = root.child(self.card_menu(index, pos, &c, cx));
             } else {
                 self.context_menu = None;
@@ -3114,11 +3347,22 @@ impl Render for NanoShell {
             }
         }
 
+        if self.rawg_picker.is_some() {
+            root = root.child(self.rawg_picker_view(&c, cx));
+        }
+
         // On-screen keyboard overlay when a text field is active.
         if let Some(ref kb) = self.keyboard_state {
             let target = self.keyboard_edit.map(|e| e.target);
             let (title, text) = match target {
                 Some(KeyboardTarget::LibrarySearch) => ("Search library", self.library_state.query.clone()),
+                Some(KeyboardTarget::RawgQuery) => (
+                    "Search RAWG",
+                    self.rawg_picker
+                        .as_ref()
+                        .map(|p| p.query.clone())
+                        .unwrap_or_else(|| kb.text.clone()),
+                ),
                 Some(KeyboardTarget::CloudServer) => ("Server address", kb.text.clone()),
                 Some(KeyboardTarget::CloudUsername) => ("Username", kb.text.clone()),
                 Some(KeyboardTarget::CloudPassword) => ("Password", kb.text.clone()),
@@ -3126,10 +3370,6 @@ impl Render for NanoShell {
                 None => ("Type", kb.text.clone()),
             };
             root = root.child(keyboard_view(kb, title, &text, &c, cx));
-        }
-
-        if self.rawg_picker.is_some() {
-            root = root.child(self.rawg_picker_view(&c, cx));
         }
 
         root
@@ -3179,29 +3419,73 @@ impl NanoShell {
             cx.notify();
             return;
         }
+        let query = game.title.clone();
         self.rawg_picker = Some(RawgPickerState {
             game: game.clone(),
+            query: query.clone(),
+            query_dirty: false,
+            search_seq: 0,
             results: Vec::new(),
             focused: 0,
             loading: true,
-            status: format!("Searching RAWG for \"{}\"...", game.title),
+            status: format!("Searching RAWG for \"{}\"...", query),
         });
         cx.notify();
+        self.run_rawg_search(query, cx);
+    }
 
-        let query = game.title.clone();
-        let platform_id: Option<u32> = match game.platform.to_ascii_lowercase().as_str() {
-            "ps2" => Some(8),
-            "psp" => Some(38),
-            _ => None,
+    fn run_rawg_search(&mut self, raw_query: String, cx: &mut Context<Self>) {
+        let query = raw_query.trim().to_string();
+        if query.is_empty() {
+            if let Some(picker) = self.rawg_picker.as_mut() {
+                picker.loading = false;
+                picker.status = "Enter a search query first".to_string();
+            }
+            cx.notify();
+            return;
+        }
+
+        let client = cx.global::<RawgClient>().clone();
+        if client.api_key.trim().is_empty() {
+            self.announce("RAWG key missing: set api_key under [rawg] in data/nano.toml");
+            cx.notify();
+            return;
+        }
+
+        let platform_id: Option<u32> = self
+            .rawg_picker
+            .as_ref()
+            .map(|p| p.game.platform.to_ascii_lowercase())
+            .and_then(|plat| match plat.as_str() {
+                "ps2" => Some(8),
+                "psp" => Some(38),
+                _ => None,
+            });
+
+        let seq = if let Some(picker) = self.rawg_picker.as_mut() {
+            picker.query = query.clone();
+            picker.query_dirty = false;
+            picker.search_seq = picker.search_seq.wrapping_add(1);
+            picker.loading = true;
+            picker.focused = 0;
+            picker.status = format!("Searching RAWG for \"{}\"...", query);
+            picker.search_seq
+        } else {
+            return;
         };
+        cx.notify();
 
+        let search_query = query.clone();
         cx.spawn(move |this: WeakEntity<NanoShell>, cx: &mut AsyncApp| {
             let mut app = (&*cx).clone();
             async move {
                 let mut client = client;
-                let res = client.search_games(&query, platform_id).await;
+                let res = client.search_games(&search_query, platform_id).await;
                 let _ = this.update(&mut app, |this, cx| {
                     if let Some(picker) = this.rawg_picker.as_mut() {
+                        if picker.search_seq != seq {
+                            return;
+                        }
                         picker.loading = false;
                         picker.focused = 0;
                         match res {
@@ -3210,7 +3494,10 @@ impl NanoShell {
                                 picker.status = format!("No RAWG results found for \"{query}\"");
                             }
                             Ok(list) => {
-                                picker.status = format!("Select a match ({} found) — Enter/A to apply, Esc/B to cancel", list.len());
+                                picker.status = format!(
+                                    "{} result(s) for \"{query}\" — Click or Enter to apply, or edit query above",
+                                    list.len()
+                                );
                                 picker.results = list;
                             }
                             Err(e) => {
@@ -3224,6 +3511,20 @@ impl NanoShell {
             }
         })
         .detach();
+    }
+
+    fn open_rawg_query_keyboard(&mut self, cx: &mut Context<Self>) {
+        let current_query = self
+            .rawg_picker
+            .as_ref()
+            .map(|p| p.query.clone())
+            .unwrap_or_default();
+        cx.global::<AudioPlayer>().play_modal(true);
+        let mut kb = KeyboardState::default();
+        kb.text = current_query;
+        self.keyboard_state = Some(kb);
+        self.keyboard_edit = Some(KeyboardEdit { target: KeyboardTarget::RawgQuery, field: 0 });
+        cx.notify();
     }
 
     /// Apply the user-selected RAWG entry to the target game and download its cover if available.
@@ -3276,29 +3577,18 @@ impl NanoShell {
                     .background_executor()
                     .spawn(async move {
                         let conn = db.lock().map_err(|e| e.to_string())?;
-                        conn.execute(
-                            "UPDATE games SET
-                                title = ?1,
-                                summary = COALESCE(?2, summary),
-                                genres = COALESCE(?3, genres),
-                                release_year = COALESCE(?4, release_year),
-                                rating = COALESCE(?5, rating),
-                                cover_path = COALESCE(?6, cover_path),
-                                backdrop_path = COALESCE(?7, backdrop_path)
-                             WHERE id = ?8",
-                            rusqlite::params![
-                                new_title,
-                                summary,
-                                genres_str,
-                                year,
-                                rating,
-                                cover_path,
-                                backdrop_path,
-                                game_id,
-                            ],
-                        )
-                        .map_err(|e| e.to_string())?;
-                        Ok::<_, String>(())
+                        let meta = crate::domain::ports::MetadataUpdate {
+                            title: new_title,
+                            summary,
+                            genres_json: genres_str,
+                            release_year: year,
+                            rating,
+                            cover_path,
+                            backdrop_path,
+                        };
+                        let repo = crate::infrastructure::database::SqliteGameRepository(&conn);
+                        crate::application::LibraryUseCase::new(&repo)
+                            .update_metadata(&game_id, &meta)
                     })
                     .await;
 
@@ -3329,7 +3619,14 @@ impl NanoShell {
             return div().into_any_element();
         };
 
-        let mut rows = div().id("rawg-picker-rows").flex().flex_col().gap_2().max_h(px(360.));
+        let mut rows = div()
+            .id("rawg-picker-rows")
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .max_h(px(360.))
+            .overflow_y_scroll();
         if picker.loading {
             rows = rows.child(
                 div()
@@ -3345,8 +3642,9 @@ impl NanoShell {
                     .child(gpui_kit::SharedString::from(picker.status.clone())),
             );
         } else {
+            let focused_idx = picker.focused.min(picker.results.len() - 1);
             for (i, hit) in picker.results.iter().enumerate() {
-                let selected = i == picker.focused;
+                let selected = i == focused_idx;
                 let meta_year = hit
                     .release_year()
                     .map(|y| y.to_string())
@@ -3431,25 +3729,33 @@ impl NanoShell {
         }
 
         div()
-            .id("rawg-picker-backdrop")
-            .occlude()
             .absolute()
             .top_0()
             .left_0()
             .size_full()
-            .bg(hex("#00000099"))
             .flex()
             .items_center()
             .justify_center()
             .p_6()
-            .on_mouse_down(gpui_kit::MouseButton::Left, cx.listener(|this, _, _, cx| {
-                this.rawg_picker = None;
-                cx.notify();
-            }))
+            .child(
+                div()
+                    .id("rawg-picker-backdrop")
+                    .occlude()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .bg(hex("#00000099"))
+                    .on_mouse_down(gpui_kit::MouseButton::Left, cx.listener(|this, _, _, cx| {
+                        this.rawg_picker = None;
+                        cx.notify();
+                    })),
+            )
             .child(
                 div()
                     .id("rawg-picker-card")
                     .occlude()
+                    .relative()
                     .w_full()
                     .max_w(px(640.))
                     .p_5()
@@ -3496,6 +3802,69 @@ impl NanoShell {
                     )
                     .child(
                         div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id("rawg-query-box")
+                                    .flex_1()
+                                    .px_3()
+                                    .py_2()
+                                    .rounded(px(6.))
+                                    .cursor_pointer()
+                                    .bg(hex(&c.bg_surface))
+                                    .border_1()
+                                    .border_color(hex(&c.focus_ring))
+                                    .text_sm()
+                                    .text_color(hex(&c.text_primary))
+                                    .child(gpui_kit::SharedString::from(if picker.query.is_empty() {
+                                        "Type or click to enter search query...".to_string()
+                                    } else {
+                                        picker.query.clone()
+                                    }))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.open_rawg_query_keyboard(cx);
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id("rawg-query-edit")
+                                    .px_3()
+                                    .py_2()
+                                    .rounded(px(6.))
+                                    .cursor_pointer()
+                                    .bg(hex(&c.bg_surface))
+                                    .border_1()
+                                    .border_color(hex(&c.line()))
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(hex(&c.text_primary))
+                                    .child("Edit Query")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.open_rawg_query_keyboard(cx);
+                                    })),
+                            )
+                            .child({
+                                let q = picker.query.clone();
+                                div()
+                                    .id("rawg-query-search")
+                                    .px_4()
+                                    .py_2()
+                                    .rounded(px(6.))
+                                    .cursor_pointer()
+                                    .bg(hex(&c.accent_primary))
+                                    .text_xs()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(hex(&c.on_fill(&c.accent_primary)))
+                                    .child("Search")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.run_rawg_search(q.clone(), cx);
+                                    }))
+                            }),
+                    )
+                    .child(
+                        div()
                             .text_xs()
                             .text_color(hex(&c.text_muted))
                             .child(gpui_kit::SharedString::from(picker.status.clone())),
@@ -3503,6 +3872,114 @@ impl NanoShell {
                     .child(rows),
             )
             .into_any_element()
+    }
+
+    fn detail_context_menu(
+        &mut self,
+        pos: gpui_kit::Point<gpui_kit::Pixels>,
+        c: &crate::ui::theme::SemanticColorTokens,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let focus = self.context_menu_focus;
+        let game_opt = self.current_game.clone();
+        let title = game_opt.as_ref().map(|g| g.title.clone()).unwrap_or_default();
+        let fav_label = game_opt
+            .as_ref()
+            .map(|g| {
+                if g.is_favorite {
+                    "Remove from Favorites"
+                } else {
+                    "Add to Favorites"
+                }
+            })
+            .unwrap_or("Favorite / unfavorite");
+        let labels = [
+            "Update info & cover",
+            "Choose metadata from RAWG",
+            fav_label,
+            "Remove from library",
+        ];
+
+        let mut list = div()
+            .id("detail-context-menu")
+            .occlude()
+            .absolute()
+            .left(pos.x)
+            .top(pos.y)
+            .w(px(280.))
+            .p_2()
+            .rounded(px(6.))
+            .bg(hex(&c.bg_elevated))
+            .border_1()
+            .border_color(hex(&c.line()))
+            .shadow_lg()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .px_4()
+                    .py_1()
+                    .text_xs()
+                    .text_color(hex(&c.text_muted))
+                    .overflow_hidden()
+                    .max_h(px(20.))
+                    .child(gpui_kit::SharedString::from(title)),
+            );
+
+        for (idx, label) in labels.iter().enumerate() {
+            let active = idx == focus;
+            let hover_bg = c.accent_primary.clone();
+            let hover_fg = c.on_fill(&c.accent_primary);
+            let active_fg = hover_fg.clone();
+            let mut el = div()
+                .id(("hub-ctx-item", idx))
+                .px_4()
+                .py_2()
+                .rounded(px(4.))
+                .cursor_pointer()
+                .hover(move |s| s.bg(hex(&hover_bg)).text_color(hex(&hover_fg)));
+            if active {
+                el = el
+                    .bg(hex(&c.accent_primary))
+                    .text_color(hex(&active_fg))
+                    .font_weight(FontWeight::SEMIBOLD);
+            } else {
+                el = el.text_color(hex(&c.text_primary));
+            }
+            if let Some(ref g) = game_opt {
+                let target_game = g.clone();
+                el = el.child(*label).on_click(cx.listener(move |this, _, _, cx| {
+                    this.run_detail_context_item(target_game.clone(), idx, cx);
+                }));
+            } else {
+                el = el.child(*label);
+            }
+            list = list.child(el);
+        }
+
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .child(
+                div()
+                    .id("hub-ctx-backdrop")
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .on_mouse_down(gpui_kit::MouseButton::Left, cx.listener(|this, _, _, cx| {
+                        this.context_menu = None;
+                        cx.notify();
+                    }))
+                    .on_mouse_down(gpui_kit::MouseButton::Right, cx.listener(|this, _, _, cx| {
+                        this.context_menu = None;
+                        cx.notify();
+                    })),
+            )
+            .child(list)
     }
 
     /// Right-click menu for one game card, with a click-away backdrop.
@@ -3726,9 +4203,14 @@ impl NanoShell {
         };
 
         let content_w = (self.win_w - 2.0 * pad).max(320.0);
-        let hero_w = (content_w * 0.48).floor();
+        let hero_gap = 24.0 * s.min(1.5);
+        let hero_w = if self.win_w < 960.0 {
+            content_w.floor()
+        } else {
+            (content_w * 0.44).floor()
+        };
         let hero_h = (hero_w * 9.0 / 16.0).floor();
-        let side_h = hero_h;
+        let side_h = (hero_h * 0.88).floor();
         let side_w = (side_h / 1.5).floor();
 
         let hero_settle = fade.unwrap_or(0.0) * 10.0;
@@ -3739,18 +4221,14 @@ impl NanoShell {
             .w(px(hero_w))
             .h(px(hero_h))
             .flex_none()
+            .rounded(px(8.))
             .overflow_hidden()
             .cursor_pointer()
             .bg(hex(&c.bg_elevated))
             .border_3()
             .border_color(hex(&c.focus_ring))
+            .shadow_lg()
             .child(art(&game))
-            .on_mouse_down(
-                gpui_kit::MouseButton::Right,
-                cx.listener(|this, ev: &gpui_kit::MouseDownEvent, _, cx| {
-                    this.open_card_menu(this.focused, ev.position, cx);
-                }),
-            )
             .on_click(cx.listener(|this, _, _, cx| {
                 let i = this.focused;
                 this.tile_clicked(i, cx);
@@ -3761,15 +4239,21 @@ impl NanoShell {
             );
         }
 
-        let mut side = div().flex().items_center().gap(px(20.)).flex_1().min_w_0().justify_end();
-        // The next three games, wrapping around the end of the list so the hero never
-        // sits beside empty space at the last game.
-        let side_count = (n - 1).min(3);
+        let mut side = div().flex().items_center().gap(px(18. * s.min(1.5))).flex_1().min_w_0().justify_end();
+        // Only render side cards that fit cleanly beside the hero without overflowing or clipping.
+        let avail_side_w = (content_w - hero_w - hero_gap).max(0.0);
+        let side_gap = 18.0 * s.min(1.5);
+        let max_side_cards = if self.win_w < 960.0 || avail_side_w < side_w {
+            0
+        } else {
+            (((avail_side_w + side_gap) / (side_w + side_gap)).floor() as usize).min(3)
+        };
+        let side_count = (n - 1).min(max_side_cards);
         for k in 1..=side_count {
             let idx = (self.focused + k) % n;
             if let Some(g) = self.games.get(idx) {
                 side = side.child(
-                    components::cover_tile("home-side", idx, ("side", idx), g, side_w, side_h, false, g.last_played_at.is_none(), c)
+                    components::cover_tile("home-side", idx, ("side", idx), g, side_w, side_h, false, false, c)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.tile_clicked(idx, cx);
                         })),
@@ -3843,19 +4327,23 @@ impl NanoShell {
                     .text_color(hex(&c.text_primary))
                     .child("Recent Games"),
             )
-            .child(div().flex().items_center().gap(px(32.)).child(hero).child(side))
+            .child(div().flex().items_center().gap(px(hero_gap)).child(hero).child(side))
             .child(title_row);
 
-        // Grid of covers on Home; the focused one carries the focus ring.
-        let tile_w = 190.0 * s;
-        let tile_h = 285.0 * s;
+        // Grid of covers on Home: distribute available width across columns so rows fill cleanly
+        // without leaving awkward empty space on the right.
+        let grid_gap = 20.0 * s.min(1.5);
+        let target_tile_w = (190.0 * s).clamp(132.0, 240.0);
+        let home_cols = (((content_w + grid_gap) / (target_tile_w + grid_gap)).floor() as usize).max(2);
+        let tile_w = ((content_w - grid_gap * (home_cols as f32 - 1.0)) / home_cols as f32).floor();
+        let tile_h = (tile_w * 1.5).floor();
         let mut grid = div()
             .id("home-grid")
             .w_full()
             .flex()
             .flex_wrap()
             .px(px(pad))
-            .gap(px(24. * s));
+            .gap(px(grid_gap));
         for i in 0..n {
             grid = grid.child(
                 components::cover_tile("home-grid", i, ("tile", i), &self.games[i], tile_w, tile_h, i == self.focused, false, c)
@@ -4205,14 +4693,14 @@ pub fn run() {
     fs::create_dir_all(data_dir.join("backups")).expect("failed to create backups dir");
     fs::create_dir_all(data_dir.join("themes")).expect("failed to create themes dir");
     let config_path = data_dir.join("nano.toml");
-    let config = NanoConfig::load(&config_path).unwrap_or_default();
+    let config = crate::application::SettingsUseCase::load(&config_path).unwrap_or_default();
     let config = Arc::new(Mutex::new(config));
 
     let db_path = data_dir.join("nano.db");
     let conn = database::open(db_path.to_str().unwrap_or("data/nano.db"))
         .expect("failed to open nano.db");
     // Games reference emulator rows, so they must exist before the first game is added.
-    let _ = database::ensure_emulators(&conn);
+    let _ = crate::application::EmulatorUseCase::ensure_emulators(&conn);
     let db = Arc::new(Mutex::new(conn));
 
     installer::set_root(data_dir.join("emulators"));

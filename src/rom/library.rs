@@ -397,7 +397,7 @@ pub fn add_games_with(
         report.failed.push(format!("no game files found ({})", ROM_EXTENSIONS.join(", ")));
         return report;
     }
-    if let Err(e) = database::ensure_emulators(conn) {
+    if let Err(e) = database::ensure_emulators(conn, &crate::emulator::registry::default_profiles()) {
         report.failed.push(format!("database: {e}"));
         return report;
     }

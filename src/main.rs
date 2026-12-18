@@ -6,8 +6,11 @@
 #![allow(dead_code)]
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod application;
 mod core;
+mod domain;
 mod emulator;
+mod infrastructure;
 mod rom;
 mod discord;
 mod sync;

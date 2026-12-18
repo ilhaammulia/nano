@@ -119,8 +119,7 @@ pub fn cloud_login_view(
         }));
     let back = row_button("cloud-login", 4, "login-back", "Back", "", state.focused == 4, c, cx)
         .on_click(cx.listener(|this, _, _, cx| {
-            this.open_saves();
-            cx.notify();
+            this.go_back(cx);
         }));
 
     page(

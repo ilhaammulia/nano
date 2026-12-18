@@ -17,7 +17,7 @@ pub fn screen_header(title: &str, c: &Colors, cx: &mut Context<NanoShell>) -> im
         .pb_4()
         .child(
             pill_button("hdr-back", "←  Back", false, c, cx).on_click(cx.listener(
-                |this, _, _, cx| this.go_home(cx),
+                |this, _, _, cx| this.go_back(cx),
             )),
         )
         .child(
@@ -196,7 +196,7 @@ pub fn page(
                         .child(SharedString::from(title.to_string())),
                 )
                 .child(pill_button("page-back", "Back", false, c, cx).on_click(cx.listener(
-                    |this, _, _, cx| this.go_home(cx),
+                    |this, _, _, cx| this.go_back(cx),
                 ))),
         )
         .child(

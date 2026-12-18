@@ -1,10 +1,13 @@
 //! Shared button helpers that take their colors from the Nano theme.
-//! Flat design: surfaces and 1px borders instead of shadows. The primary action is a
+//! Backed by `gpui-kit`'s `Button` primitive with Nano's flat design:
+//! surfaces and 1px borders instead of shadows. The primary action is a
 //! solid accent fill, secondary actions are outlined, and the focused item gets a bright
 //! 3px focus ring. Corners are a boxy 4px.
 
+use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui_kit::component::FocusableExt as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{div, px, rgba, App, FontWeight, Rgba, SharedString, Stateful, Div};
+use gpui_kit::{div, px, rgba, App, FontWeight, Hsla, Rgba, SharedString};
 
 type Colors = crate::ui::theme::SemanticColorTokens;
 
@@ -24,17 +27,32 @@ pub fn alpha(color: &str, a: &str) -> String {
     format!("{}{}", &color[..color.len().min(7)], a)
 }
 
+fn custom_variant(bg: &str, fg: &str, hover_bg: &str, hover_fg: &str, cx: &App) -> ButtonCustomVariant {
+    let bg: Hsla = hex(bg).into();
+    let fg: Hsla = hex(fg).into();
+    let hover_bg: Hsla = hex(hover_bg).into();
+    let hover_fg: Hsla = hex(hover_fg).into();
+    ButtonCustomVariant::new(cx)
+        .color(bg)
+        .foreground(fg)
+        .hover(hover_bg)
+        .hover_foreground(hover_fg)
+        .active(hover_bg)
+}
+
 /// Solid accent fill with a faint light border (the main call to action).
-fn solid(c: &Colors) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .justify_center()
+fn solid(id: impl Into<gpui_kit::ElementId>, c: &Colors, cx: &App) -> Button {
+    let hover = crate::ui::mix(&c.accent_primary, "#FFFFFF", 0.12);
+    let fg = c.on_fill(&c.accent_primary);
+    Button::new(id)
+        .custom(custom_variant(&c.accent_primary, &fg, &hover, &fg, cx))
+        .tab_stop(false)
+        .focus_ring(false)
         .rounded(px(4.))
         .bg(hex(&c.accent_primary))
         .border_1()
         .border_color(hex(&alpha(&c.text_primary, "26")))
-        .text_color(hex(&c.on_fill(&c.accent_primary)))
+        .text_color(hex(&fg))
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
 }
@@ -44,16 +62,19 @@ pub fn primary_button(
     id: impl Into<gpui_kit::ElementId>,
     label: impl Into<SharedString>,
     c: &Colors,
-    _cx: &App,
-) -> Stateful<Div> {
-    let hover = crate::ui::mix(&c.accent_primary, "#FFFFFF", 0.12);
-    solid(c)
-        .id(id)
+    cx: &App,
+) -> Button {
+    let fg = c.on_fill(&c.accent_primary);
+    solid(id, c, cx)
         .h(px(48.))
         .px_6()
-        .text_size(gpui_kit::rems(20. / 16.))
-        .hover(move |s| s.bg(hex(&hover)))
-        .child(label.into())
+        .child(
+            div()
+                .text_size(gpui_kit::rems(20. / 16.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(hex(&fg))
+                .child(label.into()),
+        )
 }
 
 /// Outlined secondary button; `selected` fills it with the accent.
@@ -62,36 +83,41 @@ pub fn pill_button(
     label: impl Into<SharedString>,
     selected: bool,
     c: &Colors,
-    _cx: &App,
-) -> Stateful<Div> {
+    cx: &App,
+) -> Button {
     if selected {
-        let hover = crate::ui::mix(&c.accent_primary, "#FFFFFF", 0.12);
-        return solid(c)
-            .id(id)
+        let fg = c.on_fill(&c.accent_primary);
+        return solid(id, c, cx)
             .h(px(40.))
             .px_4()
-            .text_size(gpui_kit::rems(18. / 16.))
-            .hover(move |s| s.bg(hex(&hover)))
-            .child(label.into());
+            .child(
+                div()
+                    .text_size(gpui_kit::rems(18. / 16.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(hex(&fg))
+                    .child(label.into()),
+            );
     }
-    let hover_bg = c.bg_elevated.clone();
-    let hover_fg = c.text_primary.clone();
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .justify_center()
+    let transparent = alpha(&c.bg_base, "00");
+    Button::new(id)
+        .custom(custom_variant(&transparent, &c.text_primary, &c.bg_elevated, &c.text_primary, cx))
+        .tab_stop(false)
+        .focus_ring(false)
         .h(px(40.))
         .px_4()
         .rounded(px(4.))
+        .bg(hex(&transparent))
         .border_1()
         .border_color(hex(&c.line()))
         .text_color(hex(&c.text_primary))
-        .text_size(gpui_kit::rems(18. / 16.))
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
-        .hover(move |s| s.bg(hex(&hover_bg)).text_color(hex(&hover_fg)))
-        .child(label.into())
+        .child(
+            div()
+                .text_size(gpui_kit::rems(18. / 16.))
+                .font_weight(FontWeight::MEDIUM)
+                .child(label.into()),
+        )
 }
 
 /// Tab: muted text, the active tab is bright with a 2px accent underline.
@@ -100,23 +126,28 @@ pub fn tab_button(
     label: impl Into<SharedString>,
     active: bool,
     c: &Colors,
-    _cx: &App,
-) -> Stateful<Div> {
-    let hover = c.text_primary.clone();
-    div()
-        .id(id)
+    cx: &App,
+) -> Button {
+    let transparent = alpha(&c.bg_base, "00");
+    let fg = if active { &c.text_primary } else { &c.text_muted };
+    Button::new(id)
+        .custom(custom_variant(&transparent, fg, &transparent, &c.text_primary, cx))
+        .tab_stop(false)
+        .focus_ring(false)
         .h(px(40.))
         .px_3()
-        .flex()
-        .items_center()
+        .bg(hex(&transparent))
         .border_b_2()
-        .border_color(if active { hex(&c.accent_secondary) } else { hex(&alpha(&c.bg_base, "00")) })
-        .text_color(if active { hex(&c.text_primary) } else { hex(&c.text_muted) })
-        .text_size(gpui_kit::rems(18. / 16.))
+        .border_color(if active { hex(&c.accent_secondary) } else { hex(&transparent) })
+        .text_color(hex(fg))
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
-        .hover(move |s| s.text_color(hex(&hover)))
-        .child(label.into())
+        .child(
+            div()
+                .text_size(gpui_kit::rems(18. / 16.))
+                .font_weight(FontWeight::MEDIUM)
+                .child(label.into()),
+        )
 }
 
 /// A themed button. `active` marks the focused or selected item.
@@ -127,8 +158,23 @@ pub fn nano_button(
     active: bool,
     c: &Colors,
     cx: &App,
-) -> Stateful<Div> {
+) -> Button {
     pill_button(id, label, active, c, cx)
+}
+
+/// Trim the middle of a long string (such as a file path) so both the start and
+/// the end (e.g. drive/folder and executable name) remain visible.
+pub fn shorten_middle(text: &str, max_chars: usize) -> String {
+    let total = text.chars().count();
+    if total <= max_chars || max_chars <= 5 {
+        return text.to_string();
+    }
+    let keep = max_chars - 3;
+    let head_len = (keep * 2) / 5;
+    let tail_len = keep - head_len;
+    let head: String = text.chars().take(head_len).collect();
+    let tail: String = text.chars().skip(total - tail_len).collect();
+    format!("{head}...{tail}")
 }
 
 /// A full-width menu row: title on the left, value on the right. The focused row
@@ -142,47 +188,57 @@ pub fn row_button(
     detail: impl Into<SharedString>,
     focused: bool,
     c: &Colors,
-    _cx: &App,
-) -> Stateful<Div> {
-    let hover_bg = c.bg_elevated.clone();
+    cx: &App,
+) -> Button {
     let pop = if focused { crate::ui::components::motion::focus_pop(scope, index, 150) } else { 1.0 };
     let focused_bg = crate::ui::mix(&c.bg_elevated, &c.accent_primary, 0.18 + 0.22 * (1.0 - pop));
-    div()
-        .id(id)
+    let bg = if focused { &focused_bg } else { &c.bg_surface };
+    let hover_bg = if focused { &focused_bg } else { &c.bg_elevated };
+    let raw_detail = crate::ui::components::busy::dots(&detail.into().to_string());
+    let shown_detail = shorten_middle(&raw_detail, 48);
+    let transparent = alpha(&c.bg_base, "00");
+    Button::new(id)
+        .custom(custom_variant(bg, &c.text_primary, hover_bg, &c.text_primary, cx))
+        .tab_stop(false)
+        .focus_ring(false)
         .relative()
         .left(px(if focused { (1.0 - pop) * 10.0 } else { 0.0 }))
         .w_full()
         .h(px(64.))
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_4()
         .px_4()
         .rounded(px(4.))
-        .bg(if focused { hex(&focused_bg) } else { hex(&c.bg_surface) })
+        .bg(hex(bg))
         .border_3()
-        .border_color(if focused { hex(&c.focus_ring) } else { hex(&alpha(&c.bg_base, "00")) })
+        .border_color(if focused { hex(&c.focus_ring) } else { hex(&transparent) })
         .when(focused, |d| d.shadow_md())
         .text_color(hex(&c.text_primary))
         .cursor_pointer()
-        .when(!focused, move |d| d.hover(move |s| s.bg(hex(&hover_bg))))
         .child(
             div()
-                .min_w_0()
-                .overflow_hidden()
-                .text_ellipsis()
-                .text_size(gpui_kit::rems(24. / 16.))
-                .font_weight(FontWeight::MEDIUM)
-                .child(title.into()),
-        )
-        .child(
-            div()
-                .min_w_0()
-                .overflow_hidden()
-                .text_ellipsis()
-                .text_size(gpui_kit::rems(20. / 16.))
-                .text_color(hex(&c.text_secondary))
-                .child(SharedString::from(crate::ui::components::busy::dots(&detail.into().to_string()))),
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_4()
+                .child(
+                    div()
+                        .flex_none()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .text_size(gpui_kit::rems(24. / 16.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(title.into()),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .text_size(gpui_kit::rems(20. / 16.))
+                        .text_color(hex(&c.text_secondary))
+                        .child(SharedString::from(shown_detail)),
+                ),
         )
 }
 
@@ -206,48 +262,62 @@ pub fn chip_tab(
     active: bool,
     solid: bool,
     c: &Colors,
-) -> Stateful<Div> {
+) -> Button {
+    let transparent = alpha(&c.bg_base, "00");
     let (bg, fg) = if active && solid {
         (hex(&c.text_primary), hex(&c.on_fill(&c.text_primary)))
     } else if active {
         (hex(&c.bg_elevated), hex(&c.text_primary))
     } else {
-        (hex(&alpha(&c.bg_base, "00")), hex(&c.text_secondary))
+        (hex(&transparent), hex(&c.text_secondary))
     };
     let hover = c.text_primary.clone();
-    div()
-        .id(id)
+    Button::new(id)
+        .tab_stop(false)
+        .focus_ring(false)
+        .ghost()
         .h(px(48.))
         .px_5()
-        .gap_3()
-        .flex()
-        .items_center()
         .rounded(px(24.))
         .bg(bg)
         .text_color(fg)
-        .text_size(gpui_kit::rems(20. / 16.))
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
-        .when(!active, move |d| d.hover(move |s| s.text_color(hex(&hover))))
-        .child(SharedString::from(label.to_uppercase()))
-        .when_some(count, |d, n| {
-            if solid {
-                d.child(div().text_color(if active { fg } else { hex(&c.text_muted) }).child(SharedString::from(n.to_string())))
-            } else {
-                d.child(
-                    div()
-                        .min_w(px(28.))
-                        .h(px(28.))
-                        .px_2()
-                        .rounded(px(14.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(hex(&c.accent_primary))
-                        .text_color(hex(&c.on_fill(&c.accent_primary)))
-                        .text_size(gpui_kit::rems(18. / 16.))
-                        .child(SharedString::from(n.to_string())),
-                )
-            }
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .text_size(gpui_kit::rems(20. / 16.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(fg)
+                .child(SharedString::from(label.to_uppercase()))
+                .when_some(count, |d, n| {
+                    if solid {
+                        d.child(
+                            div()
+                                .text_color(if active { fg } else { hex(&c.text_muted) })
+                                .child(SharedString::from(n.to_string())),
+                        )
+                    } else {
+                        d.child(
+                            div()
+                                .min_w(px(28.))
+                                .h(px(28.))
+                                .px_2()
+                                .rounded(px(14.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .bg(hex(&c.accent_primary))
+                                .text_color(hex(&c.on_fill(&c.accent_primary)))
+                                .text_size(gpui_kit::rems(18. / 16.))
+                                .child(SharedString::from(n.to_string())),
+                        )
+                    }
+                }),
+        )
+        .when(!active, move |d| {
+            d.hover(move |s| s.text_color(hex(&hover)))
         })
 }

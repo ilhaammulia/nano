@@ -5,7 +5,8 @@
 //! Nothing is ever overwritten without a copy: local saves are backed up to
 //! `data/backups/` first, and the server keeps older versions itself.
 
-use crate::ui::views::saves::{self, SaveItem};
+use crate::domain::save::SaveItem;
+use crate::infrastructure::saves_fs as saves;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap};

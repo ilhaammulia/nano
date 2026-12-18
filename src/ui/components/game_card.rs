@@ -92,14 +92,15 @@ pub fn cover_tile(
         .w(px(w))
         .h(px(h))
         .flex_none()
-        .rounded(px(4.))
+        .rounded(px(8.))
         .overflow_hidden()
         .cursor_pointer()
         .bg(hex(&c.bg_surface))
         .border_3()
-        .border_color(if focused { hex(&c.focus_ring) } else { hex(&with_alpha(&c.bg_base, "00")) })
+        .border_color(if focused { hex(&c.focus_ring) } else { hex(&with_alpha(&c.line(), "66")) })
+        .when(focused, |d| d.shadow_lg())
         .when(!focused, |d| {
-            let ring = with_alpha(&c.focus_ring, "80");
+            let ring = with_alpha(&c.focus_ring, "99");
             d.hover(move |st| st.border_color(hex(&ring)))
         })
         .child(face)

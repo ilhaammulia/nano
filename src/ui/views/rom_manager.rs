@@ -3,10 +3,7 @@
 //! Left/Right jumps between Games and Actions, and actions always target the
 //! currently highlighted game.
 
-use crate::core::database;
 use crate::core::models::Game;
-use crate::rom::bundler::NanopackBundle;
-use crate::rom::scanner::extract_serial;
 use crate::ui::components::buttons::{hex, row_button};
 use crate::ui::components::steam::page;
 use crate::ui::NanoShell;
@@ -53,7 +50,10 @@ pub struct RomManagerState {
 
 impl RomManagerState {
     pub fn new(db: &rusqlite::Connection) -> Self {
-        let games = database::load_games(db, None).unwrap_or_default();
+        let repo = crate::infrastructure::database::SqliteGameRepository(db);
+        let games = crate::application::LibraryUseCase::new(&repo)
+            .load_games(None)
+            .unwrap_or_default();
         Self {
             games,
             pane: RomPane::Games,
@@ -149,7 +149,10 @@ impl RomManagerState {
     }
 
     pub fn refresh_games(&mut self, db: &rusqlite::Connection) {
-        self.games = database::load_games(db, None).unwrap_or_default();
+        let repo = crate::infrastructure::database::SqliteGameRepository(db);
+        self.games = crate::application::LibraryUseCase::new(&repo)
+            .load_games(None)
+            .unwrap_or_default();
         let n = self.filtered_games().len();
         if n == 0 {
             self.game_focused = 0;
@@ -351,48 +354,4 @@ fn filter_pill(
         .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
         .text_color(hex(&if active { c.bg_base.clone() } else { c.text_secondary.clone() }))
         .child(label)
-}
-
-/// Fix the match for a game by re-extracting its serial from the ROM file.
-pub fn fix_match(game: &mut Game, db: &rusqlite::Connection) -> Result<String, String> {
-    let serial = extract_serial(&game.rom_path)
-        .ok_or_else(|| "No serial found in ROM file".to_string())?;
-    let old_id = game.id.clone();
-    game.id = serial.clone();
-    db.execute(
-        "UPDATE games SET id = ?1 WHERE id = ?2",
-        rusqlite::params![&serial, &old_id],
-    )
-    .map_err(|e| format!("DB error: {}", e))?;
-    Ok(serial)
-}
-
-/// Export a game to a .nanopack archive.
-pub fn export_nanopack(game: &Game, db: &rusqlite::Connection, out_path: &std::path::Path) -> Result<(), String> {
-    let bundle = NanopackBundle::export(&game.id, db).map_err(|e| format!("Export error: {}", e))?;
-    bundle
-        .write_archive(out_path)
-        .map_err(|e| format!("Write error: {}", e))
-}
-
-/// Import a .nanopack archive into the library.
-pub fn import_nanopack(archive_path: &std::path::Path, db: &rusqlite::Connection, data_dir: &std::path::Path) -> Result<Game, String> {
-    let bundle = NanopackBundle::import(archive_path, db, data_dir).map_err(|e| format!("Import error: {}", e))?;
-    Ok(Game {
-        id: bundle.manifest.game_id.clone(),
-        igdb_id: None,
-        title: bundle.manifest.title.clone(),
-        summary: None,
-        genres: Vec::new(),
-        release_year: None,
-        rating: None,
-        platform: bundle.manifest.platform.clone(),
-        rom_path: bundle.rom_path.to_string_lossy().into_owned(),
-        emulator_id: bundle.manifest.emulator_id.clone(),
-        cover_path: bundle.manifest.cover_path.clone(),
-        backdrop_path: bundle.manifest.backdrop_path.clone(),
-        is_favorite: false,
-        playtime_seconds: 0,
-        last_played_at: None,
-    })
 }

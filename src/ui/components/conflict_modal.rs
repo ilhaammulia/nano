@@ -3,9 +3,10 @@
 
 use crate::core::models::SyncStatus;
 use crate::ui::components::buttons::{hex, nano_button};
+use gpui_kit::component::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
 use gpui_kit::component::label::Label;
 use gpui_kit::prelude::*;
-use gpui_kit::{div, px, App, FontWeight, SharedString};
+use gpui_kit::{div, px, App, SharedString};
 
 /// Outcome of the conflict modal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,13 +65,15 @@ pub fn conflict_modal(
                 .gap_4()
                 .p_6()
                 .child(
-                    div()
-                        .text_xl()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(hex(&c.text_primary))
-                        .child("Save conflict detected"),
+                    DialogHeader::new()
+                        .child(
+                            DialogTitle::new()
+                                .text_xl()
+                                .text_color(hex(&c.text_primary))
+                                .child("Save conflict detected"),
+                        )
+                        .child(DialogDescription::new().child(format!("Game: {}", props.game_id))),
                 )
-                .child(Label::new(format!("Game: {}", props.game_id)))
                 .child(
                     div()
                         .flex()
@@ -79,10 +82,8 @@ pub fn conflict_modal(
                         .child(side_panel("Cloud", &cloud_label, &cloud_time, c)),
                 )
                 .child(
-                    div()
-                        .flex()
+                    DialogFooter::new()
                         .gap_3()
-                        .justify_end()
                         .child(nano_button("conflict-cancel", "Cancel", false, c, cx))
                         .child(nano_button("conflict-cloud", "Use Cloud", false, c, cx))
                         .child(nano_button("conflict-local", "Use Local", true, c, cx)),
