@@ -1,8 +1,9 @@
 //! corner of the screen. Each notification auto-expires after a TTL.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{div, px, FontWeight, SharedString};
+use gpui_kit::{div, px, Context, Div, FontWeight, SharedString, Stateful};
 
+use crate::ui::NanoShell;
 use crate::ui::components::buttons::{alpha, hex};
 use crate::ui::theme::SemanticColorTokens;
 
@@ -25,6 +26,15 @@ pub enum NotificationKind {
     Success,
     Warning,
     Error,
+}
+
+/// How long a notification card stays on screen before closing by itself.
+/// Errors and warnings get a little longer so there is time to read them.
+pub fn ttl(kind: NotificationKind) -> std::time::Duration {
+    match kind {
+        NotificationKind::Error | NotificationKind::Warning => std::time::Duration::from_secs(8),
+        NotificationKind::Info | NotificationKind::Success => std::time::Duration::from_secs(4),
+    }
 }
 
 /// Guess the severity of a plain status string so feedback badges match its tone.
@@ -65,17 +75,17 @@ pub fn toast(
     title: &str,
     body: Option<&str>,
     c: &Colors,
-) -> impl IntoElement {
+) -> Stateful<Div> {
     toast_inner(id, kind, title, body, c)
 }
 
-fn toast_inner<Id: Into<gpui_kit::ElementId>>(
+pub fn toast_inner<Id: Into<gpui_kit::ElementId>>(
     id: Id,
     kind: NotificationKind,
     title: &str,
     body: Option<&str>,
     c: &Colors,
-) -> impl IntoElement {
+) -> Stateful<Div> {
     let accent = match kind {
         NotificationKind::Info => c.accent_secondary.as_str(),
         NotificationKind::Success => c.accent_primary.as_str(),
@@ -105,6 +115,7 @@ fn toast_inner<Id: Into<gpui_kit::ElementId>>(
         .border_color(hex(&alpha(accent, "66")))
         .bg(hex(&crate::ui::mix(&c.bg_base, "#1a1f2e", 0.72)))
         .shadow_lg()
+        .cursor_pointer()
         .flex()
         .items_start()
         .gap_3()
@@ -153,10 +164,12 @@ fn toast_inner<Id: Into<gpui_kit::ElementId>>(
 
 /// Modern notification cards stacked in the bottom right, just above the action bar.
 /// `notice` is the current status line (shown as a badged toast when not empty).
+/// Clicking any card closes it right away; cards also close by themselves after their TTL.
 pub fn notification_stack(
     notifications: &[Notification],
     notice: &str,
     c: &Colors,
+    cx: &mut Context<NanoShell>,
 ) -> impl IntoElement {
     let mut stack = div()
         .absolute()
@@ -169,11 +182,41 @@ pub fn notification_stack(
 
     for (idx, n) in notifications.iter().enumerate() {
         let unique_id = ("notif-toast", idx as u64);
-        stack = stack.child(toast_inner(unique_id, n.kind, &n.title, n.body.as_deref(), c));
+        let notif_id = n.id;
+        let card = toast_inner(unique_id, n.kind, &n.title, n.body.as_deref(), c)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.dismiss_notification(notif_id);
+                cx.notify();
+            }));
+        stack = stack.child(card);
     }
     if !notice.is_empty() {
         let kind = infer_kind(notice);
-        stack = stack.child(toast_inner("notif-notice", kind, notice, None, c));
+        let card = toast_inner("notif-notice", kind, notice, None, c)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.dismiss_notice();
+                cx.notify();
+            }));
+        stack = stack.child(card);
     }
     stack
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_notification_kind_auto_closes_soon() {
+        for kind in [
+            NotificationKind::Info,
+            NotificationKind::Success,
+            NotificationKind::Warning,
+            NotificationKind::Error,
+        ] {
+            let wait = ttl(kind);
+            assert!(wait >= std::time::Duration::from_secs(3));
+            assert!(wait <= std::time::Duration::from_secs(10));
+        }
+    }
 }

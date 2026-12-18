@@ -225,7 +225,24 @@ fn copy_into_library(source: &Path, dest_dir: &Path) -> std::io::Result<PathBuf>
         let ext = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
         dest = dest_dir.join(format!("{stem}-{}{ext}", short_hash(&source.to_string_lossy())));
     }
-    std::fs::copy(source, &dest)?;
+    // Write through a temporary file in the same folder and rename only after
+    // the whole copy succeeds. A failed copy never leaves a half-written game
+    // under its final name.
+    let temp_name = format!(
+        ".{}.{}.{}.part",
+        dest.file_name().map(|f| f.to_string_lossy()).unwrap_or_default(),
+        short_hash(&source.to_string_lossy()),
+        std::process::id()
+    );
+    let temp = dest_dir.join(temp_name);
+    if let Err(e) = std::fs::copy(source, &temp) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(e);
+    }
+    if let Err(e) = std::fs::rename(&temp, &dest) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(e);
+    }
     Ok(dest)
 }
 
@@ -375,6 +392,15 @@ fn import_bundle(bundle_path: &Path, conn: &rusqlite::Connection, data_dir: &Pat
     }
 }
 
+/// Run one picked item so that an unexpected error only marks that item as failed.
+/// The rest of the batch keeps going and its progress keeps moving.
+fn import_step(report: &mut AddReport, label: &str, op: impl FnOnce(&mut AddReport)) {
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| op(report)));
+    if outcome.is_err() {
+        report.failed.push(format!("{label}: could not be added (unexpected error)"));
+    }
+}
+
 /// Like [`add_games`], and calls `progress(done, total, current_file)` as it goes.
 /// Every file the user picked is either imported or listed in `failed`; none are skipped silently.
 pub fn add_games_with(
@@ -404,18 +430,21 @@ pub fn add_games_with(
     progress(0, total, "");
     let mut done = 0;
     for disc in &discs {
-        progress(done, total, &file_name_of(disc));
-        import_disc(disc, conn, data_dir, &mut report);
+        let name = file_name_of(disc);
+        progress(done, total, &name);
+        import_step(&mut report, &name, |report| import_disc(disc, conn, data_dir, report));
         done += 1;
     }
     for archive in &archives {
-        progress(done, total, &file_name_of(archive));
-        import_archive(archive, conn, data_dir, &mut report);
+        let name = file_name_of(archive);
+        progress(done, total, &name);
+        import_step(&mut report, &name, |report| import_archive(archive, conn, data_dir, report));
         done += 1;
     }
     for bundle in &bundles {
-        progress(done, total, &file_name_of(bundle));
-        import_bundle(bundle, conn, data_dir, &mut report);
+        let name = file_name_of(bundle);
+        progress(done, total, &name);
+        import_step(&mut report, &name, |report| import_bundle(bundle, conn, data_dir, report));
         done += 1;
     }
     let _ = std::fs::remove_dir(data_dir.join("import-tmp"));
@@ -598,5 +627,63 @@ mod import_tests {
         assert!(!data.join("import-tmp").exists());
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn failed_copies_and_bad_archives_do_not_stop_other_games_or_progress() {
+        let root = std::env::temp_dir().join(format!("nano-batch-failure-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let picks = root.join("picks");
+        let data = root.join("data");
+        std::fs::create_dir_all(&picks).unwrap();
+        std::fs::create_dir_all(data.join("roms")).unwrap();
+
+        // A plain file where the PS2 library folder should be makes that copy fail.
+        std::fs::write(data.join("roms").join("PS2"), b"blocked").unwrap();
+        std::fs::write(picks.join("Broken PS2.chd"), b"fake chd").unwrap();
+        std::fs::write(picks.join("Good PSP.iso"), b"fake iso").unwrap();
+        std::fs::write(picks.join("Corrupt.zip"), b"this is not a zip").unwrap();
+
+        let conn = database::open(":memory:").unwrap();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(usize, usize, String)>::new()));
+        let report = add_games_with(std::slice::from_ref(&picks), &conn, &data, {
+            let seen = seen.clone();
+            move |done, total, name| {
+                seen.lock().unwrap().push((done, total, name.to_string()));
+            }
+        });
+
+        assert_eq!(report.added, 1, "failed: {:?}", report.failed);
+        assert_eq!(report.failed.len(), 2, "failed: {:?}", report.failed);
+        assert!(report.failed.iter().any(|f| f.contains("Broken PS2.chd")));
+        assert!(report.failed.iter().any(|f| f.contains("Corrupt.zip")));
+
+        let calls = seen.lock().unwrap();
+        assert_eq!(calls.first().map(|c| c.1), Some(3));
+        let names: Vec<&str> = calls.iter().map(|c| c.2.as_str()).collect();
+        assert_eq!(names, vec!["", "Broken PS2.chd", "Good PSP.iso", "Corrupt.zip"]);
+        let done_counts: Vec<usize> = calls.iter().map(|c| c.0).collect();
+        assert_eq!(done_counts, vec![0, 0, 1, 2]);
+
+        // The good game still arrived, and no partial copy was left beside it.
+        assert!(data.join("roms").join("PSP").join("Good PSP.iso").is_file());
+        let psp_files: Vec<String> = std::fs::read_dir(data.join("roms").join("PSP"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(psp_files, vec!["Good PSP.iso".to_string()]);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn one_panicking_item_is_reported_and_the_batch_keeps_going() {
+        let mut report = AddReport::default();
+        import_step(&mut report, "Bad.iso", |_| panic!("simulated parser failure"));
+        import_step(&mut report, "Good.iso", |report| report.added += 1);
+        assert_eq!(report.added, 1);
+        assert_eq!(report.failed.len(), 1);
+        assert!(report.failed[0].contains("Bad.iso"));
     }
 }

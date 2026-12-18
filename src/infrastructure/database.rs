@@ -47,8 +47,12 @@ CREATE TABLE IF NOT EXISTS sync_records (
 
 pub fn open(path: &str) -> rusqlite::Result<Connection> {
     let conn = Connection::open(path)?;
+    // Background workers use their own connection. Wait briefly for a write
+    // instead of failing when the UI is saving something at the same moment.
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
     conn.execute_batch(
-        "PRAGMA journal_mode = WAL;
+        "PRAGMA busy_timeout = 5000;
+         PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
          PRAGMA temp_store = MEMORY;
          PRAGMA cache_size = -8000;",

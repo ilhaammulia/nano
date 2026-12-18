@@ -339,6 +339,8 @@ pub struct NanoShell {
     last_view: Option<View>,
     view_shown_at: Option<u128>,
     notice_seen: Option<(String, std::time::Instant)>,
+    /// Tracks how long the current screen's own status toast has been visible.
+    page_status_seen: Option<(String, std::time::Instant)>,
     launching: Option<Game>,
     launch_handle: Option<runner::LaunchHandle>,
     /// Wall-clock instant the running game was started, for play time accounting.
@@ -513,6 +515,7 @@ impl NanoShell {
             last_view: None,
             view_shown_at: None,
             notice_seen: None,
+            page_status_seen: None,
             launching: None,
             launch_handle: None,
             play_started_at: None,
@@ -1324,36 +1327,71 @@ impl NanoShell {
     }
 
     /// Register files or folders in the background. Works for one file or thousands.
+    /// The worker uses its own database connection so every screen stays responsive
+    /// and can be browsed while the batch runs.
     pub(crate) fn add_paths(&mut self, paths: Vec<PathBuf>) {
         if paths.is_empty() {
             self.notice.clear();
             self.rom_manager_state.status.clear();
             return;
         }
+        if self.progress_busy() {
+            let msg = "Another task is still running. Try adding again when it finishes.";
+            self.notice = msg.into();
+            self.rom_manager_state.status = msg.into();
+            return;
+        }
         self.notice = "Adding games...".into();
         self.rom_manager_state.status = self.notice.clone();
-        let db = self.db.clone();
         let slot = self.add_report.clone();
         let progress = self.progress.clone();
         let data_dir = self.data_dir.clone();
         set_progress(&progress, "Looking for games...", 0, 0, "Scanning folders");
-        thread::spawn(move || {
-            let report = match db.lock() {
-                Ok(conn) => {
-                    let p = progress.clone();
-                    crate::application::RomUseCase::add_games_with(&paths, &conn, &data_dir, move |done, total, name| {
-                        set_progress(&p, "Adding games", done, total, name);
-                    })
-                }
-                Err(_) => crate::rom::library::AddReport {
-                    failed: vec!["database is busy".into()],
+        let worker_progress = progress.clone();
+        let spawned = thread::Builder::new()
+            .name("nano-add-games".into())
+            .spawn(move || {
+                let work_progress = worker_progress.clone();
+                let report = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let db_path = data_dir.join("nano.db");
+                    let conn = match database::open(&db_path.to_string_lossy()) {
+                        Ok(conn) => conn,
+                        Err(e) => {
+                            return crate::rom::library::AddReport {
+                                failed: vec![format!("database: {e}")],
+                                ..Default::default()
+                            };
+                        }
+                    };
+                    crate::application::RomUseCase::add_games_with(
+                        &paths,
+                        &conn,
+                        &data_dir,
+                        move |done, total, name| {
+                            set_progress(&work_progress, "Adding games", done, total, name);
+                        },
+                    )
+                }))
+                .unwrap_or_else(|_| crate::rom::library::AddReport {
+                    failed: vec!["Adding games stopped unexpectedly".into()],
                     ..Default::default()
-                },
-            };
-            if let Ok(mut slot) = slot.lock() {
-                *slot = Some(report);
+                });
+                if let Ok(mut slot) = slot.lock() {
+                    *slot = Some(report);
+                }
+            });
+        if let Err(e) = spawned {
+            if let Ok(mut p) = self.progress.lock() {
+                p.active = false;
             }
-        });
+            self.notice = format!("Could not start adding games: {e}");
+            self.rom_manager_state.status = self.notice.clone();
+        }
+    }
+
+    /// True while a background job is using the shared progress card.
+    fn progress_busy(&self) -> bool {
+        self.progress.lock().map(|p| p.active).unwrap_or(false)
     }
 
     /// Called every frame: collect finished pickers and finished batch adds.
@@ -1361,7 +1399,8 @@ impl NanoShell {
     /// does the shell repaint on its own; an idle Nano draws nothing and uses no CPU.
     fn is_animating(&self) -> bool {
         self.is_busy()
-            || self.notifications.iter().any(|n| n.kind != components::NotificationKind::Error)
+            || !self.notifications.is_empty()
+            || self.page_status_fresh()
             || self.notice_is_fresh()
             || self.launch_zoom_running()
             || self.quick_menu_running()
@@ -1407,9 +1446,84 @@ impl NanoShell {
             .map_or(false, |s| crate::ui::components::busy::anim_ms().saturating_sub(s) < 600)
     }
 
-    /// Error notifications stay until the user presses something.
+    /// Error notifications can be cleared early by pressing any controller button.
+    /// They also auto-close after their TTL and close when clicked.
     fn dismiss_error_notices(&mut self) {
         self.notifications.retain(|n| n.kind != components::NotificationKind::Error);
+    }
+
+    /// Close one notification card (clicked by the mouse or touch).
+    fn dismiss_notification(&mut self, id: u64) {
+        self.notifications.retain(|n| n.id != id);
+    }
+
+    /// Close the fallback status toast.
+    pub(crate) fn dismiss_notice(&mut self) {
+        self.notice.clear();
+        self.notice_seen = None;
+    }
+
+    /// Close the current screen's own status toast (clicked by the mouse or touch).
+    pub(crate) fn dismiss_page_status(&mut self) {
+        self.clear_current_page_status();
+    }
+
+    fn current_page_status(&self) -> String {
+        match self.nav.current() {
+            Some(View::Settings) => self.settings_state.status.clone(),
+            Some(View::RomManager) => self.rom_manager_state.status.clone(),
+            Some(View::Saves) => self.saves_state.status.clone(),
+            Some(View::CloudLogin) => self.cloud_login_state.status.clone(),
+            Some(View::Discord) => self.discord_state.status.clone(),
+            Some(View::Emulators) => self.emulators_state.status.clone(),
+            _ => String::new(),
+        }
+    }
+
+    fn clear_current_page_status(&mut self) {
+        match self.nav.current() {
+            Some(View::Settings) => self.settings_state.status.clear(),
+            Some(View::RomManager) => self.rom_manager_state.status.clear(),
+            Some(View::Saves) => self.saves_state.status.clear(),
+            Some(View::CloudLogin) => self.cloud_login_state.status.clear(),
+            Some(View::Discord) => self.discord_state.status.clear(),
+            Some(View::Emulators) => self.emulators_state.status.clear(),
+            _ => {}
+        }
+        self.page_status_seen = None;
+    }
+
+    /// Remember when the current screen's status appeared and clear it once it has
+    /// been visible for its full TTL. Clicking the toast clears it sooner.
+    fn sync_page_status(&mut self, now: std::time::Instant) {
+        let text = self.current_page_status();
+        if text.trim().is_empty() {
+            self.page_status_seen = None;
+            return;
+        }
+        let ttl = components::notifications::ttl(components::notifications::infer_kind(&text));
+        let expired = match &self.page_status_seen {
+            Some((seen, at)) if seen == &text => now.duration_since(*at) >= ttl,
+            _ => {
+                self.page_status_seen = Some((text, now));
+                false
+            }
+        };
+        if expired {
+            self.clear_current_page_status();
+        }
+    }
+
+    fn page_status_fresh(&self) -> bool {
+        let text = self.current_page_status();
+        if text.trim().is_empty() {
+            return false;
+        }
+        let ttl = components::notifications::ttl(components::notifications::infer_kind(&text));
+        self.page_status_seen
+            .as_ref()
+            .map(|(seen, at)| seen == &text && at.elapsed() < ttl)
+            .unwrap_or(false)
     }
 
     fn is_busy(&self) -> bool {
@@ -1425,6 +1539,18 @@ impl NanoShell {
     /// Returns true when the screen needs a repaint.
     fn tick_background(&mut self, cx: &mut Context<Self>) -> bool {
         let mut changed = self.poll_background(cx);
+        // Auto-close expired notifications and screen status toasts even while idle.
+        let now = std::time::Instant::now();
+        let before = self.notifications.len();
+        self.notifications.retain(|n| n.expires_at > now);
+        if self.notifications.len() != before {
+            changed = true;
+        }
+        let had_page_status = !self.current_page_status().trim().is_empty();
+        self.sync_page_status(now);
+        if had_page_status && self.current_page_status().trim().is_empty() {
+            changed = true;
+        }
         // The title bar clock shows minutes, so repaint once each minute turns over.
         let minute = chrono::Local::now().timestamp() / 60;
         if minute != self.clock_minute {
@@ -1931,9 +2057,14 @@ impl NanoShell {
     /// Import every `.nanopack` found in `data/import`.
     /// Import: pick one or many .nanopack files, then unpack them in the background.
     fn import_nanopacks(&mut self) {
+        if self.progress_busy() {
+            let msg = "Another task is still running. Try importing again when it finishes.";
+            self.notice = msg.into();
+            self.rom_manager_state.status = msg.into();
+            return;
+        }
         let dir = self.data_dir.join("import");
         let _ = fs::create_dir_all(&dir);
-        let db = self.db.clone();
         let data_dir = self.data_dir.clone();
         let slot = self.job_result.clone();
         let progress = self.progress.clone();
@@ -1947,31 +2078,40 @@ impl NanoShell {
                 .unwrap_or_default();
             let message = if picked.is_empty() {
                 "Import cancelled".to_string()
+            } else if !claim_progress(&progress) {
+                "Another task is still running. Try importing again when it finishes.".to_string()
             } else {
-                let total = picked.len();
-                let mut imported = 0;
-                let mut failures: Vec<String> = Vec::new();
-                for (n, file) in picked.iter().enumerate() {
-                    let name = file.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
-                    set_progress(&progress, "Importing", n, total, &name);
-                    let result = match db.lock() {
-                        Ok(conn) => crate::application::RomUseCase::import_nanopack(file, &conn, &data_dir),
-                        Err(e) => Err(e.to_string()),
-                    };
-                    match result {
-                        Ok(_) => imported += 1,
-                        Err(e) => failures.push(e),
+                let db_path = data_dir.join("nano.db");
+                let message = match database::open(&db_path.to_string_lossy()) {
+                    Err(e) => format!("Import failed: {e}"),
+                    Ok(conn) => {
+                        let total = picked.len();
+                        let mut imported = 0;
+                        let mut failures: Vec<String> = Vec::new();
+                        for (n, file) in picked.iter().enumerate() {
+                            let name = file.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+                            set_progress(&progress, "Importing", n, total, &name);
+                            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                crate::application::RomUseCase::import_nanopack(file, &conn, &data_dir)
+                            }))
+                            .unwrap_or_else(|_| Err("unexpected error while importing".into()));
+                            match result {
+                                Ok(_) => imported += 1,
+                                Err(e) => failures.push(format!("{name}: {e}")),
+                            }
+                        }
+                        if failures.is_empty() {
+                            format!("Imported {imported} game(s)")
+                        } else {
+                            format!("Imported {imported}, failed {}: {}", failures.len(), failures[0])
+                        }
                     }
+                };
+                if let Ok(mut p) = progress.lock() {
+                    p.active = false;
                 }
-                if failures.is_empty() {
-                    format!("Imported {imported} game(s)")
-                } else {
-                    format!("Imported {imported}, failed {}: {}", failures.len(), failures[0])
-                }
+                message
             };
-            if let Ok(mut p) = progress.lock() {
-                p.active = false;
-            }
             if let Ok(mut slot) = slot.lock() {
                 *slot = Some(message);
             }
@@ -1980,6 +2120,12 @@ impl NanoShell {
 
     /// Export: choose where to save, then pack the selected game in the background.
     fn export_selected(&mut self) {
+        if self.progress_busy() {
+            let msg = "Another task is still running. Try exporting again when it finishes.";
+            self.notice = msg.into();
+            self.rom_manager_state.status = msg.into();
+            return;
+        }
         let Some(game) = self.rom_manager_state.focused_game().cloned() else {
             self.announce("Select a game in the list first, then press Export");
             return;
@@ -1992,7 +2138,7 @@ impl NanoShell {
             .map(|ch| if ch.is_alphanumeric() || ch == ' ' || ch == '-' { ch } else { '_' })
             .collect();
         let default_name = format!("{}.nanopack", safe.trim());
-        let db = self.db.clone();
+        let data_dir = self.data_dir.clone();
         let slot = self.job_result.clone();
         let progress = self.progress.clone();
         self.announce(&format!("Choose where to save {}...", game.title));
@@ -2006,20 +2152,28 @@ impl NanoShell {
             let message = match target {
                 None => "Export cancelled".to_string(),
                 Some(out) => {
-                    set_progress(&progress, "Exporting (big games take a while)", 0, 0, &game.title);
-                    let result = match db.lock() {
-                        Ok(conn) => crate::application::RomUseCase::export_nanopack(&game, &conn, &out),
-                        Err(e) => Err(e.to_string()),
-                    };
-                    match result {
-                        Ok(()) => format!("Exported to {}", out.display()),
-                        Err(e) => format!("Export failed: {e}"),
+                    if !claim_progress(&progress) {
+                        "Another task is still running. Try exporting again when it finishes.".to_string()
+                    } else {
+                        set_progress(&progress, "Exporting (big games take a while)", 0, 0, &game.title);
+                        let db_path = data_dir.join("nano.db");
+                        let result = match database::open(&db_path.to_string_lossy()) {
+                            Ok(conn) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                crate::application::RomUseCase::export_nanopack(&game, &conn, &out)
+                            }))
+                            .unwrap_or_else(|_| Err("unexpected error while exporting".into())),
+                            Err(e) => Err(e.to_string()),
+                        };
+                        if let Ok(mut p) = progress.lock() {
+                            p.active = false;
+                        }
+                        match result {
+                            Ok(()) => format!("Exported to {}", out.display()),
+                            Err(e) => format!("Export failed: {e}"),
+                        }
                     }
                 }
             };
-            if let Ok(mut p) = progress.lock() {
-                p.active = false;
-            }
             if let Ok(mut slot) = slot.lock() {
                 *slot = Some(message);
             }
@@ -2039,11 +2193,7 @@ impl NanoShell {
         } else {
             components::NotificationKind::Info
         };
-        let ttl = match kind {
-            components::NotificationKind::Error => std::time::Duration::from_secs(3600),
-            components::NotificationKind::Warning => std::time::Duration::from_secs(8),
-            _ => std::time::Duration::from_secs(4),
-        };
+        let ttl = components::notifications::ttl(kind);
         self.notifications.push(components::Notification {
             id: self.notifications.len() as u64 + crate::ui::components::busy::anim_ms() as u64,
             title: "Nano".to_string(),
@@ -2059,6 +2209,12 @@ impl NanoShell {
 
     /// Fix Match button: re-read every game's disc serial, then refresh all info and covers.
     fn fix_match_all(&mut self, cx: &mut Context<Self>) {
+        if self.progress_busy() {
+            let msg = "Another task is still running. Try updating games again when it finishes.";
+            self.notice = msg.into();
+            self.rom_manager_state.status = msg.into();
+            return;
+        }
         let games = self
             .db
             .lock()
@@ -2076,24 +2232,30 @@ impl NanoShell {
         }
         let total = games.len();
         self.announce(&format!("Updating {total} game(s)..."));
-        let db = self.db.clone();
+        set_progress(&self.progress, "Re-reading discs", 0, total, "Starting");
+        let data_dir = self.data_dir.clone();
         let progress = self.progress.clone();
         cx.spawn(move |this: WeakEntity<NanoShell>, cx: &mut AsyncApp| {
             let mut app = (&*cx).clone();
             async move {
-                // Reading discs is slow: do it off the UI thread.
+                // Reading discs is slow: do it off the UI thread, on the job's own connection.
                 let ids = app
                     .background_executor()
                     .spawn(async move {
+                        let db_path = data_dir.join("nano.db");
+                        let conn = database::open(&db_path.to_string_lossy()).ok();
                         let mut ids = Vec::with_capacity(total);
                         for (n, mut game) in games.into_iter().enumerate() {
                             set_progress(&progress, "Re-reading discs", n, total, &game.title);
                             let original = game.id.clone();
-                            let id = match db.lock() {
-                                Ok(conn) => crate::application::RomUseCase::fix_match(&mut game, &conn).unwrap_or(original),
-                                Err(_) => original,
+                            let id = match conn.as_ref() {
+                                Some(conn) => crate::application::RomUseCase::fix_match(&mut game, conn).unwrap_or(original),
+                                None => original,
                             };
                             ids.push(id);
+                        }
+                        if let Ok(mut p) = progress.lock() {
+                            p.active = false;
                         }
                         ids
                     })
@@ -2187,6 +2349,13 @@ impl NanoShell {
     /// Look the given games up on RAWG (title, cover, summary) in the background and
     /// report progress on every screen that has a status line.
     fn fetch_metadata(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
+        if self.progress_busy() {
+            let msg = "Another task is still running. Try again when it finishes.";
+            self.notice = msg.into();
+            self.quick_menu_state.status = msg.into();
+            self.rom_manager_state.status = msg.into();
+            return;
+        }
         let igdb = cx.global::<RawgClient>().clone();
         if igdb.api_key.trim().is_empty() {
             let msg = "Covers and info need a RAWG key: add api_key under [rawg] in data/nano.toml (free at rawg.io/apidocs)";
@@ -2199,6 +2368,7 @@ impl NanoShell {
         self.notice = msg.clone();
         self.quick_menu_state.status = msg.clone();
         self.rom_manager_state.status = msg;
+        set_progress(&self.progress, "Fetching covers and info", 0, ids.len(), "Starting");
         let db = self.db.clone();
         let progress = self.progress.clone();
         cx.spawn(move |this: WeakEntity<NanoShell>, cx: &mut AsyncApp| {
@@ -3147,6 +3317,7 @@ impl Render for NanoShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         window.focus(&self.focus, cx);
         self.app_window = Some(window.window_handle());
+        self.sync_page_status(std::time::Instant::now());
         // Every text size in the app is in rems, so one value scales all of them.
         window.set_rem_size(px(16. * self.text_scale));
         let c = self.theme.colors.clone();
@@ -3367,7 +3538,7 @@ impl Render for NanoShell {
             ""
         };
         if !self.notifications.is_empty() || !shown_notice.is_empty() {
-            root = root.child(components::notification_stack(&self.notifications, shown_notice, &c));
+            root = root.child(components::notification_stack(&self.notifications, shown_notice, &c, cx));
         }
         let job = self.progress.lock().ok().map(|p| p.clone()).filter(|p| p.active);
         if let Some(job) = job {
@@ -5112,6 +5283,18 @@ pub fn run() {
 
 #[allow(dead_code)]
 type _ShellEntity = Entity<NanoShell>;
+
+/// Reserve the shared progress panel for one worker. Returns false when another
+/// job already owns it, so a late dialog result never steals or hides its progress.
+fn claim_progress(progress: &Arc<Mutex<crate::rom::library::ProgressState>>) -> bool {
+    match progress.lock() {
+        Ok(mut p) if !p.active => {
+            p.active = true;
+            true
+        }
+        _ => false,
+    }
+}
 
 /// Update the shared progress panel (called from worker threads and futures).
 fn set_progress(
