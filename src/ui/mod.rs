@@ -913,15 +913,10 @@ impl NanoShell {
             1 => self.open_rawg_picker(game, cx),
             2 => {
                 let target = std::path::Path::new(&game.rom_path);
-                let folder = target
-                    .parent()
-                    .filter(|p| p.exists())
-                    .map(std::path::Path::to_path_buf)
-                    .unwrap_or_else(|| target.to_path_buf());
-                if let Err(e) = crate::infrastructure::saves_fs::open_folder(&folder) {
+                if let Err(e) = crate::infrastructure::saves_fs::reveal_file(target) {
                     self.notice = format!("Could not open folder: {e}");
                 } else {
-                    self.notice = format!("Opened {}", folder.display());
+                    self.notice = format!("Showing {}", game.title);
                 }
             }
             3 => {
@@ -1852,12 +1847,7 @@ impl NanoShell {
             }
             EmuAction::Busy => self.emulators_state.status = "Still working, please wait".into(),
             EmuAction::Unsupported => {
-                let manual = card.id.as_str() == "citra";
-                self.emulators_state.status = if manual {
-                    "Citra is no longer published: copy it into data/emulators/citra/".into()
-                } else {
-                    "This emulator has no build for your computer".into()
-                };
+                self.emulators_state.status = "This emulator has no build for your computer".into();
             }
             EmuAction::Remove(id) => {
                 self.emulators_state.status = match installer::remove(id) {

@@ -174,23 +174,24 @@ impl RawgClient {
         if games.is_empty() {
             games = self.tgdb_search_raw(name, None).await?;
         }
-        // Wide art for the backdrop: one more request, for the best match only.
-        if let Some(first) = games.first_mut() {
-            let gid = (-first.id).to_string();
-            let q = [("games_id", gid.clone()), ("filter[type]", "fanart,screenshot".to_string())];
-            if let Ok(v) = self.tgdb_get("/Games/Images", &q).await {
-                let base = v.pointer("/data/base_url/large").and_then(|b| b.as_str()).unwrap_or("");
-                let list = v.pointer(&format!("/data/images/{gid}")).and_then(|a| a.as_array());
-                let pick = |kind: &str| {
-                    list.and_then(|l| l.iter().find(|i| i.get("type").and_then(|t| t.as_str()) == Some(kind)))
-                        .and_then(|i| i.get("filename").and_then(|f| f.as_str()))
-                };
-                if let Some(f) = pick("fanart").or_else(|| pick("screenshot")).filter(|_| !base.is_empty()) {
-                    first.banner = Some(RawgImage { url: format!("{base}{f}") });
-                }
+        Ok(games)
+    }
+
+    /// TheGamesDB wide art (fanart, else screenshot) for the best match: one extra request.
+    async fn tgdb_fanart(&self, first: &mut RawgGame) {
+        let gid = (-first.id).to_string();
+        let q = [("games_id", gid.clone()), ("filter[type]", "fanart,screenshot".to_string())];
+        if let Ok(v) = self.tgdb_get("/Games/Images", &q).await {
+            let base = v.pointer("/data/base_url/large").and_then(|b| b.as_str()).unwrap_or("");
+            let list = v.pointer(&format!("/data/images/{gid}")).and_then(|a| a.as_array());
+            let pick = |kind: &str| {
+                list.and_then(|l| l.iter().find(|i| i.get("type").and_then(|t| t.as_str()) == Some(kind)))
+                    .and_then(|i| i.get("filename").and_then(|f| f.as_str()))
+            };
+            if let Some(f) = pick("fanart").or_else(|| pick("screenshot")).filter(|_| !base.is_empty()) {
+                first.banner = Some(RawgImage { url: format!("{base}{f}") });
             }
         }
-        Ok(games)
     }
 
     async fn get_json<T: for<'de> Deserialize<'de>>(
@@ -244,16 +245,36 @@ impl RawgClient {
         if !self.tgdb_key.trim().is_empty() {
             match self.tgdb_search(&name, platform).await {
                 Ok(mut found) if !found.is_empty() => {
-                    // TheGamesDB has no score: borrow it from RAWG's best match when a key is set.
+                    // TheGamesDB has no score and its art is often portrait: when a RAWG key
+                    // is set, borrow the score and the landscape banner from RAWG's best match.
+                    let mut banner = None;
                     if !self.api_key.trim().is_empty() {
                         let rp = platform.map(|p| match p { 8 => 15, 38 => 17, 37 => 8, o => o });
                         let mut hits = self.search_raw(&name, rp).await.unwrap_or_default();
                         if hits.is_empty() {
                             hits = self.search_raw(&name, None).await.unwrap_or_default();
                         }
-                        let score = hits.into_iter().find_map(|h| h.rating.filter(|r| *r > 0.0)).map(|r| r * 20.0);
+                        let score = hits.iter().find_map(|h| h.rating.filter(|r| *r > 0.0)).map(|r| r * 20.0);
+                        if let Some(h) = hits.first() {
+                            banner = h.background_image.clone().map(|url| RawgImage { url });
+                            if banner.is_none() {
+                                if let Ok(shots) = self
+                                    .get_json::<RawgShots>(&format!("/games/{}/screenshots", h.id), &[])
+                                    .await
+                                {
+                                    banner = shots.results.into_iter().next().map(|s| RawgImage { url: s.image });
+                                }
+                            }
+                        }
                         if let Some(first) = found.first_mut() {
                             first.rating = score;
+                        }
+                    }
+                    if let Some(first) = found.first_mut() {
+                        if banner.is_some() {
+                            first.banner = banner;
+                        } else {
+                            self.tgdb_fanart(first).await;
                         }
                     }
                     return Ok(found);

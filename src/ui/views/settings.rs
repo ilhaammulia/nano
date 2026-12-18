@@ -184,13 +184,13 @@ impl SettingsState {
                 let ppsspp = crate::emulator::installer::installed_exe("ppsspp")
                     .map(|p| p.display().to_string())
                     .unwrap_or_else(|| "Not set".into());
-                let citra = crate::emulator::installer::installed_exe("citra")
+                let azahar = crate::emulator::installer::installed_exe("azahar")
                     .map(|p| p.display().to_string())
                     .unwrap_or_else(|| "Not set".into());
                 vec![
                     SettingsOption { label: "PCSX2 path".into(), value: pcsx2 },
                     SettingsOption { label: "PPSSPP path".into(), value: ppsspp },
-                    SettingsOption { label: "Citra path".into(), value: citra },
+                    SettingsOption { label: "Azahar path".into(), value: azahar },
                 ]
             }
             SettingsCategory::Cloud => {
@@ -275,7 +275,7 @@ impl SettingsState {
             "Sign in" | "Change account" => Some(SettingsAction::OpenCloudLogin(None)),
             "Sync now" => Some(SettingsAction::SyncCloudNow),
             "Sign out" => Some(SettingsAction::SignOutCloud),
-            "PCSX2 path" | "PPSSPP path" | "Citra path" => Some(SettingsAction::OpenEmulators),
+            "PCSX2 path" | "PPSSPP path" | "Azahar path" => Some(SettingsAction::OpenEmulators),
             "Rich presence" => Some(SettingsAction::ToggleDiscord),
             "Custom application" => Some(SettingsAction::OpenDiscord),
             "RAWG API key" => Some(SettingsAction::EditRawgKey),
@@ -524,7 +524,7 @@ pub fn settings_view(
             let emu = match opt.label.as_str() {
                 "PCSX2 path" => Some("pcsx2"),
                 "PPSSPP path" => Some("ppsspp"),
-                "Citra path" => Some("citra"),
+                "Azahar path" => Some("azahar"),
                 _ => None,
             };
             match emu {

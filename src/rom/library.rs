@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 /// Disc images Nano registers directly. A `.bin` is only registered when no cue sheet owns it.
 pub const DISC_EXTENSIONS: [&str; 11] = ["iso", "cso", "chd", "pbp", "cue", "bin", "3ds", "cci", "cxi", "cia", "3dsx"];
-/// Nintendo 3DS game files (Citra). They are single files, so no disc scan is needed.
+/// Nintendo 3DS game files (Azahar). They are single files, so no disc scan is needed.
 pub const N3DS_EXTENSIONS: [&str; 5] = ["3ds", "cci", "cxi", "cia", "3dsx"];
 /// Archives whose disc images are unpacked and imported.
 pub const ARCHIVE_EXTENSIONS: [&str; 2] = ["zip", "7z"];
@@ -340,7 +340,7 @@ fn import_disc(file: &Path, conn: &rusqlite::Connection, data_dir: &Path, report
     }
     let emulator_id = match platform {
         "PSP" => "ppsspp",
-        "3DS" => "citra",
+        "3DS" => "azahar",
         _ => "pcsx2",
     };
     let game = Game {
@@ -601,7 +601,7 @@ mod import_tests {
     use std::io::Write;
 
     #[test]
-    fn imports_3ds_files_as_citra_games() {
+    fn imports_3ds_files_as_azahar_games() {
         let root = std::env::temp_dir().join(format!("nano-3ds-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let picks = root.join("picks");
@@ -612,7 +612,7 @@ mod import_tests {
         let report = add_games_with(&[picks], &conn, &root.join("data"), |_, _, _| {});
         assert_eq!(report.added, 2, "failed: {:?}", report.failed);
         let games = database::load_games(&conn, None).unwrap();
-        assert!(games.iter().all(|g| g.platform == "3DS" && g.emulator_id == "citra"));
+        assert!(games.iter().all(|g| g.platform == "3DS" && g.emulator_id == "azahar"));
         assert!(root.join("data/roms/3DS/Zelda.3ds").is_file());
         let _ = std::fs::remove_dir_all(&root);
     }

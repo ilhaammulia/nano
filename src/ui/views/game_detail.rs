@@ -90,10 +90,13 @@ pub fn game_detail_view(
     let art_h = art_h.min(max_col_w * 9.0 / 16.0);
     let art_w = (art_h * 16.0 / 9.0).max(300.0).min(max_col_w);
 
-    let art_path = game
-        .cover_path
-        .as_ref()
-        .filter(|p| std::path::Path::new(p).exists())
+    // Landscape banner fills the 16:9 box. Without one, the portrait cover is shown whole
+    // (not cropped) so it is never stretched or cut off.
+    let exists = |p: &&String| std::path::Path::new(p.as_str()).exists();
+    let banner = game.backdrop_path.as_ref().filter(exists);
+    let is_banner = banner.is_some();
+    let art_path = banner
+        .or_else(|| game.cover_path.as_ref().filter(exists))
         .map(|p| crate::rom::thumbs::hero_image(p));
 
     let mut art = div()
@@ -109,7 +112,11 @@ pub fn game_detail_view(
         .bg(hex(&c.bg_elevated));
     match art_path {
         Some(path) => {
-            art = art.child(img(path).size_full().object_fit(ObjectFit::Cover));
+            art = art.child(img(path).size_full().object_fit(if is_banner {
+                ObjectFit::Cover
+            } else {
+                ObjectFit::Contain
+            }));
         }
         None => {
             art = art.child(

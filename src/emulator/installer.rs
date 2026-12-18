@@ -139,6 +139,27 @@ fn source(id: &str) -> Option<Source> {
             fallback: None,
             raw_name: Some("ppsspp.AppImage"),
         }),
+        ("azahar", "windows") if x64 => Some(Source {
+            exe: "azahar.exe",
+            repo: "azahar-emu/azahar",
+            pick: |n| n.contains("windows-msvc") && n.ends_with(".zip"),
+            fallback: None,
+            raw_name: None,
+        }),
+        ("azahar", "macos") => Some(Source {
+            exe: ".app/Contents/MacOS/azahar",
+            repo: "azahar-emu/azahar",
+            pick: |n| n.contains("macos-universal") && n.ends_with(".zip"),
+            fallback: None,
+            raw_name: None,
+        }),
+        ("azahar", "linux") if x64 => Some(Source {
+            exe: "azahar.AppImage",
+            repo: "azahar-emu/azahar",
+            pick: |n| n == "azahar.AppImage",
+            fallback: None,
+            raw_name: Some("azahar.AppImage"),
+        }),
         _ => None,
     }
 }
@@ -150,10 +171,8 @@ pub fn default_exe_name(id: &str) -> String {
         ("pcsx2", _) => "pcsx2-qt",
         ("ppsspp", "windows") => "PPSSPPWindows64.exe",
         ("ppsspp", _) => "PPSSPPSDL",
-        // Citra is no longer published by its authors, so Nano cannot download it:
-        // point Nano at a copy you already have.
-        ("citra", "windows") => "citra-qt.exe",
-        ("citra", _) => "citra-qt",
+        ("azahar", "windows") => "azahar.exe",
+        ("azahar", _) => "azahar",
         _ => "",
     }
     .to_string()
@@ -164,24 +183,9 @@ pub fn is_supported(id: &str) -> bool {
     source(id).is_some()
 }
 
-/// Program name of an emulator Nano cannot download but still launches once the user has
-/// copied it into `data/emulators/<id>/` (Citra: its authors no longer publish builds).
-fn manual_exe(id: &str) -> Option<&'static str> {
-    match (id, std::env::consts::OS) {
-        ("citra", "windows") => Some("citra-qt.exe"),
-        ("citra", _) => Some("citra-qt"),
-        _ => None,
-    }
-}
-
-/// True for an emulator the user has to supply, since there is nothing to download.
-pub fn is_manual(id: &str) -> bool {
-    source(id).is_none() && manual_exe(id).is_some()
-}
-
 /// Path to the installed exe, if the emulator is installed.
 pub fn installed_exe(id: &str) -> Option<PathBuf> {
-    let exe = source(id).map(|s| s.exe).or_else(|| manual_exe(id))?;
+    let exe = source(id)?.exe;
     find_file(&root()?.join(id), exe, 0)
 }
 

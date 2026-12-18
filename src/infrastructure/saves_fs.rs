@@ -45,12 +45,16 @@ fn ppsspp_root() -> Option<PathBuf> {
     pick_dir(exe_dir.map(|d| d.join("memstick")), fb)
 }
 
-/// Citra's user folder: `user/` beside the program (portable), else the per-user folder.
+/// Azahar's user folder: `user/` beside the program (portable), else the per-user folder.
+/// Folders left by Citra (which Azahar continues) are used when Azahar has none yet.
 fn citra_root() -> Option<PathBuf> {
-    let exe_dir = installer::installed_exe("citra").and_then(|e| e.parent().map(Path::to_path_buf));
+    let exe_dir = installer::installed_exe("azahar").and_then(|e| e.parent().map(Path::to_path_buf));
     let h = home();
     let mut fb = Vec::new();
     if let Some(h) = &h {
+        fb.push(h.join("AppData").join("Roaming").join("Azahar"));
+        fb.push(h.join(".local").join("share").join("azahar-emu"));
+        fb.push(h.join("Library/Application Support/Azahar"));
         fb.push(h.join("AppData").join("Roaming").join("Citra"));
         fb.push(h.join(".local").join("share").join("citra-emu"));
         fb.push(h.join("Library/Application Support/Citra"));
@@ -204,10 +208,10 @@ pub fn target_dir(kind: &str) -> Option<PathBuf> {
         "psp-saves" => ("ppsspp", PathBuf::from("memstick/PSP/SAVEDATA")),
         "psp-states" => ("ppsspp", PathBuf::from("memstick/PSP/PPSSPP_STATE")),
         "3ds-saves" => (
-            "citra",
+            "azahar",
             PathBuf::from("user/sdmc/Nintendo 3DS/00000000000000000000000000000000/00000000000000000000000000000000/title/00040000"),
         ),
-        "3ds-states" => ("citra", PathBuf::from("user/states")),
+        "3ds-states" => ("azahar", PathBuf::from("user/states")),
         _ => return None,
     };
     let exe_dir = installer::installed_exe(id)?.parent()?.to_path_buf();
@@ -357,4 +361,45 @@ pub fn open_folder(path: &Path) -> std::io::Result<()> {
         .arg(path)
         .spawn()
         .map(|_| ())
+}
+
+/// Show a file in the system file manager with the file itself selected.
+/// Falls back to opening its folder when selecting is not possible.
+pub fn reveal_file(path: &Path) -> std::io::Result<()> {
+    if !path.is_file() {
+        return open_folder(path.parent().filter(|p| p.exists()).unwrap_or(path));
+    }
+    if cfg!(windows) {
+        // Explorer wants backslashes and "/select," glued to the path.
+        let win = path.to_string_lossy().replace('/', "\\");
+        return std::process::Command::new("explorer")
+            .arg(format!("/select,{win}"))
+            .spawn()
+            .map(|_| ());
+    }
+    if cfg!(target_os = "macos") {
+        return std::process::Command::new("open").arg("-R").arg(path).spawn().map(|_| ());
+    }
+    // Linux: ask the file manager over D-Bus to select the file.
+    let abs = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let uri = format!("file://{}", abs.to_string_lossy());
+    let ok = std::process::Command::new("dbus-send")
+        .args([
+            "--session",
+            "--print-reply",
+            "--dest=org.freedesktop.FileManager1",
+            "/org/freedesktop/FileManager1",
+            "org.freedesktop.FileManager1.ShowItems",
+        ])
+        .arg(format!("array:string:{uri}"))
+        .arg("string:")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if ok {
+        return Ok(());
+    }
+    open_folder(abs.parent().unwrap_or(&abs))
 }

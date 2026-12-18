@@ -146,7 +146,7 @@ fn emulator_name(platform: &str) -> &'static str {
     match platform.to_uppercase().as_str() {
         "PS2" => "PCSX2",
         "PSP" => "PPSSPP",
-        "3DS" => "Citra",
+        "3DS" => "Azahar",
         _ => "Nano",
     }
 }

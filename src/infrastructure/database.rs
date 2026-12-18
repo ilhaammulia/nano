@@ -122,6 +122,11 @@ pub fn ensure_emulators(conn: &Connection, profiles: &[EmulatorEngine]) -> rusql
             ],
         )?;
     }
+    // Citra was replaced by Azahar: move games over, then drop the old row.
+    if profiles.iter().any(|e| e.id == "azahar") {
+        conn.execute("UPDATE games SET emulator_id = 'azahar' WHERE emulator_id = 'citra'", [])?;
+        conn.execute("DELETE FROM emulators WHERE id = 'citra'", [])?;
+    }
     Ok(())
 }
 

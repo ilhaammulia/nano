@@ -83,32 +83,6 @@ impl EmuMenu {
 pub fn cards() -> Vec<EmuCard> {
     let mut out = Vec::new();
     for e in registry::default_profiles() {
-        if installer::is_manual(&e.id) {
-            let ready = installer::installed_exe(&e.id).is_some() || registry::is_available(&e);
-            let (badge, kind, detail) = if ready {
-                ("Installed", BadgeKind::Installed, "Ready to play. Nano cannot update it: it is no longer published.".to_string())
-            } else {
-                (
-                    "Add it yourself",
-                    BadgeKind::NotInstalled,
-                    format!(
-                        "No download exists. Copy {} into data/emulators/{}/ and Nano finds it.",
-                        installer::default_exe_name(&e.id),
-                        e.id
-                    ),
-                )
-            };
-            out.push(EmuCard {
-                id: e.id.clone(),
-                name: e.name.clone(),
-                platform: e.platform.clone(),
-                badge: badge.into(),
-                badge_kind: kind,
-                detail,
-                action: EmuAction::Unsupported,
-            });
-            continue;
-        }
         if !installer::is_supported(&e.id) {
             out.push(EmuCard {
                 id: e.id.clone(),
