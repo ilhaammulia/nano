@@ -166,6 +166,7 @@ impl NanoShell {
             page_status_seen: None,
             launching: None,
             launch_handle: None,
+            launch_verifying: None,
             play_started_at: None,
             current_game: None,
             stick_dir: None,

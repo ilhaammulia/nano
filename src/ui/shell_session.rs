@@ -54,45 +54,57 @@ impl NanoShell {
         }
         match crate::application::EmulatorUseCase::launch(&engine, &game.rom_path) {
             Ok(handle) => {
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_secs() as i64)
-                    .unwrap_or(0);
-                if let Ok(conn) = self.db.lock() {
-                    let repo = crate::infrastructure::database::SqliteGameRepository(&conn);
-                    let _ = crate::application::LibraryUseCase::new(&repo).record_launch(&game.id, now);
-                }
-                self.notice.clear();
-                self.play_started_at = Some(std::time::Instant::now());
-                if let Some(cur) = self.current_game.as_mut() {
-                    if cur.id == game.id {
-                        cur.last_played_at = Some(now);
-                    }
-                }
-                self.presence.play(&game.title, &game.platform, now);
-                let cloud = self.cloud_cfg();
-                if cloud.is_set() {
-                    // Upload saves the moment you save in the emulator, so a crash loses nothing.
-                    let running = Arc::new(std::sync::atomic::AtomicBool::new(true));
-                    crate::application::CloudSyncUseCase::watch(
-                        cloud,
-                        self.data_dir.clone(),
-                        running.clone(),
-                        self.syncing.clone(),
-                        self.sync_result.clone(),
-                    );
-                    self.watch_flag = Some(running);
-                }
+                // Keep the launch veil up and wait briefly to confirm the emulator
+                // stays alive before committing to play mode (DB, Discord, watcher).
+                self.notice = format!("Launching {}…", game.title);
                 self.launch_handle = Some(handle);
                 self.launch_started = Some(crate::ui::components::busy::anim_ms());
+                self.launch_verifying = Some(std::time::Instant::now());
                 self.launching = Some(game);
             }
             Err(err) => {
-                self.notice = format!(
+                self.announce(&format!(
                     "Could not start {} ({}): {}",
                     engine.name, engine.exe_path, err
-                );
+                ));
             }
+        }
+    }
+
+    /// Commit to play mode once the spawned emulator has survived the startup check.
+    pub(crate) fn confirm_play_started(&mut self) {
+        self.launch_verifying = None;
+        let Some(game) = self.launching.clone() else {
+            return;
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        if let Ok(conn) = self.db.lock() {
+            let repo = crate::infrastructure::database::SqliteGameRepository(&conn);
+            let _ = crate::application::LibraryUseCase::new(&repo).record_launch(&game.id, now);
+        }
+        self.notice.clear();
+        self.play_started_at = Some(std::time::Instant::now());
+        if let Some(cur) = self.current_game.as_mut() {
+            if cur.id == game.id {
+                cur.last_played_at = Some(now);
+            }
+        }
+        self.presence.play(&game.title, &game.platform, now);
+        let cloud = self.cloud_cfg();
+        if cloud.is_set() {
+            // Upload saves the moment you save in the emulator, so a crash loses nothing.
+            let running = Arc::new(std::sync::atomic::AtomicBool::new(true));
+            crate::application::CloudSyncUseCase::watch(
+                cloud,
+                self.data_dir.clone(),
+                running.clone(),
+                self.syncing.clone(),
+                self.sync_result.clone(),
+            );
+            self.watch_flag = Some(running);
         }
     }
 
@@ -142,6 +154,7 @@ impl NanoShell {
     }
 
     pub(crate) fn stop_emulator_inner(&mut self, reopen_nano: bool) {
+        let was_verifying = self.launch_verifying.take().is_some();
         if let Some(handle) = self.launch_handle.take() {
             // Saving a state and closing can take a few seconds, so do it off the UI thread.
             let closing = self.closing.clone();
@@ -164,7 +177,9 @@ impl NanoShell {
             }
             self.presence.clear();
         }
-        self.start_cloud_sync(3, None);
+        if !was_verifying {
+            self.start_cloud_sync(3, None);
+        }
     }
 
     pub(crate) fn stop_emulator_without_reopen(&mut self) {

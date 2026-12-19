@@ -256,6 +256,8 @@ pub struct NanoShell {
     page_status_seen: Option<(String, std::time::Instant)>,
     launching: Option<Game>,
     launch_handle: Option<runner::LaunchHandle>,
+    /// Set right after spawning an emulator until it stays alive past the startup check.
+    launch_verifying: Option<std::time::Instant>,
     /// Wall-clock instant the running game was started, for play time accounting.
     play_started_at: Option<std::time::Instant>,
     /// The game currently shown in the Game Hub view.

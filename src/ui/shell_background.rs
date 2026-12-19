@@ -177,6 +177,30 @@ impl NanoShell {
             self.clock_minute = minute;
             changed = true;
         }
+        // Wait briefly after spawning an emulator before committing to play mode.
+        if let Some(started_at) = self.launch_verifying {
+            let early_exit = self.launch_handle.as_mut().and_then(|h| h.try_wait());
+            if let Some(status) = early_exit {
+                let title = self
+                    .launching
+                    .take()
+                    .map(|g| g.title)
+                    .unwrap_or_else(|| "Game".into());
+                self.launch_handle = None;
+                self.launch_started = None;
+                self.launch_verifying = None;
+                let detail = match status {
+                    Ok(s) => format!("exit code {}", s.code().map(|c| c.to_string()).unwrap_or_else(|| "unknown".into())),
+                    Err(e) => e.to_string(),
+                };
+                self.announce(&format!("Failed to launch {title} ({detail})"));
+                return true;
+            }
+            if started_at.elapsed() >= Duration::from_millis(900) {
+                self.confirm_play_started();
+                changed = true;
+            }
+        }
         // Esc inside the emulator: save a state, close it and come back to Nano.
         let esc = self.launch_handle.as_mut().map(|h| h.esc_pressed()).unwrap_or(false);
         if esc {
