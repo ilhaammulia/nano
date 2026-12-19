@@ -767,6 +767,20 @@ pub fn saves_view(
     root
 }
 
+/// Which emulator a save group belongs to: the game's own, else the kind of its first save.
+fn group_emulator(group: &SaveGroup) -> &str {
+    if let Some(g) = &group.game {
+        return if g.emulator_id.is_empty() { &g.platform } else { &g.emulator_id };
+    }
+    match group.saves.first().map(|s| s.kind) {
+        Some(k) if k.starts_with("psp") => "ppsspp",
+        Some(k) if k.starts_with("3ds") => "azahar",
+        Some(k) if k.starts_with("ps1") => "duckstation",
+        Some(k) if k.starts_with("gc") => "dolphin",
+        _ => "pcsx2",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{human_size, SaveAction, SaveGroup, SavesState, MAX_SINGLE_ENTRIES};
@@ -796,8 +810,10 @@ mod tests {
 
     #[test]
     fn cloud_card_offers_sign_in_or_account_actions() {
-        let mut state = SavesState::default();
-        state.backups = PathBuf::from("/data/backups");
+        let mut state = SavesState {
+            backups: PathBuf::from("/data/backups"),
+            ..Default::default()
+        };
         let signed_out = state.menu_entries(0);
         assert_eq!(signed_out[0].label, "Sign in to cloud saves");
         assert!(matches!(signed_out[0].action, SaveAction::Account));
@@ -812,9 +828,11 @@ mod tests {
 
     #[test]
     fn game_card_lists_backup_actions() {
-        let mut state = SavesState::default();
-        state.backups = PathBuf::from("/data/backups");
-        state.groups = vec![other_group(MAX_SINGLE_ENTRIES + 3)];
+        let state = SavesState {
+            backups: PathBuf::from("/data/backups"),
+            groups: vec![other_group(MAX_SINGLE_ENTRIES + 3)],
+            ..Default::default()
+        };
         let entries = state.menu_entries(1);
         assert!(matches!(entries[0].action, SaveAction::Account));
         assert!(matches!(entries[1].action, SaveAction::BackupAll(_)));
@@ -831,8 +849,10 @@ mod tests {
 
     #[test]
     fn grid_focus_moves_and_wraps() {
-        let mut state = SavesState::default();
-        state.groups = vec![other_group(1), other_group(1), other_group(1)];
+        let mut state = SavesState {
+            groups: vec![other_group(1), other_group(1), other_group(1)],
+            ..Default::default()
+        };
         assert_eq!(state.card_count(), 4);
         state.move_focus(1, 0, 2);
         assert_eq!(state.focused, 1);
@@ -844,19 +864,5 @@ mod tests {
         assert_eq!(state.focused, 0);
         state.move_focus(-1, 0, 2);
         assert_eq!(state.focused, 3); // wraps backwards too
-    }
-}
-
-/// Which emulator a save group belongs to: the game's own, else the kind of its first save.
-fn group_emulator(group: &SaveGroup) -> &str {
-    if let Some(g) = &group.game {
-        return if g.emulator_id.is_empty() { &g.platform } else { &g.emulator_id };
-    }
-    match group.saves.first().map(|s| s.kind) {
-        Some(k) if k.starts_with("psp") => "ppsspp",
-        Some(k) if k.starts_with("3ds") => "azahar",
-        Some(k) if k.starts_with("ps1") => "duckstation",
-        Some(k) if k.starts_with("gc") => "dolphin",
-        _ => "pcsx2",
     }
 }
