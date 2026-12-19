@@ -28,11 +28,18 @@ impl SaveGroup {
         self.saves.first().and_then(|s| s.path.parent().map(Path::to_path_buf))
     }
 
-    /// Card title: the game's name, or "Other saves" when unmatched.
+    /// Card title: the game's name, an extracted disc serial for unmatched per-game saves,
+    /// or "Other saves" when nothing identifies the game.
     pub fn title(&self) -> String {
         match &self.game {
             Some(game) => game.title.clone(),
-            None => "Other saves".to_string(),
+            None => self
+                .saves
+                .first()
+                .filter(|s| s.kind != "ps2-memcards")
+                .and_then(|s| extract_serial_norm(&s.name))
+                .map(|s| s.to_uppercase())
+                .unwrap_or_else(|| "Other saves".to_string()),
         }
     }
 

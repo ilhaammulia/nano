@@ -35,14 +35,24 @@ fn pcsx2_dir(sub: &str) -> Option<PathBuf> {
 
 fn ppsspp_root() -> Option<PathBuf> {
     let exe_dir = installer::installed_exe("ppsspp").and_then(|e| e.parent().map(Path::to_path_buf));
-    let h = home();
-    let mut fb = Vec::new();
-    if let Some(h) = &h {
-        fb.push(h.join("Documents").join("PPSSPP"));
-        fb.push(h.join(".config").join("ppsspp"));
-        fb.push(h.join("Library/Application Support/PPSSPP"));
+    let mut candidates = Vec::new();
+    if let Some(d) = exe_dir {
+        candidates.push(d.join("memstick"));
+        candidates.push(d);
     }
-    pick_dir(exe_dir.map(|d| d.join("memstick")), fb)
+    if let Some(h) = home() {
+        candidates.push(h.join("Documents").join("PPSSPP").join("memstick"));
+        candidates.push(h.join("Documents").join("PPSSPP"));
+        candidates.push(h.join(".config").join("ppsspp"));
+        candidates.push(h.join(".local").join("share").join("ppsspp"));
+        candidates.push(h.join(".var/app/org.ppsspp.PPSSPP/config/ppsspp"));
+        candidates.push(h.join("Library/Application Support/PPSSPP"));
+    }
+    // Prefer a directory that actually contains a `PSP` folder over an empty parent folder.
+    if let Some(p) = candidates.iter().find(|p| p.join("PSP").is_dir()) {
+        return Some(p.clone());
+    }
+    candidates.into_iter().find(|p| p.is_dir())
 }
 
 /// Azahar's user folder: `user/` beside the program (portable), else the per-user folder.
@@ -305,12 +315,28 @@ pub fn scan_groups(games: &[Game]) -> Vec<SaveGroup> {
         });
     }
 
-    let other: Vec<SaveItem> = all_items
-        .into_iter()
-        .enumerate()
-        .filter(|(i, _)| !matched[*i])
-        .map(|(_, item)| item)
-        .collect();
+    // Group remaining unmatched saves by game serial so supported per-game saves (PSP/3DS/PS2 states)
+    // still get their own card instead of all collapsing into one "Other saves" bucket.
+    let mut by_serial: std::collections::BTreeMap<String, Vec<SaveItem>> = std::collections::BTreeMap::new();
+    let mut other: Vec<SaveItem> = Vec::new();
+    for (i, item) in all_items.into_iter().enumerate() {
+        if matched[i] {
+            continue;
+        }
+        if item.kind != "ps2-memcards" {
+            if let Some(serial) = crate::domain::save::extract_serial_norm(&item.name) {
+                by_serial.entry(serial).or_default().push(item);
+                continue;
+            }
+        }
+        other.push(item);
+    }
+    for (_, saves) in by_serial {
+        out.push(SaveGroup {
+            game: None,
+            saves,
+        });
+    }
     if !other.is_empty() {
         out.push(SaveGroup {
             game: None,

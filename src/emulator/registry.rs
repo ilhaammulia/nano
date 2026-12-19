@@ -44,6 +44,26 @@ fn base_profiles() -> Vec<EmulatorEngine> {
             saves_dir: "saves/3ds".into(),
             states_dir: "saves/3ds/states".into(),
         },
+        EmulatorEngine {
+            id: "duckstation".into(),
+            name: "DuckStation".into(),
+            platform: "PS1".into(),
+            exe_path: crate::emulator::installer::default_exe_name("duckstation"),
+            version: None,
+            launch_args: "-batch -fullscreen -nogui -- {rom_path}".into(),
+            saves_dir: "saves/ps1".into(),
+            states_dir: "saves/ps1/states".into(),
+        },
+        EmulatorEngine {
+            id: "dolphin".into(),
+            name: "Dolphin".into(),
+            platform: "GC".into(),
+            exe_path: crate::emulator::installer::default_exe_name("dolphin"),
+            version: None,
+            launch_args: "-b -e {rom_path}".into(),
+            saves_dir: "saves/gc".into(),
+            states_dir: "saves/gc/states".into(),
+        },
     ]
 }
 

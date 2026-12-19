@@ -173,6 +173,10 @@ pub fn default_exe_name(id: &str) -> String {
         ("ppsspp", _) => "PPSSPPSDL",
         ("azahar", "windows") => "azahar.exe",
         ("azahar", _) => "azahar",
+        ("duckstation", "windows") => "duckstation-qt-x64-ReleaseLTCG.exe",
+        ("duckstation", _) => "duckstation-qt",
+        ("dolphin", "windows") => "Dolphin.exe",
+        ("dolphin", _) => "dolphin-emu",
         _ => "",
     }
     .to_string()

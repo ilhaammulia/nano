@@ -97,6 +97,8 @@ docker exec nano-server nano-server user list
 | `ps2-states` | PCSX2 save states (`.p2s`) |
 | `psp-saves` | PPSSPP savedata folders (`PSP/SAVEDATA`) |
 | `psp-states` | PPSSPP save states (`.ppst`) |
+| `3ds-saves` | Azahar savedata folders (`user/sdmc/...`) |
+| `3ds-states` | Azahar save states (`user/states`) |
 
 Each archive is a deterministic zip compared by SHA-256 hash. Conflicts keep the newest copy while backing up the displaced version locally (`data/backups/`) and on the server (`versions/`, latest 5 per save). Stale uploads fail safely with HTTP `409`.
 
