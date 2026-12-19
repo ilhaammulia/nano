@@ -1,0 +1,300 @@
+//! Background polling, animation timers, status notices, and progress helpers for NanoShell.
+
+use super::*;
+
+impl NanoShell {
+    /// True while a background job is using the shared progress card.
+    pub(crate) fn progress_busy(&self) -> bool {
+        self.progress.lock().map(|p| p.active).unwrap_or(false)
+    }
+
+    /// Called every frame: collect finished pickers and finished batch adds.
+    /// True while something on screen moves (busy bar, dots, toast timeout). Only then
+    /// does the shell repaint on its own; an idle Nano draws nothing and uses no CPU.
+    pub(crate) fn is_animating(&self) -> bool {
+        self.is_busy()
+            || !self.notifications.is_empty()
+            || self.page_status_fresh()
+            || self.notice_is_fresh()
+            || self.launch_zoom_running()
+            || self.quick_menu_running()
+            || self.view_fade_running()
+            || crate::ui::components::motion::focus_anim_running()
+    }
+
+    /// True while the fallback status notice (`self.notice`) is still within its 6s window.
+    pub(crate) fn notice_is_fresh(&self) -> bool {
+        !self.notice.is_empty()
+            && self
+                .notice_seen
+                .as_ref()
+                .map(|(t, at)| {
+                    t == &self.notice
+                        && std::time::Instant::now().duration_since(*at)
+                            < std::time::Duration::from_secs(6)
+                })
+                .unwrap_or(false)
+    }
+
+    /// True for the first 140 ms after the screen changes, while the new screen fades in.
+    pub(crate) fn view_fade_running(&self) -> bool {
+        self.view_shown_at
+            .map_or(false, |s| crate::ui::components::busy::anim_ms().saturating_sub(s) < 170)
+    }
+
+    /// True during the first 160ms after the quick menu opens, while its panel slides in.
+    pub(crate) fn quick_menu_running(&self) -> bool {
+        self.quick_menu_opened
+            .map_or(false, |s| crate::ui::components::busy::anim_ms().saturating_sub(s) < 160)
+    }
+
+    /// Horizontal offset of the quick menu panel: 620px off to the right, easing to 0.
+    pub(crate) fn quick_menu_offset(&self) -> f32 {
+        self.quick_menu_opened
+            .map_or(0.0, |s| crate::ui::components::motion::ease_out(620.0, 0.0, s, 160))
+    }
+
+    /// True during the first 600ms after a launch, while the cover zooms in.
+    pub(crate) fn launch_zoom_running(&self) -> bool {
+        self.launch_started
+            .map_or(false, |s| crate::ui::components::busy::anim_ms().saturating_sub(s) < 600)
+    }
+
+    /// Error notifications can be cleared early by pressing any controller button.
+    /// They also auto-close after their TTL and close when clicked.
+    pub(crate) fn dismiss_error_notices(&mut self) {
+        self.notifications.retain(|n| n.kind != components::NotificationKind::Error);
+    }
+
+    /// Close one notification card (clicked by the mouse or touch).
+    pub(crate) fn dismiss_notification(&mut self, id: u64) {
+        self.notifications.retain(|n| n.id != id);
+    }
+
+    /// Close the fallback status toast.
+    pub(crate) fn dismiss_notice(&mut self) {
+        self.notice.clear();
+        self.notice_seen = None;
+    }
+
+    /// Close the current screen's own status toast (clicked by the mouse or touch).
+    pub(crate) fn dismiss_page_status(&mut self) {
+        self.clear_current_page_status();
+    }
+
+    pub(crate) fn current_page_status(&self) -> String {
+        match self.nav.current() {
+            Some(View::Settings) => self.settings_state.status.clone(),
+            Some(View::RomManager) => self.rom_manager_state.status.clone(),
+            Some(View::Saves) => self.saves_state.status.clone(),
+            Some(View::CloudLogin) => self.cloud_login_state.status.clone(),
+            Some(View::Discord) => self.discord_state.status.clone(),
+            Some(View::Emulators) => self.emulators_state.status.clone(),
+            _ => String::new(),
+        }
+    }
+
+    pub(crate) fn clear_current_page_status(&mut self) {
+        match self.nav.current() {
+            Some(View::Settings) => self.settings_state.status.clear(),
+            Some(View::RomManager) => self.rom_manager_state.status.clear(),
+            Some(View::Saves) => self.saves_state.status.clear(),
+            Some(View::CloudLogin) => self.cloud_login_state.status.clear(),
+            Some(View::Discord) => self.discord_state.status.clear(),
+            Some(View::Emulators) => self.emulators_state.status.clear(),
+            _ => {}
+        }
+        self.page_status_seen = None;
+    }
+
+    /// Remember when the current screen's status appeared and clear it once it has
+    /// been visible for its full TTL. Clicking the toast clears it sooner.
+    pub(crate) fn sync_page_status(&mut self, now: std::time::Instant) {
+        let text = self.current_page_status();
+        if text.trim().is_empty() {
+            self.page_status_seen = None;
+            return;
+        }
+        let ttl = components::notifications::ttl(components::notifications::infer_kind(&text));
+        let expired = match &self.page_status_seen {
+            Some((seen, at)) if seen == &text => now.duration_since(*at) >= ttl,
+            _ => {
+                self.page_status_seen = Some((text, now));
+                false
+            }
+        };
+        if expired {
+            self.clear_current_page_status();
+        }
+    }
+
+    pub(crate) fn page_status_fresh(&self) -> bool {
+        let text = self.current_page_status();
+        if text.trim().is_empty() {
+            return false;
+        }
+        let ttl = components::notifications::ttl(components::notifications::infer_kind(&text));
+        self.page_status_seen
+            .as_ref()
+            .map(|(seen, at)| seen == &text && at.elapsed() < ttl)
+            .unwrap_or(false)
+    }
+
+    pub(crate) fn is_busy(&self) -> bool {
+        self.syncing.load(std::sync::atomic::Ordering::Relaxed)
+            || self.cloud_login_state.busy
+            || self.pending_launch.is_some()
+            || self.progress.lock().map(|p| p.active).unwrap_or(false)
+            || ["pcsx2", "ppsspp", "azahar", "duckstation", "dolphin"]
+                .iter()
+                .any(|id| installer::state(id).is_busy())
+            || crate::updater::is_busy()
+    }
+
+    /// Runs on a timer: collects results of background jobs and reaps a finished emulator.
+    /// Returns true when the screen needs a repaint.
+    pub(crate) fn tick_background(&mut self, cx: &mut Context<Self>) -> bool {
+        let mut changed = self.poll_background(cx);
+        if let Some((game_id, label)) = self.ra_pending.lock().ok().and_then(|mut slot| slot.take()) {
+            self.ra_progress.insert(game_id, label);
+            changed = true;
+        }
+        // Auto-close expired notifications and screen status toasts even while idle.
+        let now = std::time::Instant::now();
+        let before = self.notifications.len();
+        self.notifications.retain(|n| n.expires_at > now);
+        if self.notifications.len() != before {
+            changed = true;
+        }
+        let had_page_status = !self.current_page_status().trim().is_empty();
+        self.sync_page_status(now);
+        if had_page_status && self.current_page_status().trim().is_empty() {
+            changed = true;
+        }
+        // The title bar clock shows minutes, so repaint once each minute turns over.
+        let minute = chrono::Local::now().timestamp() / 60;
+        if minute != self.clock_minute {
+            self.clock_minute = minute;
+            changed = true;
+        }
+        // Esc inside the emulator: save a state, close it and come back to Nano.
+        let esc = self.launch_handle.as_mut().map(|h| h.esc_pressed()).unwrap_or(false);
+        if esc {
+            self.stop_emulator();
+            changed = true;
+        }
+        let exited = self
+            .launch_handle
+            .as_mut()
+            .map(|h| h.try_wait().is_some())
+            .unwrap_or(false);
+        if exited {
+            self.pending_refocus = true;
+            self.launch_handle = None;
+            self.in_game_menu = None;
+            self.finish_play_session();
+            self.end_play();
+            self.start_cloud_sync(2, None);
+            changed = true;
+        }
+        if self.pending_refocus && !self.closing.load(std::sync::atomic::Ordering::SeqCst) {
+            self.pending_refocus = false;
+            self.focus_nano(cx);
+            changed = true;
+        }
+        changed
+    }
+
+    /// Bring the Nano window back to the front, un-minimizing it if needed.
+    pub(crate) fn focus_nano(&mut self, cx: &mut Context<Self>) {
+        if let Some(handle) = self.app_window {
+            let _ = handle.update(cx, |_, window, _| window.activate_window());
+        }
+        cx.activate(true);
+    }
+
+    pub(crate) fn poll_background(&mut self, cx: &mut Context<Self>) -> bool {
+        let mut changed = false;
+        let picked = self.picked_paths.lock().ok().and_then(|mut s| s.take());
+        if let Some(paths) = picked {
+            changed = true;
+            self.add_paths(paths);
+        }
+        let finished = self.job_result.lock().ok().and_then(|mut s| s.take());
+        if let Some(text) = finished {
+            changed = true;
+            self.announce(&text);
+            self.after_library_change();
+        }
+        let login = self.login_result.lock().ok().and_then(|mut s| s.take());
+        if let Some(result) = login {
+            changed = true;
+            self.finish_cloud_login(result, cx);
+        }
+        let synced = self.sync_result.lock().ok().and_then(|mut s| s.take());
+        if let Some(text) = synced {
+            changed = true;
+            if !text.to_lowercase().contains("fail") && !text.to_lowercase().contains("could not") {
+                self.last_sync_at = Some(chrono::Utc::now().timestamp());
+            }
+            // Stay quiet when nothing changed, unless the user asked for the sync.
+            if !text.starts_with("Saves are up to date") || self.nav.current() == Some(&View::Saves) {
+                self.announce(&text);
+            }
+            if self.nav.current() == Some(&View::Saves) {
+                self.saves_state.status = text;
+                self.refresh_saves();
+            }
+            if let Some(game) = self.pending_launch.take() {
+                self.launch_game(game);
+            }
+        }
+        let report = self.add_report.lock().ok().and_then(|mut s| s.take());
+        if let Some(report) = report {
+            changed = true;
+            if let Ok(mut p) = self.progress.lock() {
+                p.active = false;
+            }
+            let text = report.summary();
+            self.announce(&text);
+            self.after_library_change();
+            if !report.added_ids.is_empty() && self.cfg().auto_scan {
+                self.fetch_metadata(report.added_ids.clone(), cx);
+            }
+        }
+        changed
+    }
+
+    // ----- emulators -----------------------------------------------------
+
+}
+
+/// Reserve the shared progress panel for one worker. Returns false when another
+/// job already owns it, so a late dialog result never steals or hides its progress.
+pub(crate) fn claim_progress(progress: &Arc<Mutex<crate::rom::library::ProgressState>>) -> bool {
+    match progress.lock() {
+        Ok(mut p) if !p.active => {
+            p.active = true;
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Update the shared progress panel (called from worker threads and futures).
+pub(crate) fn set_progress(
+    progress: &Arc<Mutex<crate::rom::library::ProgressState>>,
+    title: &str,
+    done: usize,
+    total: usize,
+    detail: &str,
+) {
+    if let Ok(mut p) = progress.lock() {
+        p.active = true;
+        p.title = title.to_string();
+        p.done = done;
+        p.total = total;
+        p.detail = detail.to_string();
+    }
+}
+
