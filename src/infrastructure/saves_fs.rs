@@ -116,6 +116,11 @@ pub fn stamp() -> (usize, Option<SystemTime>) {
     (all.len(), all.iter().filter_map(|i| newest(&i.path)).max())
 }
 
+/// Existing save directories across all supported emulators, for OS file watching.
+pub fn watch_dirs() -> Vec<PathBuf> {
+    groups().into_iter().filter_map(|g| g.dir).collect()
+}
+
 /// Entries of `dir` (files or folders) whose name passes `keep`, newest first.
 fn entries(dir: &Path, keep: impl Fn(&Path) -> bool) -> Vec<(PathBuf, Option<SystemTime>)> {
     let mut v: Vec<_> = fs::read_dir(dir)

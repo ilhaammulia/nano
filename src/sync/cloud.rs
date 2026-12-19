@@ -292,8 +292,10 @@ impl Api {
     }
 }
 
-/// Watch the save files while a game runs. When you save in the emulator the files change;
-/// once they stop changing (the write is done) they are uploaded. Stops when `running` is false.
+/// Watch emulator save directories via the OS file watcher (`notify`) and upload changes
+/// after a short quiet period (debounce) so mid-write files are never sent half-written.
+/// Falls back to periodic `saves::stamp()` polling when no directories exist or watching fails.
+/// Stops when `running` is false.
 pub fn watch(
     cfg: CloudCfg,
     data_dir: PathBuf,
@@ -301,18 +303,12 @@ pub fn watch(
     busy: std::sync::Arc<std::sync::atomic::AtomicBool>,
     result: std::sync::Arc<std::sync::Mutex<Option<String>>>,
 ) {
+    use notify::{RecursiveMode, Watcher};
     use std::sync::atomic::Ordering::SeqCst;
+    use std::sync::mpsc;
     std::thread::spawn(move || {
-        let mut synced = saves::stamp();
-        let mut seen = synced;
-        while running.load(SeqCst) {
-            std::thread::sleep(Duration::from_secs(3));
-            if !running.load(SeqCst) {
-                break;
-            }
-            let now = saves::stamp();
-            // Changed since the last upload, and quiet for one full tick: the write finished.
-            if now != synced && now == seen && !busy.swap(true, SeqCst) {
+        let upload_if_idle = || {
+            if !busy.swap(true, SeqCst) {
                 let text = match sync_all(&cfg, &data_dir, true) {
                     Ok(r) if r.uploaded.is_empty() && r.problems.is_empty() => None,
                     Ok(r) => Some(r.summary()),
@@ -324,6 +320,74 @@ pub fn watch(
                         *slot = Some(text);
                     }
                 }
+            }
+        };
+
+        let dirs = saves::watch_dirs();
+        let (tx, rx) = mpsc::channel();
+        let watcher = if dirs.is_empty() {
+            None
+        } else {
+            notify::recommended_watcher(move |res: Result<notify::Event, notify::Error>| {
+                if let Ok(ev) = res {
+                    if matches!(
+                        ev.kind,
+                        notify::EventKind::Create(_)
+                            | notify::EventKind::Modify(_)
+                            | notify::EventKind::Remove(_)
+                    ) {
+                        let _ = tx.send(());
+                    }
+                }
+            })
+            .ok()
+            .and_then(|mut w| {
+                let mut watched = 0usize;
+                for dir in &dirs {
+                    if w.watch(dir, RecursiveMode::Recursive).is_ok() {
+                        watched += 1;
+                    }
+                }
+                if watched > 0 { Some(w) } else { None }
+            })
+        };
+
+        if let Some(_watcher) = watcher {
+            let debounce = Duration::from_secs(3);
+            let mut dirty = false;
+            let mut last_event = std::time::Instant::now();
+            while running.load(SeqCst) {
+                match rx.recv_timeout(Duration::from_secs(1)) {
+                    Ok(()) => {
+                        dirty = true;
+                        last_event = std::time::Instant::now();
+                        while rx.try_recv().is_ok() {
+                            last_event = std::time::Instant::now();
+                        }
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        if dirty && last_event.elapsed() >= debounce {
+                            dirty = false;
+                            upload_if_idle();
+                        }
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+            }
+            return;
+        }
+
+        // Fallback: no existing save dirs or OS watcher unavailable.
+        let mut synced = saves::stamp();
+        let mut seen = synced;
+        while running.load(SeqCst) {
+            std::thread::sleep(Duration::from_secs(3));
+            if !running.load(SeqCst) {
+                break;
+            }
+            let now = saves::stamp();
+            if now != synced && now == seen {
+                upload_if_idle();
                 synced = now;
             }
             seen = now;
