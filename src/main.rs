@@ -13,6 +13,7 @@ mod emulator;
 mod infrastructure;
 mod rom;
 mod discord;
+mod retroachievements;
 mod sync;
 mod input;
 mod ui;

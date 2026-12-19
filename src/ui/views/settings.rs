@@ -19,6 +19,7 @@ pub enum SettingsCategory {
     Emulators,
     Cloud,
     Discord,
+    RetroAchievements,
     Library,
     About,
 }
@@ -31,6 +32,7 @@ impl SettingsCategory {
             SettingsCategory::Emulators => "Emulators",
             SettingsCategory::Cloud => "Cloud Saves",
             SettingsCategory::Discord => "Discord",
+            SettingsCategory::RetroAchievements => "RetroAchievements",
             SettingsCategory::Library => "Library",
             SettingsCategory::About => "About",
         }
@@ -43,6 +45,7 @@ impl SettingsCategory {
             SettingsCategory::Emulators => "Paths and setup for PCSX2, PPSSPP, and Azahar.",
             SettingsCategory::Cloud => "Account sync with your self-hosted Nano server.",
             SettingsCategory::Discord => "Show what you are playing via Discord Rich Presence.",
+            SettingsCategory::RetroAchievements => "Track earned achievements using your Web API key.",
             SettingsCategory::Library => "Startup scanning, cover downloads, and metadata keys.",
             SettingsCategory::About => "App version, license, and in-app updates.",
         }
@@ -55,6 +58,7 @@ impl SettingsCategory {
             SettingsCategory::Emulators,
             SettingsCategory::Cloud,
             SettingsCategory::Discord,
+            SettingsCategory::RetroAchievements,
             SettingsCategory::Library,
             SettingsCategory::About,
         ]
@@ -83,6 +87,12 @@ pub enum SettingsAction {
     EditRawgKey,
     /// Type the TheGamesDB API key.
     EditGamesDbKey,
+    /// Toggle RetroAchievements progress lookup on or off.
+    ToggleRetroAchievements,
+    /// Type the RetroAchievements username.
+    EditRaUsername,
+    /// Type the RetroAchievements Web API key.
+    EditRaApiKey,
     /// Turn Discord Rich Presence on or off.
     ToggleDiscord,
     /// Check GitHub Releases for a newer Nano and install it if there is one.
@@ -131,6 +141,9 @@ pub struct SettingsState {
     /// The saved RAWG key (shown masked).
     pub rawg_key: String,
     pub tgdb_key: String,
+    pub ra_enabled: bool,
+    pub ra_username: String,
+    pub ra_api_key: String,
     pub status: String,
 }
 
@@ -167,6 +180,9 @@ impl SettingsState {
             discord_custom_id: config.discord.client_id.trim().to_string(),
             rawg_key: config.rawg.api_key.trim().to_string(),
             tgdb_key: config.thegamesdb.api_key.trim().to_string(),
+            ra_enabled: config.retroachievements.enabled,
+            ra_username: config.retroachievements.username.trim().to_string(),
+            ra_api_key: config.retroachievements.api_key.trim().to_string(),
             status: String::new(),
         }
     }
@@ -243,6 +259,20 @@ impl SettingsState {
                     value: if self.discord_custom_id.is_empty() { "Nano (built-in)".into() } else { self.discord_custom_id.clone() },
                 },
             ],
+            SettingsCategory::RetroAchievements => vec![
+                SettingsOption {
+                    label: "RetroAchievements".into(),
+                    value: if self.ra_enabled { "On" } else { "Off" }.into(),
+                },
+                SettingsOption {
+                    label: "RA username".into(),
+                    value: if self.ra_username.is_empty() { "Not set".into() } else { self.ra_username.clone() },
+                },
+                SettingsOption {
+                    label: "RA API key".into(),
+                    value: mask_key(&self.ra_api_key),
+                },
+            ],
             SettingsCategory::Library => vec![
                 SettingsOption { label: "TheGamesDB API key".into(), value: mask_key(&self.tgdb_key) },
                 SettingsOption { label: "RAWG API key".into(), value: mask_key(&self.rawg_key) },
@@ -292,6 +322,9 @@ impl SettingsState {
             "Custom application" => Some(SettingsAction::OpenDiscord),
             "RAWG API key" => Some(SettingsAction::EditRawgKey),
             "TheGamesDB API key" => Some(SettingsAction::EditGamesDbKey),
+            "RetroAchievements" => Some(SettingsAction::ToggleRetroAchievements),
+            "RA username" => Some(SettingsAction::EditRaUsername),
+            "RA API key" => Some(SettingsAction::EditRaApiKey),
             "Check for updates" => Some(SettingsAction::CheckForUpdates),
             _ => None,
         }

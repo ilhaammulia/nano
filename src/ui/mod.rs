@@ -93,6 +93,10 @@ pub(crate) enum KeyboardTarget {
     RawgKey,
     /// The TheGamesDB API key typed from Settings → Library.
     GamesDbKey,
+    /// RetroAchievements username typed from Settings → RetroAchievements.
+    RaUsername,
+    /// RetroAchievements Web API key typed from Settings → RetroAchievements.
+    RaApiKey,
 }
 
 /// What the keyboard is currently editing (view + field).
@@ -338,6 +342,8 @@ pub struct NanoShell {
     /// Text typed for the RAWG API key while its keyboard is open.
     rawg_key_draft: String,
     tgdb_key_draft: String,
+    ra_username_draft: String,
+    ra_key_draft: String,
     /// Cards per row, measured from the window width each frame.
     grid_cols: usize,
     /// Scroll handle for the horizontal home shelf.
@@ -535,6 +541,8 @@ impl NanoShell {
             rawg_picker: None,
             rawg_key_draft: String::new(),
             tgdb_key_draft: String::new(),
+            ra_username_draft: String::new(),
+            ra_key_draft: String::new(),
             grid_cols: 6,
             shelf_scroll: ScrollHandle::new(),
             home_scroll: ScrollHandle::new(),
@@ -1135,6 +1143,12 @@ impl NanoShell {
             KeyboardTarget::GamesDbKey => {
                 self.tgdb_key_draft.extend(text.chars().filter(|c| !c.is_whitespace() && !c.is_control()));
             }
+            KeyboardTarget::RaUsername => {
+                self.ra_username_draft.extend(text.chars().filter(|c| !c.is_whitespace() && !c.is_control()));
+            }
+            KeyboardTarget::RaApiKey => {
+                self.ra_key_draft.extend(text.chars().filter(|c| !c.is_whitespace() && !c.is_control()));
+            }
         }
     }
 
@@ -1163,6 +1177,12 @@ impl NanoShell {
             }
             KeyboardTarget::GamesDbKey => {
                 self.tgdb_key_draft.pop();
+            }
+            KeyboardTarget::RaUsername => {
+                self.ra_username_draft.pop();
+            }
+            KeyboardTarget::RaApiKey => {
+                self.ra_key_draft.pop();
             }
         }
     }
@@ -1376,6 +1396,36 @@ impl NanoShell {
                 self.tgdb_key_draft = self.cfg().thegamesdb.api_key;
                 self.keyboard_state = Some(KeyboardState::default());
                 self.keyboard_edit = Some(KeyboardEdit { target: KeyboardTarget::GamesDbKey, field: 0 });
+                cx.global::<AudioPlayer>().play_modal(true);
+                cx.notify();
+            }
+            SettingsAction::ToggleRetroAchievements => {
+                let on = !self.cfg().retroachievements.enabled;
+                let path = self.data_dir.join("nano.toml");
+                let _ = crate::application::SettingsUseCase::update_and_save(
+                    &self.config,
+                    &path,
+                    |cfg| cfg.retroachievements.enabled = on,
+                );
+                self.settings_state.ra_enabled = on;
+                self.settings_state.status = if on {
+                    "RetroAchievements enabled".into()
+                } else {
+                    "RetroAchievements turned off".into()
+                };
+                cx.notify();
+            }
+            SettingsAction::EditRaUsername => {
+                self.ra_username_draft = self.cfg().retroachievements.username;
+                self.keyboard_state = Some(KeyboardState::default());
+                self.keyboard_edit = Some(KeyboardEdit { target: KeyboardTarget::RaUsername, field: 0 });
+                cx.global::<AudioPlayer>().play_modal(true);
+                cx.notify();
+            }
+            SettingsAction::EditRaApiKey => {
+                self.ra_key_draft = self.cfg().retroachievements.api_key;
+                self.keyboard_state = Some(KeyboardState::default());
+                self.keyboard_edit = Some(KeyboardEdit { target: KeyboardTarget::RaApiKey, field: 0 });
                 cx.global::<AudioPlayer>().play_modal(true);
                 cx.notify();
             }
@@ -2079,6 +2129,42 @@ impl NanoShell {
                 self.scan_missing(cx);
             }
         }
+        cx.notify();
+    }
+
+    /// Save the RetroAchievements username typed in Settings → RetroAchievements.
+    fn save_ra_username(&mut self, cx: &mut Context<Self>) {
+        let username = std::mem::take(&mut self.ra_username_draft).trim().to_string();
+        let path = self.data_dir.join("nano.toml");
+        let _ = crate::application::SettingsUseCase::update_and_save(
+            &self.config,
+            &path,
+            |cfg| cfg.retroachievements.username = username.clone(),
+        );
+        self.settings_state.ra_username = username.clone();
+        self.settings_state.status = if username.is_empty() {
+            "RetroAchievements username cleared".into()
+        } else {
+            "RetroAchievements username saved".into()
+        };
+        cx.notify();
+    }
+
+    /// Save the RetroAchievements Web API key typed in Settings → RetroAchievements.
+    fn save_ra_key(&mut self, cx: &mut Context<Self>) {
+        let key = std::mem::take(&mut self.ra_key_draft).trim().to_string();
+        let path = self.data_dir.join("nano.toml");
+        let _ = crate::application::SettingsUseCase::update_and_save(
+            &self.config,
+            &path,
+            |cfg| cfg.retroachievements.api_key = key.clone(),
+        );
+        self.settings_state.ra_api_key = key.clone();
+        self.settings_state.status = if key.is_empty() {
+            "RetroAchievements API key removed".into()
+        } else {
+            "RetroAchievements API key saved".into()
+        };
         cx.notify();
     }
 
@@ -2844,6 +2930,14 @@ impl NanoShell {
                                     self.keyboard_edit.map(|e| e.target),
                                     Some(KeyboardTarget::GamesDbKey)
                                 );
+                                let was_ra_user = matches!(
+                                    self.keyboard_edit.map(|e| e.target),
+                                    Some(KeyboardTarget::RaUsername)
+                                );
+                                let was_ra_key = matches!(
+                                    self.keyboard_edit.map(|e| e.target),
+                                    Some(KeyboardTarget::RaApiKey)
+                                );
                                 self.keyboard_state = None;
                                 self.keyboard_edit = None;
                                 if was_key {
@@ -2851,6 +2945,12 @@ impl NanoShell {
                                 }
                                 if was_tgdb {
                                     self.save_tgdb_key(cx);
+                                }
+                                if was_ra_user {
+                                    self.save_ra_username(cx);
+                                }
+                                if was_ra_key {
+                                    self.save_ra_key(cx);
                                 }
                                 if was_rawg {
                                     if let Some(q) = self.rawg_picker.as_ref().map(|p| p.query.clone()) {
@@ -3364,6 +3464,16 @@ impl NanoShell {
                     }
                     "delete" if edit.target == KeyboardTarget::GamesDbKey => {
                         self.tgdb_key_draft.clear();
+                        cx.notify();
+                        return;
+                    }
+                    "delete" if edit.target == KeyboardTarget::RaUsername => {
+                        self.ra_username_draft.clear();
+                        cx.notify();
+                        return;
+                    }
+                    "delete" if edit.target == KeyboardTarget::RaApiKey => {
+                        self.ra_key_draft.clear();
                         cx.notify();
                         return;
                     }
@@ -3971,6 +4081,8 @@ impl Render for NanoShell {
                 Some(KeyboardTarget::DiscordId) => ("Discord Application ID", self.discord_state.id.clone()),
                 Some(KeyboardTarget::RawgKey) => ("RAWG API key", self.rawg_key_draft.clone()),
                 Some(KeyboardTarget::GamesDbKey) => ("TheGamesDB API key", self.tgdb_key_draft.clone()),
+                Some(KeyboardTarget::RaUsername) => ("RetroAchievements username", self.ra_username_draft.clone()),
+                Some(KeyboardTarget::RaApiKey) => ("RetroAchievements Web API key", self.ra_key_draft.clone()),
                 None => ("Type", kb.text.clone()),
             };
             root = root.child(keyboard_view(kb, title, &text, &c, cx));

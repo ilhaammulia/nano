@@ -20,6 +20,8 @@ pub struct NanoConfig {
     #[serde(default)]
     pub discord: DiscordConfig,
     #[serde(default)]
+    pub retroachievements: RetroAchievementsConfig,
+    #[serde(default)]
     pub ui_sounds: bool,
     /// Turn off tweens and pulsing animations (accessibility).
     #[serde(default)]
@@ -50,6 +52,7 @@ impl Default for NanoConfig {
             thegamesdb: GamesDbConfig::default(),
             cloud: CloudConfig::default(),
             discord: DiscordConfig::default(),
+            retroachievements: RetroAchievementsConfig::default(),
             ui_sounds: false,
             reduce_motion: false,
             large_text: false,
@@ -144,6 +147,24 @@ impl DiscordConfig {
         } else {
             custom.to_string()
         }
+    }
+}
+
+/// RetroAchievements Web API credentials (https://retroachievements.org/controlpanel.php).
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct RetroAchievementsConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub api_key: String,
+}
+
+impl RetroAchievementsConfig {
+    /// True when enabled and both username and Web API key are present.
+    pub fn is_configured(&self) -> bool {
+        self.enabled && !self.username.trim().is_empty() && !self.api_key.trim().is_empty()
     }
 }
 
