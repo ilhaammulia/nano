@@ -26,6 +26,8 @@ pub struct GameDetailProps {
     pub game: Game,
     /// Focused action row (0 = Play).
     pub focused: usize,
+    /// Optional RetroAchievements progress label (e.g. `"12 / 40 (30%)"`).
+    pub achievements: Option<String>,
     /// Window size, used to fit the art and buttons without scrolling.
     pub win_w: f32,
     pub win_h: f32,
@@ -327,7 +329,10 @@ pub fn game_detail_view(
                         .gap_10()
                         .child(stat("LAST PLAYED", last_played_text(game.last_played_at)))
                         .child(stat("PLAY TIME", playtime_text(game.playtime_seconds)))
-                        .child(stat("GAME SIZE", game_size)),
+                        .child(stat("GAME SIZE", game_size))
+                        .when_some(props.achievements.clone(), |d, label| {
+                            d.child(stat("ACHIEVEMENTS", label))
+                        }),
                 ),
         )
         .when(!facts.is_empty(), |d| {

@@ -344,6 +344,12 @@ pub struct NanoShell {
     tgdb_key_draft: String,
     ra_username_draft: String,
     ra_key_draft: String,
+    /// Cached RetroAchievements summary labels keyed by `game.id`.
+    ra_progress: std::collections::HashMap<String, Option<String>>,
+    /// Cached RetroAchievements game lists keyed by console ID (fetched once per session).
+    ra_lists: Arc<Mutex<std::collections::HashMap<u32, Vec<crate::retroachievements::RaGameEntry>>>>,
+    /// Latest background RetroAchievements fetch result: `(game_id, label)`.
+    ra_pending: Arc<Mutex<Option<(String, Option<String>)>>>,
     /// Cards per row, measured from the window width each frame.
     grid_cols: usize,
     /// Scroll handle for the horizontal home shelf.
@@ -543,6 +549,9 @@ impl NanoShell {
             tgdb_key_draft: String::new(),
             ra_username_draft: String::new(),
             ra_key_draft: String::new(),
+            ra_progress: std::collections::HashMap::new(),
+            ra_lists: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            ra_pending: Arc::new(Mutex::new(None)),
             grid_cols: 6,
             shelf_scroll: ScrollHandle::new(),
             home_scroll: ScrollHandle::new(),
@@ -787,10 +796,60 @@ impl NanoShell {
     /// Open the Game Hub for the given game: push GameHub onto the nav stack
     /// and remember the game so the view can render it.
     fn launch_game_hub(&mut self, game: Game, cx: &mut Context<Self>) {
+        self.fetch_ra_progress_if_needed(&game);
         self.current_game = Some(game);
         self.hub_focus = 0;
         self.nav.push(View::GameHub);
         cx.notify();
+    }
+
+    /// Fetch RetroAchievements progress once per game when enabled and configured.
+    fn fetch_ra_progress_if_needed(&mut self, game: &Game) {
+        let cfg = self.cfg().retroachievements;
+        if !cfg.is_configured() || self.ra_progress.contains_key(&game.id) {
+            return;
+        }
+        let Some(console_id) = crate::retroachievements::console_id_for_platform(&game.platform) else {
+            self.ra_progress.insert(game.id.clone(), None);
+            return;
+        };
+        // Mark as in-flight so repeated opens don't trigger duplicate requests.
+        self.ra_progress.insert(game.id.clone(), Some("Loading…".into()));
+        let game_id = game.id.clone();
+        let title = game.title.clone();
+        let lists = self.ra_lists.clone();
+        let out = self.ra_pending.clone();
+        let client = crate::retroachievements::RetroAchievementsClient::new(cfg.username, cfg.api_key);
+        thread::spawn(move || {
+            let rt = match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(rt) => rt,
+                Err(_) => return,
+            };
+            let label = rt.block_on(async move {
+                let cached_list = lists.lock().ok().and_then(|m| m.get(&console_id).cloned());
+                let entries = match cached_list {
+                    Some(v) => v,
+                    None => match client.fetch_game_list(console_id).await {
+                        Ok(v) => {
+                            if let Ok(mut m) = lists.lock() {
+                                m.insert(console_id, v.clone());
+                            }
+                            v
+                        }
+                        Err(_) => return None,
+                    },
+                };
+                let entry = crate::retroachievements::find_game_by_title(&entries, &title)?;
+                let progress = client.fetch_user_progress(entry.id).await.ok()?;
+                Some(progress.summary_label())
+            });
+            if let Ok(mut slot) = out.lock() {
+                *slot = Some((game_id, label));
+            }
+        });
     }
 
     /// Open the side panel with its slide-in animation.
@@ -1745,7 +1804,7 @@ impl NanoShell {
             || self.cloud_login_state.busy
             || self.pending_launch.is_some()
             || self.progress.lock().map(|p| p.active).unwrap_or(false)
-            || ["pcsx2", "ppsspp"].iter().any(|id| installer::state(id).is_busy())
+            || ["pcsx2", "ppsspp", "azahar"].iter().any(|id| installer::state(id).is_busy())
             || crate::updater::is_busy()
     }
 
@@ -1753,6 +1812,10 @@ impl NanoShell {
     /// Returns true when the screen needs a repaint.
     fn tick_background(&mut self, cx: &mut Context<Self>) -> bool {
         let mut changed = self.poll_background(cx);
+        if let Some((game_id, label)) = self.ra_pending.lock().ok().and_then(|mut slot| slot.take()) {
+            self.ra_progress.insert(game_id, label);
+            changed = true;
+        }
         // Auto-close expired notifications and screen status toasts even while idle.
         let now = std::time::Instant::now();
         let before = self.notifications.len();
@@ -3841,10 +3904,12 @@ impl Render for NanoShell {
             Some(View::Home) | Some(View::QuickMenu) => self.render_home(cx, &c),
             Some(View::GameHub) => {
                 if let Some(ref game) = self.current_game {
+                    let achievements = self.ra_progress.get(&game.id).and_then(|v| v.clone());
                     crate::ui::views::game_detail::game_detail_view(
                         &crate::ui::views::game_detail::GameDetailProps {
                             game: game.clone(),
                             focused: self.hub_focus,
+                            achievements,
                             win_w: self.win_w,
                             win_h: window.viewport_size().height.into(),
                         },
