@@ -338,15 +338,13 @@ pub fn game_detail_view(
         .when(!facts.is_empty(), |d| {
             d.child(
                 div()
-                    .px_5()
-                    .py_2()
-                    .rounded(px(10.))
-                    .bg(hex(&crate::ui::components::buttons::alpha(&c.bg_surface, "b0")))
-                    .border_1()
-                    .border_color(hex(&crate::ui::components::buttons::alpha(&c.line(), "66")))
-                    .text_size(gpui_kit::rems(18. / 16.))
-                    .text_color(hex(&c.text_muted))
-                    .child(SharedString::from(facts.join("  ·  "))),
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .children(facts.into_iter().map(|fact| {
+                        crate::ui::components::console::meta_chip(fact, c)
+                    })),
             )
         })
         .child(
@@ -400,7 +398,7 @@ pub fn game_detail_view(
                             .object_fit(ObjectFit::Cover),
                     )
                 })
-                .child(div().absolute().top_0().left_0().size_full().bg(hex(&crate::ui::components::buttons::alpha(&c.bg_base, "b8"))))
+                .child(div().absolute().top_0().left_0().size_full().bg(hex(&crate::ui::components::buttons::alpha(&c.bg_base, "88"))))
                 .child(
                     div()
                         .absolute()

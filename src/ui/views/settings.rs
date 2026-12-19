@@ -42,7 +42,7 @@ impl SettingsCategory {
         match self {
             SettingsCategory::Appearance => "Theme, UI sound effects, motion, and text size.",
             SettingsCategory::Controllers => "Vibration feedback and button layout options.",
-            SettingsCategory::Emulators => "Paths and setup for PCSX2, PPSSPP, and Azahar.",
+            SettingsCategory::Emulators => "Paths and setup for DuckStation, PCSX2, PPSSPP, Dolphin, and Azahar.",
             SettingsCategory::Cloud => "Account sync with your self-hosted Nano server.",
             SettingsCategory::Discord => "Show what you are playing via Discord Rich Presence.",
             SettingsCategory::RetroAchievements => "Track earned achievements using your Web API key.",

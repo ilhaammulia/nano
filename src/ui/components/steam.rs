@@ -80,16 +80,16 @@ pub fn hint(glyph: &str, text: &str, c: &Colors) -> Div {
     div()
         .flex()
         .items_center()
-        .gap_3()
+        .gap_2()
         .child(
             div()
-                .min_w(px(36.))
-                .h(px(36.))
-                .px_2()
-                .rounded(px(18.))
+                .min_w(px(28.))
+                .h(px(28.))
+                .px_1p5()
+                .rounded(px(14.))
                 .bg(hex(&c.text_primary))
                 .text_color(hex(&c.on_fill(&c.text_primary)))
-                .text_size(gpui_kit::rems(18. / 16.))
+                .text_size(gpui_kit::rems(13. / 16.))
                 .font_weight(FontWeight::BOLD)
                 .flex()
                 .items_center()
@@ -98,9 +98,9 @@ pub fn hint(glyph: &str, text: &str, c: &Colors) -> Div {
         )
         .child(
             div()
-                .text_size(gpui_kit::rems(18. / 16.))
+                .text_size(gpui_kit::rems(13. / 16.))
                 .font_weight(FontWeight::BOLD)
-                .text_color(hex(&c.text_primary))
+                .text_color(hex(&c.text_secondary))
                 .child(SharedString::from(text.to_uppercase())),
         )
 }
@@ -110,16 +110,16 @@ pub fn hint_compact(glyph: &str, text: &str, c: &Colors) -> Div {
     div()
         .flex()
         .items_center()
-        .gap_2()
+        .gap_1p5()
         .child(
             div()
-                .min_w(px(30.))
-                .h(px(30.))
-                .px_2()
-                .rounded(px(15.))
+                .min_w(px(24.))
+                .h(px(24.))
+                .px_1p5()
+                .rounded(px(12.))
                 .bg(hex(&c.text_primary))
                 .text_color(hex(&c.on_fill(&c.text_primary)))
-                .text_size(gpui_kit::rems(1.))
+                .text_size(gpui_kit::rems(12. / 16.))
                 .font_weight(FontWeight::BOLD)
                 .flex()
                 .items_center()
@@ -128,16 +128,16 @@ pub fn hint_compact(glyph: &str, text: &str, c: &Colors) -> Div {
         )
         .child(
             div()
-                .text_size(gpui_kit::rems(1.))
+                .text_size(gpui_kit::rems(12. / 16.))
                 .font_weight(FontWeight::BOLD)
-                .text_color(hex(&c.text_primary))
+                .text_color(hex(&c.text_secondary))
                 .child(SharedString::from(text.to_uppercase())),
         )
 }
 
 /// Compact hint row used on narrow windows and denser footers.
 pub fn hint_row_tight(hints: &[(&str, &str)], c: &Colors) -> impl IntoElement {
-    let mut row = div().flex().items_center().gap_4();
+    let mut row = div().flex().items_center().gap_3();
     for (glyph, text) in hints {
         row = row.child(hint_compact(glyph, text, c));
     }
@@ -146,7 +146,7 @@ pub fn hint_row_tight(hints: &[(&str, &str)], c: &Colors) -> impl IntoElement {
 
 /// Row of controller hints for the bottom of a screen.
 pub fn hint_row(hints: &[(&str, &str)], c: &Colors) -> impl IntoElement {
-    let mut row = div().flex().items_center().gap_8();
+    let mut row = div().flex().items_center().gap_5().pr_4();
     for (glyph, text) in hints {
         row = row.child(hint(glyph, text, c));
     }

@@ -422,7 +422,14 @@ pub fn quick_menu_view(
                         .flex_col()
                         .gap_3()
                         .child(status_line(&state.status, c))
-                        .child(hint_row(&[("A", "Select"), ("B", "Close")], c)),
+                        .child({
+                            let pad_type = crate::ui::components::glyphs::current_type(
+                                cx.global::<crate::input::gamepad::Gamepad>().state(),
+                            );
+                            let accept = crate::ui::components::glyphs::hint_key_glyph("A", pad_type);
+                            let back = crate::ui::components::glyphs::hint_key_glyph("B", pad_type);
+                            hint_row(&[(accept.as_str(), "Select"), (back.as_str(), "Close")], c)
+                        }),
                 ),
         )
 }

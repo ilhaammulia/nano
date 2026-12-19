@@ -186,7 +186,17 @@ pub fn emulators_view(
     let avail = (win_w - 64.0).max(320.0);
     let card_w = ((avail - gap * (cols as f32 - 1.0)) / cols as f32).clamp(260.0, 420.0);
 
-    let card_list: Vec<AnyElement> = cards()
+    let all_cards = cards();
+    let total_emus = all_cards.len();
+    let installed_emus = all_cards.iter().filter(|c| c.badge_kind == BadgeKind::Installed).count();
+    let summary = format!(
+        "{installed_emus} of {total_emus} emulators installed — select a card to install or manage"
+    );
+
+    let hover_bg = crate::ui::mix(&c.bg_elevated, &c.accent_primary, 0.14);
+    let hover_ring = crate::ui::components::buttons::alpha(&c.focus_ring, "66");
+
+    let card_list: Vec<AnyElement> = all_cards
         .into_iter()
         .enumerate()
         .map(|(i, card)| {
@@ -199,6 +209,8 @@ pub fn emulators_view(
                     (c.bg_elevated.clone(), c.text_secondary.clone())
                 }
             };
+            let hb = hover_bg.clone();
+            let hr = hover_ring.clone();
             div()
                 .id(("emu-card", i))
                 .w(px(card_w))
@@ -210,6 +222,8 @@ pub fn emulators_view(
                 .bg(hex(&if focused { c.bg_elevated.clone() } else { c.bg_surface.clone() }))
                 .border_color(hex(&if focused { c.focus_ring.clone() } else { c.line() }))
                 .border_3()
+                .when(focused, |d| d.shadow_lg())
+                .when(!focused, move |d| d.hover(move |st| st.bg(hex(&hb)).border_color(hex(&hr))))
                 .flex()
                 .flex_col()
                 .justify_between()
@@ -302,6 +316,12 @@ pub fn emulators_view(
         .flex_col()
         .gap_3()
         .w_full()
+        .child(
+            div()
+                .text_size(gpui_kit::rems(16. / 16.))
+                .text_color(hex(&c.text_secondary))
+                .child(summary),
+        )
         .child(
             div()
                 .id("emu-grid-scroll")
