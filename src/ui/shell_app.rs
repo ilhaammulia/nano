@@ -67,7 +67,7 @@ pub fn run() {
         let tgdb_key = config.lock().ok().map(|c| c.thegamesdb.api_key.clone()).unwrap_or_default();
         cx.set_global(RawgClient::new(rawg_cfg.api_key).with_thegamesdb(tgdb_key));
         cx.spawn(|cx: &mut AsyncApp| {
-            let app = (&*cx).clone();
+            let app = (*cx).clone();
             async move {
                 let mut gilrs = gilrs::Gilrs::new().ok();
                 let mut chord = false;
@@ -118,7 +118,7 @@ pub fn run() {
                         });
                     }
                     // No pad plugged in: only hot-plug needs noticing, so wake rarely.
-                    let pad_present = gilrs.as_ref().map_or(false, |g| g.gamepads().any(|(_, p)| p.is_connected()));
+                    let pad_present = gilrs.as_ref().is_some_and(|g| g.gamepads().any(|(_, p)| p.is_connected()));
                     let wait = if chord { 16 } else if pad_present { 25 } else { 250 };
                     app.background_executor().timer(Duration::from_millis(wait)).await;
                 }
@@ -131,8 +131,8 @@ pub fn run() {
             Some(d) => {
                 let b = d.bounds().size;
                 (
-                    (f32::from(b.width) * 0.92).min(1600.0).max(1000.0),
-                    (f32::from(b.height) * 0.92).min(900.0).max(640.0),
+                    (f32::from(b.width) * 0.92).clamp(1000.0, 1600.0),
+                    (f32::from(b.height) * 0.92).clamp(640.0, 900.0),
                 )
             }
             None => (1600.0, 900.0),

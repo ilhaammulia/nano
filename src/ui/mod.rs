@@ -131,6 +131,9 @@ pub(crate) struct KeyboardEdit {
     pub field: usize,
 }
 
+type LoginResultSlot = Arc<Mutex<Option<Result<(String, bool, String, String), String>>>>;
+type RaPendingSlot = Arc<Mutex<Option<(String, Option<String>)>>>;
+
 /// Filter applied to the library list.
 pub struct NanoShell {
     theme_engine: ThemeEngine,
@@ -153,7 +156,7 @@ pub struct NanoShell {
     saves_state: SavesState,
     cloud_login_state: CloudLoginState,
     /// Result of the sign-in request: (token, created, server, username) or an error text.
-    login_result: Arc<Mutex<Option<Result<(String, bool, String, String), String>>>>,
+    login_result: LoginResultSlot,
     /// Scroll position of the game grid.
     grid_scroll: ScrollHandle,
     /// Result message of a finished import / export, waiting to be shown.
@@ -212,7 +215,7 @@ pub struct NanoShell {
     /// Cached RetroAchievements game lists keyed by console ID (fetched once per session).
     ra_lists: Arc<Mutex<std::collections::HashMap<u32, Vec<crate::retroachievements::RaGameEntry>>>>,
     /// Latest background RetroAchievements fetch result: `(game_id, label)`.
-    ra_pending: Arc<Mutex<Option<(String, Option<String>)>>>,
+    ra_pending: RaPendingSlot,
     /// Cards per row, measured from the window width each frame.
     grid_cols: usize,
     /// Scroll handle for the horizontal home shelf.

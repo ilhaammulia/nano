@@ -145,7 +145,7 @@ pub fn toast_inner<Id: Into<gpui_kit::ElementId>>(
                             .overflow_hidden()
                             .text_ellipsis()
                             .text_color(hex(&c.text_primary))
-                            .text_size(gpui_kit::rems(16. / 16.))
+                            .text_size(gpui_kit::rems(1.0))
                             .font_weight(FontWeight::MEDIUM)
                             .child(SharedString::from(h)),
                     )

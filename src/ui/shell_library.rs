@@ -170,7 +170,7 @@ impl NanoShell {
                                     )
                                     .child(
                                         div()
-                                            .text_size(gpui_kit::rems(16. / 16.))
+                                            .text_size(gpui_kit::rems(1.0))
                                             .text_color(hex(&c.text_secondary))
                                             .child(SharedString::from(subtitle)),
                                     ),

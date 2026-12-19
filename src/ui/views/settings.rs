@@ -547,7 +547,7 @@ pub fn settings_view(
                             } else {
                                 c.line()
                             }))
-                            .text_size(gpui_kit::rems(16. / 16.))
+                            .text_size(gpui_kit::rems(1.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(hex(&if is_on || opt.label == "Theme" {
                                 c.bg_base.clone()

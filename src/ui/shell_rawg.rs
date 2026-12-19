@@ -167,8 +167,7 @@ impl NanoShell {
             .map(|p| p.query.clone())
             .unwrap_or_default();
         cx.global::<AudioPlayer>().play_modal(true);
-        let mut kb = KeyboardState::default();
-        kb.text = current_query;
+        let kb = KeyboardState { text: current_query, ..Default::default() };
         self.keyboard_state = Some(kb);
         self.keyboard_edit = Some(KeyboardEdit { target: KeyboardTarget::RawgQuery, field: 0 });
         cx.notify();

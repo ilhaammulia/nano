@@ -20,7 +20,7 @@ impl Render for NanoShell {
         self.grid_cols = (((width - 64. + 16.) / (180. * self.ui_scale + 16.)).floor() as usize).max(1);
         if self.nav.current() == Some(&View::Home) && !self.games.is_empty() {
             // Games first, then the two utility tiles (Library, Add games).
-            let n = (self.games.len() + 2) as usize;
+            let n = self.games.len() + 2;
             if self.home_focus.len() != n || self.home_focus.focused() >= n {
                 let items: Vec<FocusItem> = (0..n)
                     .map(|i| FocusItem {
