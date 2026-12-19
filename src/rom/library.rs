@@ -11,16 +11,22 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 /// Disc images Nano registers directly. A `.bin` is only registered when no cue sheet owns it.
-pub const DISC_EXTENSIONS: [&str; 11] = ["iso", "cso", "chd", "pbp", "cue", "bin", "3ds", "cci", "cxi", "cia", "3dsx"];
+pub const DISC_EXTENSIONS: [&str; 15] = [
+    "iso", "cso", "chd", "pbp", "cue", "bin", "3ds", "cci", "cxi", "cia", "3dsx", "rvz", "gcm", "gcz", "wbfs",
+];
 /// Nintendo 3DS game files (Azahar). They are single files, so no disc scan is needed.
 pub const N3DS_EXTENSIONS: [&str; 5] = ["3ds", "cci", "cxi", "cia", "3dsx"];
+/// Nintendo GameCube / Wii disc image formats (Dolphin).
+pub const GC_EXTENSIONS: [&str; 4] = ["rvz", "gcm", "gcz", "wbfs"];
 /// Archives whose disc images are unpacked and imported.
 pub const ARCHIVE_EXTENSIONS: [&str; 2] = ["zip", "7z"];
 /// Nano's own bundle format (a zip with manifest, ROM, saves and art).
 pub const BUNDLE_EXTENSIONS: [&str; 1] = ["nanopack"];
 /// Every file type the file picker offers and the importer accepts.
-pub const ROM_EXTENSIONS: [&str; 14] =
-    ["iso", "cso", "chd", "pbp", "cue", "bin", "3ds", "cci", "cxi", "cia", "3dsx", "zip", "7z", "nanopack"];
+pub const ROM_EXTENSIONS: [&str; 18] = [
+    "iso", "cso", "chd", "pbp", "cue", "bin", "3ds", "cci", "cxi", "cia", "3dsx", "rvz", "gcm", "gcz", "wbfs", "zip",
+    "7z", "nanopack",
+];
 
 /// What the progress panel shows while a long job runs. Shared between the worker thread
 /// and the UI, which polls it every frame.
@@ -195,8 +201,14 @@ fn title_from_path(path: &Path) -> String {
 fn guess_platform(path: &Path) -> &'static str {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let hint = path.to_string_lossy().to_ascii_lowercase();
+    if GC_EXTENSIONS.iter().any(|x| *x == ext) || hint.contains("gamecube") || hint.contains("dolphin") {
+        return "GC";
+    }
     if ext == "cso" || ext == "pbp" || hint.contains("psp") {
         return "PSP";
+    }
+    if hint.contains("ps1") || hint.contains("psx") || hint.contains("playstation 1") || hint.contains("duckstation") {
+        return "PS1";
     }
     if hint.contains("ps2") || hint.contains("playstation 2") {
         return "PS2";
@@ -293,10 +305,12 @@ fn import_disc(file: &Path, conn: &rusqlite::Connection, data_dir: &Path, report
         return;
     }
     let is_3ds = has_ext(file, &N3DS_EXTENSIONS);
-    let identified = if is_3ds { None } else { identify_disc(file) };
+    let is_gc = has_ext(file, &GC_EXTENSIONS);
+    let identified = if is_3ds || is_gc { None } else { identify_disc(file) };
     let (serial, platform) = match identified {
         Some((serial, platform)) => (Some(serial), platform),
         None if is_3ds => (None, "3DS"),
+        None if is_gc => (None, "GC"),
         None => {
             let serial = serial_from_filename(file);
             let platform = match serial.as_deref() {
@@ -341,6 +355,8 @@ fn import_disc(file: &Path, conn: &rusqlite::Connection, data_dir: &Path, report
     let emulator_id = match platform {
         "PSP" => "ppsspp",
         "3DS" => "azahar",
+        "PS1" => "duckstation",
+        "GC" => "dolphin",
         _ => "pcsx2",
     };
     let game = Game {

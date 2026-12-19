@@ -215,10 +215,18 @@ impl SettingsState {
                 let azahar = crate::emulator::installer::installed_exe("azahar")
                     .map(|p| p.display().to_string())
                     .unwrap_or_else(|| "Not set".into());
+                let duckstation = crate::emulator::installer::installed_exe("duckstation")
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| "PATH or not installed".into());
+                let dolphin = crate::emulator::installer::installed_exe("dolphin")
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| "PATH or not installed".into());
                 vec![
                     SettingsOption { label: "PCSX2 path".into(), value: pcsx2 },
                     SettingsOption { label: "PPSSPP path".into(), value: ppsspp },
                     SettingsOption { label: "Azahar path".into(), value: azahar },
+                    SettingsOption { label: "DuckStation path".into(), value: duckstation },
+                    SettingsOption { label: "Dolphin path".into(), value: dolphin },
                 ]
             }
             SettingsCategory::Cloud => {
@@ -570,6 +578,8 @@ pub fn settings_view(
                 "PCSX2 path" => Some("pcsx2"),
                 "PPSSPP path" => Some("ppsspp"),
                 "Azahar path" => Some("azahar"),
+                "DuckStation path" => Some("duckstation"),
+                "Dolphin path" => Some("dolphin"),
                 _ => None,
             };
             match emu {

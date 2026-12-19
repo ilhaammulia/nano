@@ -113,7 +113,9 @@ pub(crate) enum LibraryFilter {
     #[default]
     All,
     PlayStation2,
+    PlayStation1,
     PSP,
+    GameCube,
     Nintendo3DS,
     Favorites,
     RecentlyPlayed,
@@ -139,8 +141,8 @@ pub(crate) struct LibraryState {
     pub games: Vec<Game>,
     /// Title search typed with the on-screen keyboard (empty = no search).
     pub query: String,
-    /// Games per filter, in tab order: All, PS2, PSP, 3DS, Favorites, Recently Played.
-    pub counts: [usize; 6],
+    /// Games per filter, in tab order: All, PS2, PS1, PSP, GC, 3DS, Favorites, Recently Played.
+    pub counts: [usize; 8],
 }
 
 impl LibraryState {
@@ -150,7 +152,9 @@ impl LibraryState {
         self.counts = [
             all.len(),
             all.iter().filter(|g| g.platform == "PS2").count(),
+            all.iter().filter(|g| g.platform == "PS1").count(),
             all.iter().filter(|g| g.platform == "PSP").count(),
+            all.iter().filter(|g| g.platform == "GC").count(),
             all.iter().filter(|g| g.platform == "3DS").count(),
             all.iter().filter(|g| g.is_favorite).count(),
             all.iter().filter(|g| g.last_played_at.is_some()).count(),
@@ -161,7 +165,9 @@ impl LibraryState {
         }
         match self.filter {
             LibraryFilter::PlayStation2 => out.retain(|g| g.platform == "PS2"),
+            LibraryFilter::PlayStation1 => out.retain(|g| g.platform == "PS1"),
             LibraryFilter::PSP => out.retain(|g| g.platform == "PSP"),
+            LibraryFilter::GameCube => out.retain(|g| g.platform == "GC"),
             LibraryFilter::Nintendo3DS => out.retain(|g| g.platform == "3DS"),
             LibraryFilter::Favorites => out.retain(|g| g.is_favorite),
             LibraryFilter::RecentlyPlayed => {
@@ -211,10 +217,12 @@ impl LibraryState {
         match self.filter {
             LibraryFilter::All => 0,
             LibraryFilter::PlayStation2 => 1,
-            LibraryFilter::PSP => 2,
-            LibraryFilter::Nintendo3DS => 3,
-            LibraryFilter::Favorites => 4,
-            LibraryFilter::RecentlyPlayed => 5,
+            LibraryFilter::PlayStation1 => 2,
+            LibraryFilter::PSP => 3,
+            LibraryFilter::GameCube => 4,
+            LibraryFilter::Nintendo3DS => 5,
+            LibraryFilter::Favorites => 6,
+            LibraryFilter::RecentlyPlayed => 7,
         }
     }
 
@@ -223,11 +231,13 @@ impl LibraryState {
         self.filter = [
             LibraryFilter::All,
             LibraryFilter::PlayStation2,
+            LibraryFilter::PlayStation1,
             LibraryFilter::PSP,
+            LibraryFilter::GameCube,
             LibraryFilter::Nintendo3DS,
             LibraryFilter::Favorites,
             LibraryFilter::RecentlyPlayed,
-        ][index % 6];
+        ][index % 8];
         self.focused = 0;
     }
 
@@ -235,8 +245,10 @@ impl LibraryState {
     pub fn next_filter(&mut self) {
         self.filter = match self.filter {
             LibraryFilter::All => LibraryFilter::PlayStation2,
-            LibraryFilter::PlayStation2 => LibraryFilter::PSP,
-            LibraryFilter::PSP => LibraryFilter::Nintendo3DS,
+            LibraryFilter::PlayStation2 => LibraryFilter::PlayStation1,
+            LibraryFilter::PlayStation1 => LibraryFilter::PSP,
+            LibraryFilter::PSP => LibraryFilter::GameCube,
+            LibraryFilter::GameCube => LibraryFilter::Nintendo3DS,
             LibraryFilter::Nintendo3DS => LibraryFilter::Favorites,
             LibraryFilter::Favorites => LibraryFilter::RecentlyPlayed,
             LibraryFilter::RecentlyPlayed => LibraryFilter::All,
@@ -1804,7 +1816,9 @@ impl NanoShell {
             || self.cloud_login_state.busy
             || self.pending_launch.is_some()
             || self.progress.lock().map(|p| p.active).unwrap_or(false)
-            || ["pcsx2", "ppsspp", "azahar"].iter().any(|id| installer::state(id).is_busy())
+            || ["pcsx2", "ppsspp", "azahar", "duckstation", "dolphin"]
+                .iter()
+                .any(|id| installer::state(id).is_busy())
             || crate::updater::is_busy()
     }
 
@@ -4240,7 +4254,9 @@ impl NanoShell {
             .map(|p| p.game.platform.to_ascii_lowercase())
             .and_then(|plat| match plat.as_str() {
                 "ps2" => Some(8),
+                "ps1" | "psx" => Some(10),
                 "psp" => Some(38),
+                "gc" | "gamecube" => Some(2),
                 "3ds" => Some(37),
                 _ => None,
             });
@@ -5421,7 +5437,7 @@ impl NanoShell {
         };
 
         // Filter chips, left aligned under the page title.
-        let labels = ["All Games", "PS2", "PSP", "3DS", "Favorites", "Recently Played"];
+        let labels = ["All Games", "PS2", "PS1", "PSP", "GC", "3DS", "Favorites", "Recently Played"];
         let mut tabs = div().flex().flex_wrap().items_center().gap_2();
         for (i, label) in labels.iter().enumerate() {
             tabs = tabs.child(

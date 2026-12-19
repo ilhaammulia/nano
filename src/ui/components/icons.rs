@@ -75,6 +75,8 @@ pub fn emulator_icon(id_or_platform: &str) -> Icon {
     match id_or_platform.to_lowercase().as_str() {
         "ppsspp" | "psp" => Icon::Handheld,
         "pcsx2" | "ps2" => Icon::Console,
+        "duckstation" | "ps1" | "psx" => Icon::Console,
+        "dolphin" | "gc" | "gamecube" => Icon::Console,
         "azahar" | "citra" | "3ds" => Icon::Handheld,
         _ => Icon::Gamepad,
     }
