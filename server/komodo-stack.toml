@@ -1,0 +1,47 @@
+# Komodo stack definition for the Nano cloud save server.
+#
+# Komodo manages Docker Compose files. This TOML tells Komodo which compose file to
+# deploy, on which server, with what environment variables.
+#
+# Create this file in your infra repo (e.g. hosts/<your-server>/nano-server/stack.toml)
+# and register it with Komodo through the UI or a Resource Sync.
+
+[[stack]]
+name = "nano-server"
+
+[stack.config]
+# The Komodo server name (as shown in Komodo's UI) where this stack runs.
+server = "homelab"
+
+# Directory on the server that contains compose.yaml. Must be an absolute path.
+# Komodo runs `docker compose` from here.
+run_directory = "/opt/homelab/stacks/nano-server"
+
+# Compose files to deploy (relative to run_directory).
+file_paths = ["compose.yaml"]
+
+# Override the compose project name. Defaults to the Stack name.
+project_name = "nano-server"
+
+# Environment variables written to a .env file and passed to `docker compose --env-file`.
+# NANO_SIGNUP=off stops new accounts once everyone has one.
+environment = """
+NANO_DATA=/data
+NANO_BIND=0.0.0.0:8787
+# NANO_SIGNUP=off
+"""
+
+# Don't auto-pull on every deploy; the image is built locally and tagged `nano-server:latest`.
+auto_pull = false
+
+# Show "update available" in Komodo when the image changes.
+poll_for_updates = true
+
+# Don't auto-redeploy; you control when a new image goes out.
+auto_update = false
+
+# Recreate the container only when the config actually changes.
+force_recreate = false
+
+# Send alerts when the stack state changes.
+send_alerts = true
