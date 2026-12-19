@@ -200,24 +200,38 @@ impl NanoShell {
         if !covers.is_empty() {
             thread::spawn(move || crate::rom::thumbs::backfill(covers));
         }
-        // Background results are checked 5 times a second while idle, or 60 while something animates.
+        // Background results are checked 60x/s while animating, 5x/s while active, and ~1.6x/s while idle.
         cx.spawn(move |this: WeakEntity<NanoShell>, cx: &mut AsyncApp| {
             let mut app = (&*cx).clone();
             async move {
+                let mut wait_ms = 200u64;
                 let mut was_animating = false;
                 loop {
-                    let wait = if was_animating { 16 } else { 200 };
-                    app.background_executor().timer(Duration::from_millis(wait)).await;
+                    app.background_executor().timer(Duration::from_millis(wait_ms)).await;
                     let step = this.update(&mut app, |this, cx| {
                         let changed = this.tick_background(cx);
                         let animating = this.is_animating();
+                        let active = this.is_busy()
+                            || this.launch_handle.is_some()
+                            || !this.notifications.is_empty()
+                            || this.notice_is_fresh()
+                            || this.page_status_fresh();
                         if changed || animating || was_animating {
                             cx.notify();
                         }
-                        animating
+                        (animating, active)
                     });
                     match step {
-                        Ok(a) => was_animating = a,
+                        Ok((animating, active)) => {
+                            was_animating = animating;
+                            wait_ms = if animating {
+                                16
+                            } else if active {
+                                200
+                            } else {
+                                600
+                            };
+                        }
                         Err(_) => break,
                     }
                 }

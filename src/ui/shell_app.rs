@@ -119,7 +119,7 @@ pub fn run() {
                     }
                     // No pad plugged in: only hot-plug needs noticing, so wake rarely.
                     let pad_present = gilrs.as_ref().is_some_and(|g| g.gamepads().any(|(_, p)| p.is_connected()));
-                    let wait = if chord { 16 } else if pad_present { 25 } else { 250 };
+                    let wait = if chord { 16 } else if pad_present { 25 } else { 500 };
                     app.background_executor().timer(Duration::from_millis(wait)).await;
                 }
             }
