@@ -5,4 +5,6 @@ pub mod game_detail;
 pub mod quick_menu;
 pub mod rom_manager;
 pub mod saves;
+mod saves_cards;
 pub mod settings;
+mod settings_render;
