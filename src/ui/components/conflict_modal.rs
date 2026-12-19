@@ -3,10 +3,11 @@
 
 use crate::core::models::SyncStatus;
 use crate::ui::components::buttons::{hex, nano_button};
+use crate::ui::NanoShell;
 use gpui_kit::component::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
 use gpui_kit::component::label::Label;
 use gpui_kit::prelude::*;
-use gpui_kit::{div, px, App, SharedString};
+use gpui_kit::{div, px, Context, SharedString};
 
 /// Outcome of the conflict modal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,16 +24,24 @@ pub struct ConflictModalProps {
     pub cloud_status: SyncStatus,
     pub local_updated: Option<i64>,
     pub cloud_updated: Option<i64>,
+    pub cloud_device: Option<String>,
+    /// Remaining conflict count (including this one).
+    pub remaining: usize,
+    /// Focused button: 0 = Later, 1 = Use Cloud, 2 = Use Local.
+    pub focused: usize,
 }
 
-/// Render the conflict modal as a centered overlay panel.
+/// Render the conflict modal as a centered interactive overlay panel.
 pub fn conflict_modal(
     props: &ConflictModalProps,
     c: &crate::ui::theme::SemanticColorTokens,
-    cx: &App,
+    cx: &mut Context<NanoShell>,
 ) -> impl IntoElement {
     let local_label = format!("Local — {:?}", props.local_status);
-    let cloud_label = format!("Cloud — {:?}", props.cloud_status);
+    let cloud_label = match props.cloud_device.as_deref().filter(|d| !d.is_empty()) {
+        Some(dev) => format!("Cloud ({dev}) — {:?}", props.cloud_status),
+        None => format!("Cloud — {:?}", props.cloud_status),
+    };
 
     let local_time = props
         .local_updated
@@ -42,9 +51,15 @@ pub fn conflict_modal(
         .cloud_updated
         .map(format_time)
         .unwrap_or_else(|| "—".to_string());
+    let subtitle = if props.remaining > 1 {
+        format!("Save: {} ({} remaining)", props.game_id, props.remaining)
+    } else {
+        format!("Save: {}", props.game_id)
+    };
 
     div()
         .id("conflict-modal")
+        .occlude()
         .size_full()
         .absolute()
         .top_0()
@@ -55,11 +70,11 @@ pub fn conflict_modal(
         .justify_center()
         .child(
             div()
-                .w(px(420.))
+                .w(px(500.))
                 .bg(hex(&c.bg_elevated))
                 .rounded(px(10.))
                 .border_2()
-                .border_color(hex(&c.focus_ring))
+                .border_color(hex("#E5A93C"))
                 .flex()
                 .flex_col()
                 .gap_4()
@@ -72,7 +87,7 @@ pub fn conflict_modal(
                                 .text_color(hex(&c.text_primary))
                                 .child("Save conflict detected"),
                         )
-                        .child(DialogDescription::new().child(format!("Game: {}", props.game_id))),
+                        .child(DialogDescription::new().child(subtitle)),
                 )
                 .child(
                     div()
@@ -82,11 +97,33 @@ pub fn conflict_modal(
                         .child(side_panel("Cloud", &cloud_label, &cloud_time, c)),
                 )
                 .child(
+                    Label::new(
+                        "Both copies changed since the last sync. Using Cloud backs up your local copy first.",
+                    )
+                    .text_xs()
+                    .text_color(hex(&c.text_muted)),
+                )
+                .child(
                     DialogFooter::new()
                         .gap_3()
-                        .child(nano_button("conflict-cancel", "Cancel", false, c, cx))
-                        .child(nano_button("conflict-cloud", "Use Cloud", false, c, cx))
-                        .child(nano_button("conflict-local", "Use Local", true, c, cx)),
+                        .child(
+                            nano_button("conflict-cancel", "Later", props.focused == 0, c, cx)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.resolve_active_conflict(ConflictResolution::Cancel, cx);
+                                })),
+                        )
+                        .child(
+                            nano_button("conflict-cloud", "Use Cloud", props.focused == 1, c, cx)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.resolve_active_conflict(ConflictResolution::UseCloud, cx);
+                                })),
+                        )
+                        .child(
+                            nano_button("conflict-local", "Use Local", props.focused == 2, c, cx)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.resolve_active_conflict(ConflictResolution::UseLocal, cx);
+                                })),
+                        ),
                 ),
         )
 }

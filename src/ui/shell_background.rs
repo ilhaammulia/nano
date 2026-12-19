@@ -231,6 +231,21 @@ impl NanoShell {
             changed = true;
             self.finish_cloud_login(result, cx);
         }
+        let new_conflicts: Vec<crate::sync::cloud::SaveConflict> = self
+            .sync_conflicts
+            .lock()
+            .ok()
+            .map(|mut q| std::mem::take(&mut *q))
+            .unwrap_or_default();
+        if !new_conflicts.is_empty() {
+            changed = true;
+            let count = new_conflicts.len();
+            self.active_conflicts.extend(new_conflicts);
+            self.conflict_focus = 2;
+            self.announce(&format!(
+                "Save conflict: {count} save(s) changed on two devices. Choose which copy to keep."
+            ));
+        }
         let synced = self.sync_result.lock().ok().and_then(|mut s| s.take());
         if let Some(text) = synced {
             changed = true;
@@ -245,8 +260,10 @@ impl NanoShell {
                 self.saves_state.status = text;
                 self.refresh_saves();
             }
-            if let Some(game) = self.pending_launch.take() {
-                self.launch_game(game);
+            if self.active_conflicts.is_empty() {
+                if let Some(game) = self.pending_launch.take() {
+                    self.launch_game(game);
+                }
             }
         }
         let report = self.add_report.lock().ok().and_then(|mut s| s.take());

@@ -28,6 +28,7 @@ impl NanoShell {
         }
         self.pending_launch = launch;
         let slot = self.sync_result.clone();
+        let conflicts_slot = self.sync_conflicts.clone();
         let flag = self.syncing.clone();
         let data_dir = self.data_dir.clone();
         thread::spawn(move || {
@@ -40,7 +41,14 @@ impl NanoShell {
                 thread::sleep(std::time::Duration::from_millis(300));
             }
             let text = match crate::application::CloudSyncUseCase::sync_all(&cfg, &data_dir, false) {
-                Ok(report) => report.summary(),
+                Ok(report) => {
+                    if !report.conflicts.is_empty() {
+                        if let Ok(mut q) = conflicts_slot.lock() {
+                            q.extend(report.conflicts.iter().cloned());
+                        }
+                    }
+                    report.summary()
+                }
                 Err(e) => format!("Cloud sync failed: {e}"),
             };
             if let Ok(mut s) = slot.lock() {
@@ -48,6 +56,58 @@ impl NanoShell {
             }
             flag.store(false, std::sync::atomic::Ordering::SeqCst);
         });
+    }
+
+    /// Resolve the frontmost save conflict using the user's choice.
+    pub(crate) fn resolve_active_conflict(
+        &mut self,
+        choice: components::ConflictResolution,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_conflicts.is_empty() {
+            return;
+        }
+        let conflict = self.active_conflicts.remove(0);
+        self.conflict_focus = 2;
+
+        match choice {
+            components::ConflictResolution::Cancel => {
+                self.announce(&format!(
+                    "Skipped conflict for {} (both copies kept unchanged)",
+                    conflict.key
+                ));
+                if self.active_conflicts.is_empty() {
+                    if let Some(game) = self.pending_launch.take() {
+                        self.launch_game(game);
+                    }
+                }
+            }
+            components::ConflictResolution::UseLocal
+            | components::ConflictResolution::UseCloud => {
+                let use_local = choice == components::ConflictResolution::UseLocal;
+                let cfg = self.cloud_cfg();
+                let data_dir = self.data_dir.clone();
+                let slot = self.sync_result.clone();
+                let flag = self.syncing.clone();
+                self.notice = format!("Resolving conflict for {}…", conflict.key);
+                thread::spawn(move || {
+                    while flag.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                        thread::sleep(std::time::Duration::from_millis(200));
+                    }
+                    let text = match crate::application::CloudSyncUseCase::resolve_conflict(
+                        &cfg, &data_dir, &conflict, use_local,
+                    ) {
+                        Ok(msg) => msg,
+                        Err(e) => format!("Conflict resolution failed: {e}"),
+                    };
+                    if let Ok(mut s) = slot.lock() {
+                        *s = Some(text);
+                    }
+                    flag.store(false, std::sync::atomic::Ordering::SeqCst);
+                });
+            }
+        }
+        cx.notify();
     }
 
     /// Keep the Settings panel and the Quick Access cloud line in step with the stored

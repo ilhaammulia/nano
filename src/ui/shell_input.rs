@@ -32,6 +32,28 @@ impl NanoShell {
             cx.notify();
             return;
         }
+        if !self.active_conflicts.is_empty() {
+            match key {
+                "left" => self.conflict_focus = self.conflict_focus.saturating_sub(1),
+                "right" => self.conflict_focus = (self.conflict_focus + 1).min(2),
+                "escape" | "menu" => {
+                    self.resolve_active_conflict(components::ConflictResolution::Cancel, cx);
+                    return;
+                }
+                "enter" => {
+                    let choice = match self.conflict_focus {
+                        0 => components::ConflictResolution::Cancel,
+                        1 => components::ConflictResolution::UseCloud,
+                        _ => components::ConflictResolution::UseLocal,
+                    };
+                    self.resolve_active_conflict(choice, cx);
+                    return;
+                }
+                _ => return,
+            }
+            cx.notify();
+            return;
+        }
         if self.keyboard_state.is_some() {
             if self.handle_osk_key(key, cx) {
                 cx.notify();

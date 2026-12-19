@@ -235,6 +235,15 @@ impl CloudSyncUseCase {
         cloud::sync_all(cfg, data_dir, quiet)
     }
 
+    pub fn resolve_conflict(
+        cfg: &CloudCfg,
+        data_dir: &Path,
+        conflict: &cloud::SaveConflict,
+        use_local: bool,
+    ) -> Result<String, String> {
+        cloud::resolve_conflict(cfg, data_dir, conflict, use_local)
+    }
+
     pub fn watch(
         cfg: CloudCfg,
         data_dir: PathBuf,

@@ -48,7 +48,7 @@ pub fn infer_kind(text: &str) -> NotificationKind {
         || s.contains("problem")
     {
         NotificationKind::Error
-    } else if s.contains("warn") || s.contains("missing") || s.contains("not found") {
+    } else if s.contains("warn") || s.contains("missing") || s.contains("not found") || s.contains("conflict") || s.contains("two devices") {
         NotificationKind::Warning
     } else if s.starts_with("opened ")
         || s.starts_with("backed up")

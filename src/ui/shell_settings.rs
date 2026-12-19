@@ -405,7 +405,7 @@ impl NanoShell {
         let lower = text.to_lowercase();
         let kind = if lower.contains("could not") || lower.contains("failed") || lower.contains("error") {
             components::NotificationKind::Error
-        } else if lower.contains("warn") || lower.contains("not installed") {
+        } else if lower.contains("warn") || lower.contains("not installed") || lower.contains("conflict") || lower.contains("two devices") {
             components::NotificationKind::Warning
         } else {
             components::NotificationKind::Info

@@ -163,6 +163,12 @@ pub struct NanoShell {
     job_result: Arc<Mutex<Option<String>>>,
     /// Message from a finished cloud sync, picked up by `poll_background`.
     sync_result: Arc<Mutex<Option<String>>>,
+    /// Save conflicts reported by the background sync worker, waiting for the UI thread.
+    sync_conflicts: Arc<Mutex<Vec<crate::sync::cloud::SaveConflict>>>,
+    /// Save conflicts currently waiting for the user to pick Local, Cloud, or Later.
+    active_conflicts: Vec<crate::sync::cloud::SaveConflict>,
+    /// Focused button inside the conflict modal (0 = Later, 1 = Use Cloud, 2 = Use Local).
+    conflict_focus: usize,
     syncing: Arc<std::sync::atomic::AtomicBool>,
     /// Unix timestamp of the most recent completed cloud sync.
     last_sync_at: Option<i64>,

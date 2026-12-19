@@ -36,7 +36,21 @@ struct Remote {
     hash: String,
     modified: u64,
     #[serde(default)]
+    device: String,
+    #[serde(default)]
     dir: bool,
+}
+
+/// A save that changed both locally and on the server since the last sync.
+#[derive(Debug, Clone)]
+pub struct SaveConflict {
+    pub key: String,
+    pub local_path: PathBuf,
+    pub is_dir: bool,
+    pub local_modified: Option<i64>,
+    pub cloud_modified: Option<i64>,
+    pub cloud_hash: String,
+    pub cloud_device: String,
 }
 
 #[derive(Debug, Default)]
@@ -44,6 +58,7 @@ pub struct SyncReport {
     pub uploaded: Vec<String>,
     pub downloaded: Vec<String>,
     pub kept_both: Vec<String>,
+    pub conflicts: Vec<SaveConflict>,
     pub problems: Vec<String>,
 }
 
@@ -56,13 +71,23 @@ impl SyncReport {
         if !self.downloaded.is_empty() {
             parts.push(format!("{} downloaded", self.downloaded.len()));
         }
+        if !self.conflicts.is_empty() {
+            parts.push(format!(
+                "{} conflict(s) need your choice",
+                self.conflicts.len()
+            ));
+        }
         if !self.kept_both.is_empty() {
             parts.push(format!(
                 "{} changed on two devices (newest kept, the other is in backups)",
                 self.kept_both.len()
             ));
         }
-        let mut text = if parts.is_empty() { "Saves are up to date".to_string() } else { format!("Saves synced: {}", parts.join(", ")) };
+        let mut text = if parts.is_empty() {
+            "Saves are up to date".to_string()
+        } else {
+            format!("Saves synced: {}", parts.join(", "))
+        };
         if let Some(p) = self.problems.first() {
             text.push_str(&format!("  |  {} problem(s): {p}", self.problems.len()));
         }
@@ -433,21 +458,28 @@ async fn sync_async(cfg: &CloudCfg, data_dir: &Path, push_only: bool) -> Result<
         let r_hash = rem.map(|r| r.hash.as_str());
         let base = state.get(key).map(String::as_str);
 
-        let mut act = decide(l_hash, r_hash, base);
+        let act = decide(l_hash, r_hash, base);
         // Mid-game: never write into files the emulator has open, and never push over a
         // newer copy from another device. The full sync after the game handles those.
         if push_only && matches!(act, Act::Download | Act::Conflict) {
             continue;
         }
         if act == Act::Conflict {
-            let local_time = item
-                .and_then(|i| saves::newest(&i.path))
-                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
-            let remote_wins = rem.map(|r| r.modified).unwrap_or(0) > local_time;
-            act = if remote_wins { Act::Download } else { Act::Upload };
-            report.kept_both.push(key.clone());
+            if let (Some(local_item), Some(remote_item)) = (item, rem) {
+                let local_modified = saves::newest(&local_item.path)
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs() as i64);
+                report.conflicts.push(SaveConflict {
+                    key: key.clone(),
+                    local_path: local_item.path.clone(),
+                    is_dir: local_item.is_dir,
+                    local_modified,
+                    cloud_modified: Some(remote_item.modified as i64),
+                    cloud_hash: remote_item.hash.clone(),
+                    cloud_device: remote_item.device.clone(),
+                });
+            }
+            continue;
         }
 
         match act {
@@ -508,6 +540,82 @@ async fn sync_async(cfg: &CloudCfg, data_dir: &Path, push_only: bool) -> Result<
     }
     save_state(data_dir, &state);
     Ok(report)
+}
+
+/// Apply the user's choice for a conflicted save (`use_local = true` uploads local over cloud;
+/// `false` backs up local and downloads cloud).
+pub fn resolve_conflict(
+    cfg: &CloudCfg,
+    data_dir: &Path,
+    conflict: &SaveConflict,
+    use_local: bool,
+) -> Result<String, String> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    rt.block_on(resolve_conflict_async(cfg, data_dir, conflict, use_local))
+}
+
+async fn resolve_conflict_async(
+    cfg: &CloudCfg,
+    data_dir: &Path,
+    conflict: &SaveConflict,
+    use_local: bool,
+) -> Result<String, String> {
+    let http = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(180))
+        .user_agent("Nano-Launcher")
+        .build()
+        .map_err(|e| e.to_string())?;
+    let api = Api {
+        http,
+        cfg: cfg.clone(),
+    };
+    let mut state = load_state(data_dir);
+    let backups = data_dir.join("backups");
+
+    if use_local {
+        let item = SaveItem {
+            kind: "",
+            name: String::new(),
+            path: conflict.local_path.clone(),
+            is_dir: conflict.is_dir,
+            game_id: None,
+        };
+        let (bytes, hash) = pack(&item).map_err(|e| e.to_string())?;
+        api.upload(
+            &conflict.key,
+            bytes,
+            &hash,
+            Some(&conflict.cloud_hash),
+            conflict.is_dir,
+        )
+        .await?;
+        state.insert(conflict.key.clone(), hash);
+        save_state(data_dir, &state);
+        Ok(format!(
+            "Conflict resolved: kept local save for {}",
+            conflict.key
+        ))
+    } else {
+        let bytes = api.download(&conflict.key).await?;
+        if hex(&Sha256::digest(&bytes)) != conflict.cloud_hash {
+            return Err(format!("{}: download was damaged", conflict.key));
+        }
+        if conflict.local_path.exists() {
+            saves::backup(&conflict.local_path, &backups)
+                .map_err(|e| format!("{}: backup failed, left unchanged ({e})", conflict.key))?;
+        }
+        unpack(&bytes, &conflict.local_path, conflict.is_dir).map_err(|e| e.to_string())?;
+        state.insert(conflict.key.clone(), conflict.cloud_hash.clone());
+        save_state(data_dir, &state);
+        Ok(format!(
+            "Conflict resolved: used cloud save for {} (local copy backed up)",
+            conflict.key
+        ))
+    }
 }
 
 #[cfg(test)]

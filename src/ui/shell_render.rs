@@ -300,6 +300,24 @@ impl Render for NanoShell {
             root = root.child(self.rawg_picker_view(&c, cx));
         }
 
+        if let Some(conflict) = self.active_conflicts.first() {
+            let props = components::ConflictModalProps {
+                game_id: conflict.key.clone(),
+                local_status: crate::core::models::SyncStatus::Conflict,
+                cloud_status: crate::core::models::SyncStatus::Conflict,
+                local_updated: conflict.local_modified,
+                cloud_updated: conflict.cloud_modified,
+                cloud_device: if conflict.cloud_device.is_empty() {
+                    None
+                } else {
+                    Some(conflict.cloud_device.clone())
+                },
+                remaining: self.active_conflicts.len(),
+                focused: self.conflict_focus,
+            };
+            root = root.child(components::conflict_modal(&props, &c, cx));
+        }
+
         // On-screen keyboard overlay when a text field is active.
         if let Some(ref kb) = self.keyboard_state {
             let target = self.keyboard_edit.map(|e| e.target);
