@@ -39,19 +39,11 @@ impl NanoShell {
             let m = &ev.keystroke.modifiers;
             match key {
                 "up" => {
-                    if let Some(p) = self.rawg_picker.as_mut() {
-                        if !p.results.is_empty() {
-                            p.focused = p.focused.saturating_sub(1);
-                        }
-                    }
+                    self.rawg_picker_step(-1);
                     cx.notify();
                 }
                 "down" => {
-                    if let Some(p) = self.rawg_picker.as_mut() {
-                        if !p.results.is_empty() {
-                            p.focused = (p.focused + 1).min(p.results.len() - 1);
-                        }
-                    }
+                    self.rawg_picker_step(1);
                     cx.notify();
                 }
                 "backspace" => {
@@ -78,20 +70,7 @@ impl NanoShell {
                     }
                 }
                 "enter" => {
-                    let action = self.rawg_picker.as_ref().map(|p| {
-                        if p.query_dirty || p.results.is_empty() {
-                            (Some(p.query.clone()), None)
-                        } else if !p.loading {
-                            (None, p.results.get(p.focused).cloned().map(|h| (p.game.clone(), h)))
-                        } else {
-                            (None, None)
-                        }
-                    });
-                    if let Some((Some(q), _)) = action {
-                        self.run_rawg_search(q, cx);
-                    } else if let Some((_, Some((target, match_game)))) = action {
-                        self.apply_rawg_match(target, match_game, cx);
-                    }
+                    self.rawg_picker_confirm(cx);
                 }
                 "escape" | "menu" => {
                     self.rawg_picker = None;

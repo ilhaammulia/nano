@@ -260,4 +260,34 @@ impl NanoShell {
         .detach();
     }
 
+    /// Move focus inside the RAWG picker result list.
+    pub(crate) fn rawg_picker_step(&mut self, delta: isize) {
+        if let Some(p) = self.rawg_picker.as_mut() {
+            if !p.results.is_empty() {
+                if delta < 0 {
+                    p.focused = p.focused.saturating_sub(delta.unsigned_abs());
+                } else {
+                    p.focused = (p.focused + delta as usize).min(p.results.len() - 1);
+                }
+            }
+        }
+    }
+
+    /// Run a search if the query changed or results are empty, otherwise apply the focused match.
+    pub(crate) fn rawg_picker_confirm(&mut self, cx: &mut Context<Self>) {
+        let action = self.rawg_picker.as_ref().map(|p| {
+            if p.query_dirty || p.results.is_empty() {
+                (Some(p.query.clone()), None)
+            } else if !p.loading {
+                (None, p.results.get(p.focused).cloned().map(|h| (p.game.clone(), h)))
+            } else {
+                (None, None)
+            }
+        });
+        if let Some((Some(q), _)) = action {
+            self.run_rawg_search(q, cx);
+        } else if let Some((_, Some((target, match_game)))) = action {
+            self.apply_rawg_match(target, match_game, cx);
+        }
+    }
 }
