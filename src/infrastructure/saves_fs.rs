@@ -33,6 +33,34 @@ fn pcsx2_dir(sub: &str) -> Option<PathBuf> {
     pick_dir(exe_dir.map(|d| d.join(sub)), fb)
 }
 
+fn duckstation_dir(sub: &str) -> Option<PathBuf> {
+    let exe_dir = installer::installed_exe("duckstation").and_then(|e| e.parent().map(Path::to_path_buf));
+    let h = home();
+    let mut fb = Vec::new();
+    if let Some(h) = &h {
+        fb.push(h.join("AppData").join("Local").join("DuckStation").join(sub));
+        fb.push(h.join("Documents").join("DuckStation").join(sub));
+        fb.push(h.join(".local").join("share").join("duckstation").join(sub));
+        fb.push(h.join(".var/app/org.duckstation.DuckStation/data/duckstation").join(sub));
+        fb.push(h.join("Library/Application Support/DuckStation").join(sub));
+    }
+    pick_dir(exe_dir.map(|d| d.join(sub)), fb)
+}
+
+fn dolphin_dir(sub: &str) -> Option<PathBuf> {
+    let exe_dir = installer::installed_exe("dolphin").and_then(|e| e.parent().map(Path::to_path_buf));
+    let h = home();
+    let mut fb = Vec::new();
+    if let Some(h) = &h {
+        fb.push(h.join("AppData").join("Roaming").join("Dolphin Emulator").join(sub));
+        fb.push(h.join("Documents").join("Dolphin Emulator").join(sub));
+        fb.push(h.join(".local").join("share").join("dolphin-emu").join(sub));
+        fb.push(h.join(".var/app/org.DolphinEmu.dolphin-emu/data/dolphin-emu").join(sub));
+        fb.push(h.join("Library/Application Support/Dolphin").join(sub));
+    }
+    pick_dir(exe_dir.map(|d| d.join("User").join(sub)), fb)
+}
+
 fn ppsspp_root() -> Option<PathBuf> {
     let exe_dir = installer::installed_exe("ppsspp").and_then(|e| e.parent().map(Path::to_path_buf));
     let mut candidates = Vec::new();
@@ -156,6 +184,16 @@ fn groups() -> Vec<Group> {
     let citra = citra_root();
     vec![
         Group {
+            kind: "ps1-memcards",
+            dir: duckstation_dir("memcards"),
+            keep: |p| p.is_file() && ext_is(p, &["mcd", "mcr", "bin"]),
+        },
+        Group {
+            kind: "ps1-states",
+            dir: duckstation_dir("savestates"),
+            keep: |p| ext_is(p, &["sav"]),
+        },
+        Group {
             kind: "ps2-memcards",
             dir: pcsx2_dir("memcards"),
             keep: |p| p.is_dir() || ext_is(p, &["ps2", "mc2"]),
@@ -174,6 +212,16 @@ fn groups() -> Vec<Group> {
             kind: "psp-states",
             dir: psp.as_ref().map(|r| r.join("PSP").join("PPSSPP_STATE")),
             keep: |p| ext_is(p, &["ppst"]),
+        },
+        Group {
+            kind: "gc-memcards",
+            dir: dolphin_dir("GC"),
+            keep: |p| p.is_dir() || ext_is(p, &["raw", "gcp", "gci"]),
+        },
+        Group {
+            kind: "gc-states",
+            dir: dolphin_dir("StateSaves"),
+            keep: |p| ext_is(p, &["sav", "s01", "s02", "s03", "s04", "s05", "s06", "s07", "s08", "s09", "s10"]),
         },
         Group {
             kind: "3ds-saves",
@@ -218,10 +266,14 @@ pub fn target_dir(kind: &str) -> Option<PathBuf> {
         return Some(d);
     }
     let (id, sub): (&str, PathBuf) = match kind {
+        "ps1-memcards" => ("duckstation", PathBuf::from("memcards")),
+        "ps1-states" => ("duckstation", PathBuf::from("savestates")),
         "ps2-memcards" => ("pcsx2", PathBuf::from("memcards")),
         "ps2-states" => ("pcsx2", PathBuf::from("sstates")),
         "psp-saves" => ("ppsspp", PathBuf::from("memstick/PSP/SAVEDATA")),
         "psp-states" => ("ppsspp", PathBuf::from("memstick/PSP/PPSSPP_STATE")),
+        "gc-memcards" => ("dolphin", PathBuf::from("User/GC")),
+        "gc-states" => ("dolphin", PathBuf::from("User/StateSaves")),
         "3ds-saves" => (
             "azahar",
             PathBuf::from("user/sdmc/Nintendo 3DS/00000000000000000000000000000000/00000000000000000000000000000000/title/00040000"),

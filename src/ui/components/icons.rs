@@ -87,6 +87,8 @@ pub fn emulator_logo(id_or_platform: &str, size: f32) -> gpui_kit::Img {
     static PCSX2: OnceLock<Arc<Image>> = OnceLock::new();
     static PPSSPP: OnceLock<Arc<Image>> = OnceLock::new();
     static AZAHAR: OnceLock<Arc<Image>> = OnceLock::new();
+    static DUCKSTATION: OnceLock<Arc<Image>> = OnceLock::new();
+    static DOLPHIN: OnceLock<Arc<Image>> = OnceLock::new();
     let logo = match id_or_platform.to_lowercase().as_str() {
         "pcsx2" | "ps2" => PCSX2
             .get_or_init(|| {
@@ -105,6 +107,16 @@ pub fn emulator_logo(id_or_platform: &str, size: f32) -> gpui_kit::Img {
         "azahar" | "citra" | "3ds" => AZAHAR
             .get_or_init(|| {
                 Arc::new(Image::from_bytes(ImageFormat::Png, include_bytes!("../../../assets/emulators/azahar.png").to_vec()))
+            })
+            .clone(),
+        "duckstation" | "ps1" | "psx" => DUCKSTATION
+            .get_or_init(|| {
+                Arc::new(Image::from_bytes(ImageFormat::Png, include_bytes!("../../../assets/emulators/duckstation.png").to_vec()))
+            })
+            .clone(),
+        "dolphin" | "gc" | "gamecube" => DOLPHIN
+            .get_or_init(|| {
+                Arc::new(Image::from_bytes(ImageFormat::Png, include_bytes!("../../../assets/emulators/dolphin.png").to_vec()))
             })
             .clone(),
         _ => return img(image(Icon::Gamepad, "#FFFFFF")).size(px(size)).flex_none(),

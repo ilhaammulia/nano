@@ -582,7 +582,7 @@ pub fn saves_view(
     let total_saves: usize = state.groups.iter().map(|g| g.saves.len()).sum();
     let total_bytes: u64 = state.group_stats.iter().map(|(bytes, _)| *bytes).sum();
     let intro = if total_saves == 0 {
-        "Saves from PCSX2, PPSSPP, and Azahar appear here automatically once you play.".to_string()
+        "Saves from DuckStation, PCSX2, PPSSPP, Dolphin, and Azahar appear here automatically once you play.".to_string()
     } else {
         format!(
             "{total_saves} save file{} · {n_groups} game{} · {} total — click a card or press Options (≡) for actions",
@@ -748,7 +748,7 @@ pub fn saves_view(
                                 div()
                                     .text_sm()
                                     .text_color(hex(&c.text_muted))
-                                    .child("Play a game in PCSX2, PPSSPP, or Azahar and its memory cards or save states will show up here."),
+                                    .child("Play a game in DuckStation, PCSX2, PPSSPP, Dolphin, or Azahar and its memory cards or save states will show up here."),
                             ),
                     )
                 })
@@ -850,6 +850,8 @@ fn group_emulator(group: &SaveGroup) -> &str {
     match group.saves.first().map(|s| s.kind) {
         Some(k) if k.starts_with("psp") => "ppsspp",
         Some(k) if k.starts_with("3ds") => "azahar",
+        Some(k) if k.starts_with("ps1") => "duckstation",
+        Some(k) if k.starts_with("gc") => "dolphin",
         _ => "pcsx2",
     }
 }

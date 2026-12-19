@@ -69,12 +69,14 @@ struct Source {
     /// `PCSX2.app/Contents/MacOS/PCSX2`. Matched against the end of each file path.
     exe: &'static str,
     repo: &'static str,
-    /// Picks the right release asset.
+    /// Picks the right release asset (or URL for non-GitHub APIs).
     pick: fn(&str) -> bool,
     /// Fallback URL when the GitHub lookup fails.
     fallback: Option<&'static str>,
     /// Single-file download (AppImage): saved under this name, not unpacked.
     raw_name: Option<&'static str>,
+    /// Custom JSON release endpoint when the emulator doesn't use GitHub Releases.
+    api: Option<&'static str>,
 }
 
 fn platform_name() -> String {
@@ -92,6 +94,7 @@ fn source(id: &str) -> Option<Source> {
             pick: |n| n.contains("windows-x64-Qt.7z") && !n.contains("symbols"),
             fallback: None,
             raw_name: None,
+            api: None,
         }),
         ("pcsx2", "macos") => Some(Source {
             exe: ".app/Contents/MacOS/PCSX2",
@@ -99,6 +102,7 @@ fn source(id: &str) -> Option<Source> {
             pick: |n| n.contains("macos-Qt.tar.xz"),
             fallback: None,
             raw_name: None,
+            api: None,
         }),
         ("pcsx2", "linux") if x64 => Some(Source {
             exe: "pcsx2.AppImage",
@@ -106,6 +110,7 @@ fn source(id: &str) -> Option<Source> {
             pick: |n| n.ends_with("linux-appimage-x64-Qt.AppImage"),
             fallback: None,
             raw_name: Some("pcsx2.AppImage"),
+            api: None,
         }),
         ("ppsspp", "windows") if x64 => Some(Source {
             exe: "PPSSPPWindows64.exe",
@@ -113,6 +118,7 @@ fn source(id: &str) -> Option<Source> {
             pick: |n| n.ends_with("Windows-x64.zip"),
             fallback: Some("https://www.ppsspp.org/files/2_0/ppsspp_win.zip"),
             raw_name: None,
+            api: None,
         }),
         ("ppsspp", "windows") if arm => Some(Source {
             exe: "PPSSPPWindowsARM64.exe",
@@ -120,6 +126,7 @@ fn source(id: &str) -> Option<Source> {
             pick: |n| n.ends_with("Windows-ARM64.zip"),
             fallback: None,
             raw_name: None,
+            api: None,
         }),
         ("ppsspp", "macos") => Some(Source {
             exe: ".app/Contents/MacOS/PPSSPPSDL",
@@ -127,6 +134,7 @@ fn source(id: &str) -> Option<Source> {
             pick: |n| n.contains("macOS") && n.ends_with(".zip"),
             fallback: None,
             raw_name: None,
+            api: None,
         }),
         ("ppsspp", "linux") if x64 || arm => Some(Source {
             exe: "ppsspp.AppImage",
@@ -138,6 +146,7 @@ fn source(id: &str) -> Option<Source> {
             },
             fallback: None,
             raw_name: Some("ppsspp.AppImage"),
+            api: None,
         }),
         ("azahar", "windows") if x64 => Some(Source {
             exe: "azahar.exe",
@@ -145,6 +154,7 @@ fn source(id: &str) -> Option<Source> {
             pick: |n| n.contains("windows-msvc") && n.ends_with(".zip"),
             fallback: None,
             raw_name: None,
+            api: None,
         }),
         ("azahar", "macos") => Some(Source {
             exe: ".app/Contents/MacOS/azahar",
@@ -152,6 +162,7 @@ fn source(id: &str) -> Option<Source> {
             pick: |n| n.contains("macos-universal") && n.ends_with(".zip"),
             fallback: None,
             raw_name: None,
+            api: None,
         }),
         ("azahar", "linux") if x64 => Some(Source {
             exe: "azahar.AppImage",
@@ -159,6 +170,79 @@ fn source(id: &str) -> Option<Source> {
             pick: |n| n == "azahar.AppImage",
             fallback: None,
             raw_name: Some("azahar.AppImage"),
+            api: None,
+        }),
+        ("duckstation", "windows") if x64 => Some(Source {
+            exe: "duckstation-qt-x64-ReleaseLTCG.exe",
+            repo: "stenzek/duckstation",
+            pick: |n| n == "duckstation-windows-x64-release.zip",
+            fallback: Some("https://github.com/stenzek/duckstation/releases/download/latest/duckstation-windows-x64-release.zip"),
+            raw_name: None,
+            api: None,
+        }),
+        ("duckstation", "windows") if arm => Some(Source {
+            exe: "duckstation-qt-arm64-ReleaseLTCG.exe",
+            repo: "stenzek/duckstation",
+            pick: |n| n == "duckstation-windows-arm64-release.zip",
+            fallback: Some("https://github.com/stenzek/duckstation/releases/download/latest/duckstation-windows-arm64-release.zip"),
+            raw_name: None,
+            api: None,
+        }),
+        ("duckstation", "macos") => Some(Source {
+            exe: ".app/Contents/MacOS/DuckStation",
+            repo: "stenzek/duckstation",
+            pick: |n| n == "duckstation-mac-release.zip",
+            fallback: Some("https://github.com/stenzek/duckstation/releases/download/latest/duckstation-mac-release.zip"),
+            raw_name: None,
+            api: None,
+        }),
+        ("duckstation", "linux") if x64 => Some(Source {
+            exe: "duckstation.AppImage",
+            repo: "stenzek/duckstation",
+            pick: |n| n == "DuckStation-x64.AppImage",
+            fallback: Some("https://github.com/stenzek/duckstation/releases/download/latest/DuckStation-x64.AppImage"),
+            raw_name: Some("duckstation.AppImage"),
+            api: None,
+        }),
+        ("duckstation", "linux") if arm => Some(Source {
+            exe: "duckstation.AppImage",
+            repo: "stenzek/duckstation",
+            pick: |n| n == "DuckStation-arm64.AppImage",
+            fallback: Some("https://github.com/stenzek/duckstation/releases/download/latest/DuckStation-arm64.AppImage"),
+            raw_name: Some("duckstation.AppImage"),
+            api: None,
+        }),
+        ("dolphin", "windows") if x64 => Some(Source {
+            exe: "Dolphin.exe",
+            repo: "",
+            pick: |n| n.ends_with("-x64.7z"),
+            fallback: None,
+            raw_name: None,
+            api: Some("https://dolphin-emu.org/update/latest/beta/"),
+        }),
+        ("dolphin", "windows") if arm => Some(Source {
+            exe: "Dolphin.exe",
+            repo: "",
+            pick: |n| n.ends_with("-arm64.7z"),
+            fallback: None,
+            raw_name: None,
+            api: Some("https://dolphin-emu.org/update/latest/beta/"),
+        }),
+        ("dolphin", "linux") if x64 => Some(Source {
+            exe: "dolphin.AppImage",
+            repo: "",
+            pick: |n| n.ends_with("-x64.AppImage"),
+            fallback: None,
+            raw_name: Some("dolphin.AppImage"),
+            api: Some("https://dolphin-emu.org/update/latest/beta/"),
+        }),
+        ("dolphin", "linux") if arm => Some(Source {
+            exe: "dolphin.AppImage",
+            repo: "",
+            pick: |n| n.ends_with("-arm64.AppImage"),
+            fallback: None,
+            raw_name: Some("dolphin.AppImage"),
+            api: Some("https://dolphin-emu.org/update/latest/beta/"),
         }),
         _ => None,
     }
@@ -342,7 +426,7 @@ async fn run_install(id: &str, src: &Source, root: &Path) -> Result<(), String> 
     })?;
     make_executable(&exe);
     // Portable mode keeps settings next to the exe instead of in Documents (Windows).
-    if id == "pcsx2" && cfg!(windows) {
+    if matches!(id, "pcsx2" | "duckstation" | "dolphin") && cfg!(windows) {
         if let Some(dir) = exe.parent() {
             let _ = fs::write(dir.join("portable.txt"), b"");
         }
@@ -368,7 +452,37 @@ fn make_executable(path: &Path) {
     let _ = path;
 }
 
+#[derive(Deserialize)]
+struct DolphinRelease {
+    artifacts: Vec<DolphinArtifact>,
+}
+
+#[derive(Deserialize)]
+struct DolphinArtifact {
+    url: String,
+}
+
 async fn latest_asset(client: &reqwest::Client, src: &Source) -> Result<String, String> {
+    if let Some(api) = src.api {
+        let release: DolphinRelease = client
+            .get(api)
+            .send()
+            .await
+            .and_then(|r| r.error_for_status())
+            .map_err(|e| format!("could not look up the latest version: {e}"))?
+            .json()
+            .await
+            .map_err(|e| e.to_string())?;
+        return release
+            .artifacts
+            .into_iter()
+            .find(|a| {
+                let name = a.url.rsplit('/').next().unwrap_or(&a.url);
+                (src.pick)(name)
+            })
+            .map(|a| a.url)
+            .ok_or_else(|| format!("no download found for {} in the latest release", platform_name()));
+    }
     let api = format!("https://api.github.com/repos/{}/releases/latest", src.repo);
     let release: Release = client
         .get(api)
@@ -384,7 +498,7 @@ async fn latest_asset(client: &reqwest::Client, src: &Source) -> Result<String, 
         .into_iter()
         .find(|a| (src.pick)(&a.name))
         .map(|a| a.browser_download_url)
-        .ok_or_else(|| "no Windows download found in the latest release".to_string())
+        .ok_or_else(|| format!("no download found for {} in the latest release", platform_name()))
 }
 
 async fn download(client: &reqwest::Client, url: &str, to: &Path, id: &str) -> Result<(), String> {
@@ -481,6 +595,35 @@ mod tests {
         ];
         if let Some(src) = source("ppsspp") {
             let n = ppsspp_assets.iter().filter(|a| (src.pick)(a)).count();
+            assert_eq!(n, 1);
+        }
+        let duckstation_assets = [
+            "DuckStation-arm64.AppImage",
+            "DuckStation-armhf.AppImage",
+            "DuckStation-x64-SSE2.AppImage",
+            "DuckStation-x64.AppImage",
+            "duckstation-mac-release.zip",
+            "duckstation-windows-arm64-release.zip",
+            "duckstation-windows-x64-installer.exe",
+            "duckstation-windows-x64-release-symbols.7z",
+            "duckstation-windows-x64-release.zip",
+        ];
+        if let Some(src) = source("duckstation") {
+            let n = duckstation_assets.iter().filter(|a| (src.pick)(a)).count();
+            assert_eq!(n, 1);
+        }
+        let dolphin_assets = [
+            "dolphin-2609b-universal.dmg",
+            "dolphin-2609b-x64.AppImage",
+            "dolphin-2609b-x86_64.flatpak",
+            "dolphin-2609b-arm64.AppImage",
+            "dolphin-2609b-arm64.7z",
+            "dolphin-2609b.apk",
+            "dolphin-2609b-aarch64.flatpak",
+            "dolphin-2609b-x64.7z",
+        ];
+        if let Some(src) = source("dolphin") {
+            let n = dolphin_assets.iter().filter(|a| (src.pick)(a)).count();
             assert_eq!(n, 1);
         }
     }
