@@ -11,12 +11,44 @@ impl NanoShell {
         let s = self.ui_scale;
         let n = self.games.len();
         let pad = 32.0 * s.min(1.5);
+        let tabs = self.home_ribbon_tabs(cx, c);
+
+        if n == 0 {
+            return self.home_empty_state(pad, s, tabs, cx, c);
+        }
+
         let focused = self.focused.min(n.saturating_sub(1));
+        let hero_game = self.games[focused].clone();
+        let backdrop = self.home_backdrop(&hero_game, c);
+        let title_block = self.home_title_block(&hero_game, n, pad, s, cx, c);
+        let shelf = self.home_shelf(n, pad, s, cx, c);
+
+        div()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .child(backdrop)
+            .child(
+                div()
+                    .relative()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .child(div().w_full().flex().justify_end().px(px(pad)).pt(px(4.)).child(tabs))
+                    .child(div().flex_1().min_h_0())
+                    .child(title_block)
+                    .child(shelf),
+            )
+            .into_any_element()
+    }
+
+    fn home_ribbon_tabs(
+        &self,
+        cx: &mut Context<Self>,
+        c: &crate::ui::theme::SemanticColorTokens,
+    ) -> gpui_kit::Div {
         let counts = self.library_state.counts;
         let tab_counts = [counts[0], counts[5], counts[4]];
-
-        // Ribbon tabs (All / Recently played / Favorites) sit at the top right like the
-        // Home / Library tabs on a Steam Deck, switched with LB / RB.
         let mut tabs = div().flex().items_center().gap_1();
         for (i, label) in RIBBONS.iter().enumerate() {
             let active = i == self.ribbon;
@@ -52,74 +84,84 @@ impl NanoShell {
                     })),
             );
         }
+        tabs
+    }
 
-        // Empty library: quiet centered card with the two ways to add games.
-        if n == 0 {
-            let message = if self.ribbon == 2 {
-                "No favorites yet"
-            } else if self.ribbon == 1 {
-                "Nothing played yet"
-            } else {
-                "Your library is empty"
-            };
-            return div()
-                .relative()
-                .size_full()
-                .overflow_hidden()
-                .child(components::console::backdrop(None, 0.0, c))
-                .child(
-                    div()
-                        .relative()
-                        .size_full()
-                        .flex()
-                        .flex_col()
-                        .child(div().w_full().flex().justify_end().px(px(pad)).pt(px(4.)).child(tabs))
-                        .child(
-                            div()
-                                .flex_1()
-                                .flex()
-                                .flex_col()
-                                .items_center()
-                                .justify_center()
-                                .gap(self.spx(4.))
-                                .child(
-                                    div()
-                                        .text_size(gpui_kit::rems(48. * s / 16.))
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(hex(&c.text_primary))
-                                        .child(message),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(gpui_kit::rems(20. * s / 16.))
-                                        .text_color(hex(&c.text_secondary))
-                                        .child("Add game files (one or many), or drag them onto this window."),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .gap(self.spx(3.))
-                                        .child(primary_button("empty-add", "Add Games", c, cx).on_click(
-                                            cx.listener(|this, _, _, cx| {
-                                                this.pick_games(false);
-                                                cx.notify();
-                                            }),
-                                        ))
-                                        .child(pill_button("empty-folder", "Add Folder", false, c, cx).h(self.spx(52.)).on_click(
-                                            cx.listener(|this, _, _, cx| {
-                                                this.pick_games(true);
-                                                cx.notify();
-                                            }),
-                                        )),
-                                ),
-                        ),
-                )
-                .into_any_element();
-        }
+    fn home_empty_state(
+        &self,
+        pad: f32,
+        s: f32,
+        tabs: gpui_kit::Div,
+        cx: &mut Context<Self>,
+        c: &crate::ui::theme::SemanticColorTokens,
+    ) -> AnyElement {
+        let message = if self.ribbon == 2 {
+            "No favorites yet"
+        } else if self.ribbon == 1 {
+            "Nothing played yet"
+        } else {
+            "Your library is empty"
+        };
+        div()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .child(components::console::backdrop(None, 0.0, c))
+            .child(
+                div()
+                    .relative()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .child(div().w_full().flex().justify_end().px(px(pad)).pt(px(4.)).child(tabs))
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .justify_center()
+                            .gap(self.spx(4.))
+                            .child(
+                                div()
+                                    .text_size(gpui_kit::rems(48. * s / 16.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(hex(&c.text_primary))
+                                    .child(message),
+                            )
+                            .child(
+                                div()
+                                    .text_size(gpui_kit::rems(20. * s / 16.))
+                                    .text_color(hex(&c.text_secondary))
+                                    .child("Add game files (one or many), or drag them onto this window."),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap(self.spx(3.))
+                                    .child(primary_button("empty-add", "Add Games", c, cx).on_click(
+                                        cx.listener(|this, _, _, cx| {
+                                            this.pick_games(false);
+                                            cx.notify();
+                                        }),
+                                    ))
+                                    .child(pill_button("empty-folder", "Add Folder", false, c, cx).h(self.spx(52.)).on_click(
+                                        cx.listener(|this, _, _, cx| {
+                                            this.pick_games(true);
+                                            cx.notify();
+                                        }),
+                                    )),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
 
-        let hero_game = self.games[focused].clone();
-
-        // Backdrop cross-fade: the previous game's art sits on top and fades out over 180 ms.
+    fn home_backdrop(
+        &mut self,
+        hero_game: &Game,
+        c: &crate::ui::theme::SemanticColorTokens,
+    ) -> gpui_kit::Div {
         let mut fade: Option<f32> = None;
         if let Some(started) = self.hero_fade_start {
             let elapsed = crate::ui::components::busy::anim_ms().saturating_sub(started);
@@ -136,7 +178,7 @@ impl NanoShell {
             .left_0()
             .size_full()
             .overflow_hidden()
-            .child(components::console::backdrop(components::console::game_art(&hero_game), 0.12, c));
+            .child(components::console::backdrop(components::console::game_art(hero_game), 0.12, c));
         if let (Some(prev), Some(t)) = (self.hero_prev_game.clone(), fade) {
             backdrop = backdrop.child(
                 div()
@@ -154,29 +196,18 @@ impl NanoShell {
                     ),
             );
         }
+        backdrop
+    }
 
-        // ---- Title block above the shelf -------------------------------------------------
-        let fmt_playtime = |secs: u64| -> String {
-            if secs >= 6000 {
-                format!("{:.1} HOURS PLAYED", secs as f32 / 3600.0)
-            } else if secs >= 60 {
-                format!("{} MIN PLAYED", secs / 60)
-            } else {
-                String::new()
-            }
-        };
-        let last_played = |ts: Option<i64>| -> String {
-            let Some(ts) = ts else { return String::new() };
-            let Some(dt) = chrono::DateTime::from_timestamp(ts, 0) else { return String::new() };
-            let days = (chrono::Local::now().date_naive() - dt.with_timezone(&chrono::Local).date_naive()).num_days();
-            match days {
-                i64::MIN..=0 => "PLAYED TODAY".into(),
-                1 => "PLAYED YESTERDAY".into(),
-                d @ 2..=13 => format!("PLAYED {d} DAYS AGO"),
-                _ => format!("LAST PLAYED {}", dt.with_timezone(&chrono::Local).format("%b %-d, %Y").to_string().to_uppercase()),
-            }
-        };
-
+    fn home_title_block(
+        &self,
+        hero_game: &Game,
+        n: usize,
+        pad: f32,
+        s: f32,
+        cx: &mut Context<Self>,
+        c: &crate::ui::theme::SemanticColorTokens,
+    ) -> gpui_kit::Div {
         let mut title_block = div()
             .w_full()
             .px(px(pad))
@@ -188,9 +219,9 @@ impl NanoShell {
         if self.focused < n {
             let game = hero_game.clone();
             let mut meta: Vec<String> = Vec::new();
-            let lp = last_played(game.last_played_at);
+            let lp = format_home_last_played(game.last_played_at);
             if game.playtime_seconds >= 60 {
-                meta.push(fmt_playtime(game.playtime_seconds));
+                meta.push(format_home_playtime(game.playtime_seconds));
             }
             if !lp.is_empty() {
                 meta.push(lp);
@@ -225,15 +256,15 @@ impl NanoShell {
                     cx.notify();
                 }));
 
-            let meta_row = div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(components::console::meta_chip(game.platform.to_uppercase(), c))
-                .child(components::console::eyebrow(meta.join("  ·  "), c));
-
             title_block = title_block
-                .child(meta_row)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(components::console::meta_chip(game.platform.to_uppercase(), c))
+                        .child(components::console::eyebrow(meta.join("  ·  "), c)),
+                )
                 .child(
                     div()
                         .max_w(px(980.))
@@ -247,7 +278,6 @@ impl NanoShell {
                 )
                 .child(div().flex().items_center().gap_3().pt_1().child(play_btn));
         } else {
-            // A utility tile at the end of the shelf is focused: Library or Add games.
             let library = self.focused == n;
             let (title, meta, cta) = if library {
                 ("Library", "ALL YOUR GAMES IN ONE GRID", "OPEN LIBRARY")
@@ -280,7 +310,14 @@ impl NanoShell {
                     }
                 }));
             title_block = title_block
-                .child(div().flex().items_center().gap_3().child(components::console::meta_chip("NANO", c)).child(components::console::eyebrow(meta, c)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(components::console::meta_chip("NANO", c))
+                        .child(components::console::eyebrow(meta, c)),
+                )
                 .child(
                     div()
                         .text_size(gpui_kit::rems(52. * s / 16.))
@@ -291,7 +328,17 @@ impl NanoShell {
                 .child(div().flex().items_center().gap_3().pt_1().child(cta_btn));
         }
 
-        // ---- Shelf: one horizontal row of 16:9 cards, ending with utility tiles -----------
+        title_block
+    }
+
+    fn home_shelf(
+        &self,
+        n: usize,
+        pad: f32,
+        s: f32,
+        cx: &mut Context<Self>,
+        c: &crate::ui::theme::SemanticColorTokens,
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
         let card_h = (160.0 * s).clamp(144.0, 220.0);
         let card_w = (card_h * 16.0 / 9.0).floor();
         let shelf_h = card_h + 34.0;
@@ -340,7 +387,6 @@ impl NanoShell {
                 })),
             );
         }
-        // PS5-style end tiles: Library then Add games, both reachable with the D-pad.
         shelf = shelf.child(
             components::console::utility_card(
                 n,
@@ -387,25 +433,28 @@ impl NanoShell {
             })),
         );
 
-        // Trailing breathing room so the last focused tile, which grows, is never clipped.
-        shelf = shelf.child(div().w(px(34.)).h(px(1.)).flex_none());
+        shelf.child(div().w(px(34.)).h(px(1.)).flex_none())
+    }
+}
 
-        div()
-            .relative()
-            .size_full()
-            .overflow_hidden()
-            .child(backdrop)
-            .child(
-                div()
-                    .relative()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .child(div().w_full().flex().justify_end().px(px(pad)).pt(px(4.)).child(tabs))
-                    .child(div().flex_1().min_h_0())
-                    .child(title_block)
-                    .child(shelf),
-            )
-            .into_any_element()
+fn format_home_playtime(secs: u64) -> String {
+    if secs >= 6000 {
+        format!("{:.1} HOURS PLAYED", secs as f32 / 3600.0)
+    } else if secs >= 60 {
+        format!("{} MIN PLAYED", secs / 60)
+    } else {
+        String::new()
+    }
+}
+
+fn format_home_last_played(ts: Option<i64>) -> String {
+    let Some(ts) = ts else { return String::new() };
+    let Some(dt) = chrono::DateTime::from_timestamp(ts, 0) else { return String::new() };
+    let days = (chrono::Local::now().date_naive() - dt.with_timezone(&chrono::Local).date_naive()).num_days();
+    match days {
+        i64::MIN..=0 => "PLAYED TODAY".into(),
+        1 => "PLAYED YESTERDAY".into(),
+        d @ 2..=13 => format!("PLAYED {d} DAYS AGO"),
+        _ => format!("LAST PLAYED {}", dt.with_timezone(&chrono::Local).format("%b %-d, %Y").to_string().to_uppercase()),
     }
 }

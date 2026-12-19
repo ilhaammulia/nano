@@ -5,9 +5,10 @@
 use crate::core::models::Game;
 use crate::ui::components::buttons::{hex, pill_button, zone_top};
 use crate::ui::components::icons::{icon, Icon};
+use crate::ui::theme::SemanticColorTokens;
 use crate::ui::NanoShell;
 use gpui_kit::prelude::*;
-use gpui_kit::{div, img, px, Context, FontWeight, ObjectFit, SharedString};
+use gpui_kit::{div, img, px, Context, Div, FontWeight, ObjectFit, SharedString, Stateful};
 
 /// Number of rows in the action list: Play, Favorite, Saves & Cloud, Game Options.
 pub const HUB_ACTIONS: usize = 4;
@@ -75,26 +76,48 @@ fn size_text(bytes: u64) -> String {
 /// Render the game detail view as a fullscreen panel.
 pub fn game_detail_view(
     props: &GameDetailProps,
-    c: &crate::ui::theme::SemanticColorTokens,
+    c: &SemanticColorTokens,
     cx: &mut Context<NanoShell>,
 ) -> impl IntoElement {
-    let game = props.game.clone();
+    let game = &props.game;
+    let left = detail_left_column(game, props, c, cx);
+    let info = detail_info_column(game, props.achievements.clone(), c);
+    let backdrop = detail_backdrop(game, c);
 
-    // Left column sizing: a portrait 2:3 cover that shrinks so the cover plus the
-    // action buttons always fit inside the window without scrolling. The buttons keep a
-    // comfortable minimum width even when the cover gets narrow.
-    let avail_h = (props.win_h - 127.0).max(360.0); // minus title bar and bottom bar
+    div()
+        .size_full()
+        .relative()
+        .overflow_hidden()
+        .bg(hex(&c.bg_base))
+        .child(backdrop)
+        .child(
+            div()
+                .relative()
+                .size_full()
+                .flex()
+                .child(left)
+                .child(info),
+        )
+}
+
+fn detail_left_column(
+    game: &Game,
+    props: &GameDetailProps,
+    c: &SemanticColorTokens,
+    cx: &mut Context<NanoShell>,
+) -> Div {
+    let avail_h = (props.win_h - 127.0).max(360.0);
     let col_pad = 32.0;
     let back_h = 40.0;
-    let gaps = 12.0 + 16.0; // back -> art, art -> buttons
+    let gaps = 12.0 + 16.0;
     let rows_h = 64.0 * HUB_ACTIONS as f32 + 8.0 * (HUB_ACTIONS as f32 - 1.0);
     let max_col_w = (props.win_w * 0.34).clamp(280.0, 520.0);
-    let art_h = (avail_h - 2.0 * col_pad - back_h - gaps - rows_h).max(120.0);
-    let art_h = art_h.min(max_col_w * 1.5);
+    let art_h = (avail_h - 2.0 * col_pad - back_h - gaps - rows_h)
+        .max(120.0)
+        .min(max_col_w * 1.5);
     let art_w = art_h * 2.0 / 3.0;
     let col_w = art_w.max(280.0).min(max_col_w.max(280.0));
 
-    // Portrait cover first. Without one, fall back to the resized landscape banner, cropped to fit.
     let exists = |p: &&String| std::path::Path::new(p.as_str()).exists();
     let art_path = game
         .cover_path
@@ -154,7 +177,6 @@ pub fn game_detail_view(
             .child(SharedString::from(game.platform.to_uppercase())),
     );
 
-    // Mouse Back button above the art (the controller uses B / Escape).
     let back = pill_button("hub-back", "←  Back", false, c, cx).on_click(cx.listener(
         |this, _, _, cx| {
             if this.nav.current() == Some(&crate::ui::View::GameHub) {
@@ -165,7 +187,6 @@ pub fn game_detail_view(
         },
     ));
 
-    // Action buttons stacked directly under the art, same width as the art.
     let fav_label = if game.is_favorite { "Remove from Favorites" } else { "Add to Favorites" };
     let fav_icon = if game.is_favorite { Icon::Star } else { Icon::StarOutline };
     let rows: [(Icon, &str); HUB_ACTIONS] = [
@@ -185,11 +206,7 @@ pub fn game_detail_view(
         let fg = if focused { c.on_fill(&c.accent_primary) } else { c.text_primary.clone() };
         let border = if focused { c.focus_ring.clone() } else { crate::ui::components::buttons::alpha(&c.bg_base, "00") };
         let fill = if focused { c.accent_primary.clone() } else { zone_top(c) };
-        let row_label = if i == 3 {
-            format!("{label}  ▸")
-        } else {
-            label.to_string()
-        };
+        let row_label = if i == 3 { format!("{label}  ▸") } else { label.to_string() };
         buttons = buttons.child(
             div()
                 .id(("hub-action", i))
@@ -214,7 +231,7 @@ pub fn game_detail_view(
                 })
                 .text_size(gpui_kit::rems(22. / 16.))
                 .font_weight(FontWeight::MEDIUM)
-                .child(icon(glyph, 26., &if focused { c.on_fill(&c.accent_primary) } else { c.text_primary.clone() }))
+                .child(icon(glyph, 26., &fg))
                 .child(SharedString::from(row_label))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.hub_focus = i;
@@ -223,7 +240,7 @@ pub fn game_detail_view(
         );
     }
 
-    let left = div()
+    div()
         .flex_none()
         .flex()
         .flex_col()
@@ -231,9 +248,14 @@ pub fn game_detail_view(
         .p(px(col_pad))
         .child(div().h(px(back_h)).flex().items_center().child(back))
         .child(div().w(px(col_w)).flex().justify_center().child(art))
-        .child(buttons);
+        .child(buttons)
+}
 
-    // Right column: everything about the game.
+fn detail_info_column(
+    game: &Game,
+    achievements: Option<String>,
+    c: &SemanticColorTokens,
+) -> Stateful<Div> {
     let stat = |label: &str, value: String| {
         div()
             .flex()
@@ -254,7 +276,6 @@ pub fn game_detail_view(
             )
     };
 
-    // Size of the game files on disk (cached per path so animations don't re-stat every frame).
     let game_size = cached_rom_size(&game.rom_path)
         .map(size_text)
         .unwrap_or_else(|| "Unknown".into());
@@ -269,12 +290,11 @@ pub fn game_detail_view(
     if !game.genres.is_empty() {
         facts.push(game.genres.join(", "));
     }
-    // Only show `id` when it looks like a readable disc serial (skip 64-char SHA-256 hashes).
     if !game.id.is_empty() && game.id.len() <= 16 {
         facts.push(game.id.clone());
     }
 
-    let info = div()
+    div()
         .id("hub-info")
         .flex_1()
         .min_w_0()
@@ -330,7 +350,7 @@ pub fn game_detail_view(
                         .child(stat("LAST PLAYED", last_played_text(game.last_played_at)))
                         .child(stat("PLAY TIME", playtime_text(game.playtime_seconds)))
                         .child(stat("GAME SIZE", game_size))
-                        .when_some(props.achievements.clone(), |d, label| {
+                        .when_some(achievements, |d, label| {
                             d.child(stat("ACHIEVEMENTS", label))
                         }),
                 ),
@@ -360,8 +380,10 @@ pub fn game_detail_view(
                 .child(SharedString::from(
                     game.summary.clone().unwrap_or_else(|| "No description for this game yet.".into()),
                 )),
-        );
+        )
+}
 
+fn detail_backdrop(game: &Game, c: &SemanticColorTokens) -> Div {
     let banner_source = game
         .backdrop_path
         .as_ref()
@@ -374,65 +396,48 @@ pub fn game_detail_view(
         .cloned();
 
     div()
+        .absolute()
+        .top_0()
+        .left_0()
         .size_full()
-        .relative()
         .overflow_hidden()
-        .bg(hex(&c.bg_base))
-        // Full-bleed backdrop: art washed with the base colour and faded on every edge the
-        // text sits against (top bar, left column, bottom).
+        .when_some(banner_source, |d, path| {
+            let hero_path = crate::rom::thumbs::hero_image(&path);
+            d.child(
+                img(hero_path)
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .object_fit(ObjectFit::Cover),
+            )
+        })
+        .child(div().absolute().top_0().left_0().size_full().bg(hex(&crate::ui::components::buttons::alpha(&c.bg_base, "88"))))
         .child(
             div()
                 .absolute()
                 .top_0()
                 .left_0()
-                .size_full()
-                .overflow_hidden()
-                .when_some(banner_source, |d, path| {
-                    let hero_path = crate::rom::thumbs::hero_image(&path);
-                    d.child(
-                        img(hero_path)
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .size_full()
-                            .object_fit(ObjectFit::Cover),
-                    )
-                })
-                .child(div().absolute().top_0().left_0().size_full().bg(hex(&crate::ui::components::buttons::alpha(&c.bg_base, "88"))))
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .w_full()
-                        .h(px(170.))
-                        .bg(gpui_kit::linear_gradient(
-                            180.,
-                            gpui_kit::linear_color_stop(hex(&crate::ui::components::buttons::alpha(&c.bg_base, "e6")), 0.0),
-                            gpui_kit::linear_color_stop(hex(&crate::ui::components::buttons::alpha(&c.bg_base, "00")), 1.0),
-                        )),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .bottom_0()
-                        .left_0()
-                        .w_full()
-                        .h(px(320.))
-                        .bg(gpui_kit::linear_gradient(
-                            180.,
-                            gpui_kit::linear_color_stop(hex(&crate::ui::components::buttons::alpha(&c.bg_base, "00")), 0.0),
-                            gpui_kit::linear_color_stop(hex(&crate::ui::components::buttons::alpha(&c.bg_base, "fa")), 1.0),
-                        )),
-                ),
+                .w_full()
+                .h(px(170.))
+                .bg(gpui_kit::linear_gradient(
+                    180.,
+                    gpui_kit::linear_color_stop(hex(&crate::ui::components::buttons::alpha(&c.bg_base, "e6")), 0.0),
+                    gpui_kit::linear_color_stop(hex(&crate::ui::components::buttons::alpha(&c.bg_base, "00")), 1.0),
+                )),
         )
         .child(
             div()
-                .relative()
-                .size_full()
-                .flex()
-                .child(left)
-                .child(info),
+                .absolute()
+                .bottom_0()
+                .left_0()
+                .w_full()
+                .h(px(320.))
+                .bg(gpui_kit::linear_gradient(
+                    180.,
+                    gpui_kit::linear_color_stop(hex(&crate::ui::components::buttons::alpha(&c.bg_base, "00")), 0.0),
+                    gpui_kit::linear_color_stop(hex(&crate::ui::components::buttons::alpha(&c.bg_base, "fa")), 1.0),
+                )),
         )
 }
 
