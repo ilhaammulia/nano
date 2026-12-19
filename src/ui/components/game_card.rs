@@ -32,10 +32,9 @@ fn with_alpha(color: &str, alpha: &str) -> String {
     }
 }
 
-/// Plain cover tile used by the Library grid and the Home side cards. No title overlay: the
-/// cover art carries the name. A game without a cover shows its monogram and title. The
-/// focused tile gets the 3px focus ring; the border is always 3px so nothing shifts.
-/// `new_badge` adds a "NEW TO LIBRARY" label over the top edge.
+/// Compact cover thumbnail used on save cards. No title overlay when cover art is present.
+/// A game without a cover shows its monogram and title. The focused tile gets the 3px focus ring;
+/// the border is always 3px so nothing shifts. `new_badge` adds a "NEW TO LIBRARY" label.
 pub fn cover_tile(
     scope: &'static str,
     index: usize,

@@ -481,24 +481,36 @@ pub struct RawgImage {
     pub url: String,
 }
 
-/// Download cover art from an RAWG image URL and save to `data/cache/media/{game_id}/cover.jpg`.
+/// Download cover art from a RAWG image URL and save to `data/cache/media/{game_id}/cover-{stamp}.jpg`.
 /// Returns the local path on success.
 pub async fn download_cover_art(
     image: &RawgImage,
     game_id: &str,
     cache_dir: &Path,
 ) -> Result<std::path::PathBuf, RawgError> {
-    download_media_file(image, game_id, "cover.jpg", cache_dir, true).await
+    download_media_file(image, game_id, "cover", cache_dir, true).await
 }
 
-/// Download landscape banner art from an RAWG image URL and save to `data/cache/media/{game_id}/banner.jpg`.
+/// Download landscape banner art from a RAWG image URL and save to `data/cache/media/{game_id}/banner-{stamp}.jpg`.
 /// Returns the local path on success.
 pub async fn download_banner_art(
     image: &RawgImage,
     game_id: &str,
     cache_dir: &Path,
 ) -> Result<std::path::PathBuf, RawgError> {
-    download_media_file(image, game_id, "banner.jpg", cache_dir, false).await
+    download_media_file(image, game_id, "banner", cache_dir, false).await
+}
+
+/// Shared HTTP client for media and preview downloads to reuse a single connection pool and TLS state.
+fn media_http_client() -> &'static Client {
+    static HTTP: std::sync::OnceLock<Client> = std::sync::OnceLock::new();
+    HTTP.get_or_init(|| {
+        Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .timeout(std::time::Duration::from_secs(20))
+            .build()
+            .unwrap_or_else(|_| Client::new())
+    })
 }
 
 async fn download_media_file(
@@ -515,9 +527,7 @@ async fn download_media_file(
         }
         _ => image.url.clone(),
     };
-    static HTTP: std::sync::OnceLock<Client> = std::sync::OnceLock::new();
-    let resp = HTTP
-        .get_or_init(Client::new)
+    let resp = media_http_client()
         .get(&url)
         .header("User-Agent", "Nano-Launcher")
         .send()
@@ -532,7 +542,13 @@ async fn download_media_file(
     fs::create_dir_all(&media_dir)
         .map_err(|e| RawgError::Io(e.to_string()))?;
 
-    let out_path = media_dir.join(filename);
+    // A new name every time: the picture cache is keyed by path, so rewriting the same file
+    // would keep showing the old picture until restart.
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let out_path = media_dir.join(format!("{filename}-{stamp}.jpg"));
     let bytes = resp.bytes().await.map_err(RawgError::Http)?;
     let mut file = fs::File::create(&out_path)
         .map_err(|e| RawgError::Io(e.to_string()))?;
@@ -542,8 +558,28 @@ async fn download_media_file(
     if make_thumb {
         crate::rom::thumbs::make_thumb(&out_path);
     }
+    remove_old_art(&media_dir, filename, Some(&out_path));
 
     Ok(out_path)
+}
+
+/// Delete earlier pictures of one kind (`cover*` or `banner*`) from a game's media folder,
+/// keeping `keep`. Used when a new match replaces the art.
+pub fn remove_old_art(media_dir: &Path, kind: &str, keep: Option<&Path>) {
+    let keep_stem = keep.and_then(|k| k.file_stem()).and_then(|s| s.to_str()).map(str::to_string);
+    let Ok(rd) = fs::read_dir(media_dir) else { return };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if !name.starts_with(kind) {
+            continue;
+        }
+        if let Some(ks) = &keep_stem {
+            if name.starts_with(ks.as_str()) {
+                continue;
+            }
+        }
+        let _ = fs::remove_file(e.path());
+    }
 }
 
 /// Download a preview thumbnail for a RAWG search result into `cache_dir/rawg_preview/{rawg_id}.jpg`
@@ -563,9 +599,7 @@ pub async fn download_preview_thumb(
         }
         _ => image.url.clone(),
     };
-    static HTTP: std::sync::OnceLock<Client> = std::sync::OnceLock::new();
-    let resp = HTTP
-        .get_or_init(Client::new)
+    let resp = media_http_client()
         .get(&url)
         .header("User-Agent", "Nano-Launcher")
         .send()

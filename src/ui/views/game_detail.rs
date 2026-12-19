@@ -78,26 +78,33 @@ pub fn game_detail_view(
 ) -> impl IntoElement {
     let game = props.game.clone();
 
-    // Left column sizing: the art keeps 16:9 and shrinks so the art plus the three
-    // action buttons always fit inside the window without scrolling.
+    // Left column sizing: a portrait 2:3 cover that shrinks so the cover plus the
+    // action buttons always fit inside the window without scrolling. The buttons keep a
+    // comfortable minimum width even when the cover gets narrow.
     let avail_h = (props.win_h - 127.0).max(360.0); // minus title bar and bottom bar
     let col_pad = 32.0;
     let back_h = 40.0;
     let gaps = 12.0 + 16.0; // back -> art, art -> buttons
     let rows_h = 64.0 * HUB_ACTIONS as f32 + 8.0 * (HUB_ACTIONS as f32 - 1.0);
-    let max_col_w = (props.win_w * 0.46).clamp(300.0, 860.0);
-    let art_h = (avail_h - 2.0 * col_pad - back_h - gaps - rows_h).max(96.0);
-    let art_h = art_h.min(max_col_w * 9.0 / 16.0);
-    let art_w = (art_h * 16.0 / 9.0).max(300.0).min(max_col_w);
+    let max_col_w = (props.win_w * 0.34).clamp(280.0, 520.0);
+    let art_h = (avail_h - 2.0 * col_pad - back_h - gaps - rows_h).max(120.0);
+    let art_h = art_h.min(max_col_w * 1.5);
+    let art_w = art_h * 2.0 / 3.0;
+    let col_w = art_w.max(280.0).min(max_col_w.max(280.0));
 
-    // Landscape banner fills the 16:9 box. Without one, the portrait cover is shown whole
-    // (not cropped) so it is never stretched or cut off.
+    // Portrait cover first. Without one, fall back to the resized landscape banner, cropped to fit.
     let exists = |p: &&String| std::path::Path::new(p.as_str()).exists();
-    let banner = game.backdrop_path.as_ref().filter(exists);
-    let is_banner = banner.is_some();
-    let art_path = banner
-        .or_else(|| game.cover_path.as_ref().filter(exists))
-        .map(|p| crate::rom::thumbs::hero_image(p));
+    let art_path = game
+        .cover_path
+        .as_ref()
+        .filter(exists)
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            game.backdrop_path
+                .as_ref()
+                .filter(exists)
+                .map(|p| crate::rom::thumbs::hero_image(p))
+        });
 
     let mut art = div()
         .id("hub-art")
@@ -112,11 +119,7 @@ pub fn game_detail_view(
         .bg(hex(&c.bg_elevated));
     match art_path {
         Some(path) => {
-            art = art.child(img(path).size_full().object_fit(if is_banner {
-                ObjectFit::Cover
-            } else {
-                ObjectFit::Contain
-            }));
+            art = art.child(img(path).size_full().object_fit(ObjectFit::Cover));
         }
         None => {
             art = art.child(
@@ -169,7 +172,7 @@ pub fn game_detail_view(
         (Icon::Cloud, "Saves & Cloud"),
         (Icon::Gear, "Game Options"),
     ];
-    let mut buttons = div().w(px(art_w)).flex().flex_col().gap_2();
+    let mut buttons = div().w(px(col_w)).flex().flex_col().gap_2();
     for (i, (glyph, label)) in rows.into_iter().enumerate() {
         let focused = i == props.focused;
         let pop = if focused {
@@ -225,7 +228,7 @@ pub fn game_detail_view(
         .gap_4()
         .p(px(col_pad))
         .child(div().h(px(back_h)).flex().items_center().child(back))
-        .child(art)
+        .child(div().w(px(col_w)).flex().justify_center().child(art))
         .child(buttons);
 
     // Right column: everything about the game.
@@ -263,6 +266,10 @@ pub fn game_detail_view(
     }
     if !game.genres.is_empty() {
         facts.push(game.genres.join(", "));
+    }
+    // Only show `id` when it looks like a readable disc serial (skip 64-char SHA-256 hashes).
+    if !game.id.is_empty() && game.id.len() <= 16 {
+        facts.push(game.id.clone());
     }
 
     let info = div()
@@ -326,14 +333,26 @@ pub fn game_detail_view(
         .when(!facts.is_empty(), |d| {
             d.child(
                 div()
-                    .text_size(gpui_kit::rems(20. / 16.))
+                    .px_5()
+                    .py_2()
+                    .rounded(px(10.))
+                    .bg(hex(&crate::ui::components::buttons::alpha(&c.bg_surface, "b0")))
+                    .border_1()
+                    .border_color(hex(&crate::ui::components::buttons::alpha(&c.line(), "66")))
+                    .text_size(gpui_kit::rems(18. / 16.))
                     .text_color(hex(&c.text_muted))
                     .child(SharedString::from(facts.join("  ·  "))),
             )
         })
         .child(
             div()
-                .text_size(gpui_kit::rems(22. / 16.))
+                .px_6()
+                .py_5()
+                .rounded(px(16.))
+                .bg(hex(&crate::ui::components::buttons::alpha(&c.bg_surface, "cc")))
+                .border_1()
+                .border_color(hex(&crate::ui::components::buttons::alpha(&c.line(), "77")))
+                .text_size(gpui_kit::rems(20. / 16.))
                 .text_color(hex(&c.text_secondary))
                 .child(SharedString::from(
                     game.summary.clone().unwrap_or_else(|| "No description for this game yet.".into()),

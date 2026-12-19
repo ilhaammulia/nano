@@ -3,5 +3,4 @@
 
 pub mod cloud;
 pub mod engine;
-pub mod manifest;
 pub mod snapshot;

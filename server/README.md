@@ -1,10 +1,10 @@
-# Nano cloud save server
+# Nano Cloud Save Server
 
-A small self-hosted service that keeps saves in sync between every device running Nano. It stores each person's PS2 memory cards, PS2 save states, PSP saves and PSP save states. Nano uploads new saves while you play and after a game closes, and downloads the newest copy before the next launch.
+**A lightweight, self-hosted sync server for [Nano](../README.md).**
 
-One server can serve a whole household: every account has its own private saves. It is a single Rust binary with no external database, packaged as a Docker image, and it speaks a small HTTP API.
+`nano-server` is a single Rust binary (no external database required) packaged as a Docker image. It stores per-account save archives, retains the last 5 older versions of every save, and exposes a minimal HTTP API for automatic cloud sync across devices.
 
-## Run it with Docker
+## Quick Start (Docker)
 
 ```sh
 cd server
@@ -15,16 +15,14 @@ docker run -d --name nano-server --restart unless-stopped \
   nano-server
 ```
 
-Check that it is up:
+Verify it is healthy:
 
 ```sh
 curl http://localhost:8787/v1/health
 # ok
 ```
 
-The container stores everything in the `/data` volume (`nano-saves` above) and listens on port 8787.
-
-The same setup as a Compose file:
+### Docker Compose
 
 ```yaml
 services:
@@ -39,129 +37,104 @@ services:
     environment:
       NANO_DATA: /data
       NANO_BIND: 0.0.0.0:8787
-      # Turn off new sign-ups once everyone has an account:
+      # Disable open registration once all accounts exist:
       # NANO_SIGNUP: "off"
 
 volumes:
   nano-saves:
 ```
 
-## Run it without Docker
+## Running from Source
+
+Requires Rust stable:
 
 ```sh
 cd server
 cargo build --release
-./target/release/nano-server          # data goes to ./nano-data
+./target/release/nano-server          # stores data in ./nano-data
 ```
 
-On Windows run `.\target\release\nano-server.exe`. You need Rust stable.
+## Environment Variables
 
-## Settings
-
-All settings are environment variables:
-
-| Variable | Default | What it does |
+| Variable | Default | Description |
 |---|---|---|
-| `NANO_DATA` | `./nano-data` (`/data` in the Docker image) | Folder where accounts and saves are stored |
-| `NANO_BIND` | `0.0.0.0:8787` | Address and port to listen on |
-| `NANO_SIGNUP` | `on` | Set to `off` to stop new accounts from being created. Existing accounts keep signing in |
+| `NANO_DATA` | `./nano-data` (`/data` in Docker) | Directory for accounts and save archives |
+| `NANO_BIND` | `0.0.0.0:8787` | Listen address and port |
+| `NANO_SIGNUP` | `on` | Set to `off` to disable new account registration |
 
-## Connect Nano
+## Connecting Nano
 
-There is nothing to create on the server. Accounts are made from the Nano app.
+Accounts are created directly from the app. On each device, open **Settings → Cloud Saves** (or **Saves → Sign in to cloud saves**) and enter:
 
-On every device, open **Settings → Cloud Saves** (or **Saves → Sign in to cloud saves**) and fill in:
+1. **Server address** (e.g., `http://homelab:8787`; `http://` is added automatically if omitted).
+2. **Username** (created automatically on first sign-in while `NANO_SIGNUP=on`).
+3. **Password** (minimum 8 characters; sent once and never stored by Nano).
 
-1. **Server address**, for example `http://homelab:8787`. Plain `homelab:8787` works too; Nano adds `http://`.
-2. **Username.** If it is new, the server creates the account.
-3. **Password**, at least 8 characters. It is sent once and never stored in Nano. The server keeps only a salted argon2 hash, and Nano keeps a sign-in token.
+Syncing then runs automatically:
 
-Do the same on each device with the same username and password. Then syncing runs by itself:
+- **Before launch:** downloads newer saves from the server.
+- **During play:** uploads changed saves a few seconds after modification (never overwrites local files mid-game).
+- **After exit:** runs a full bidirectional sync.
 
-- **Before a game starts:** Nano syncs first, downloading any save that is newer on the server, then launches the game.
-- **While a game is running:** when a save file changes, Nano uploads it a few seconds later, so a crash does not lose progress. It never downloads during play.
-- **After a game closes:** Nano runs a full sync a few seconds later to upload anything still newer locally and pick up saves from other devices.
-
-You can also run **Sync now** from **Settings → Cloud Saves**, or **Sync saves now** on the Saves screen. **Change account** signs in as someone else; **Sign out** forgets the token on this device.
-
-Once everyone has an account, restart the server with `NANO_SIGNUP=off` to stop strangers from creating more.
-
-## Managing accounts
+## Account Management
 
 ```sh
-nano-server user list              # show accounts and how many devices are signed in
-nano-server user remove alice      # stop logins for alice; her saves stay on disk
+nano-server user list              # list accounts and signed-in device counts
+nano-server user remove alice      # revoke logins for alice (preserves saves on disk)
 ```
 
-With Docker, prefix the same commands with `docker exec nano-server`:
+With Docker:
 
 ```sh
 docker exec nano-server nano-server user list
 ```
 
-If you changed `NANO_DATA` from its default, set the same value when running these commands.
+## Synced Save Types
 
-## What syncs
-
-Nano finds saves in the emulators' own save folders (a portable folder beside the emulator, or the usual per-user Documents folder) and syncs four kinds:
-
-| Kind | Where it comes from |
+| Kind | Source |
 |---|---|
-| `ps2-memcards` | PCSX2 memory cards (`.ps2`, `.mc2` files or card folders) |
+| `ps2-memcards` | PCSX2 memory cards (`.ps2`, `.mc2`, or card folders) |
 | `ps2-states` | PCSX2 save states (`.p2s`) |
 | `psp-saves` | PPSSPP savedata folders (`PSP/SAVEDATA`) |
 | `psp-states` | PPSSPP save states (`.ppst`) |
 
-Each save is packed into a zip and compared by SHA-256 hash. Zips are deterministic, so the same save content always produces the same hash.
+Each archive is a deterministic zip compared by SHA-256 hash. Conflicts keep the newest copy while backing up the displaced version locally (`data/backups/`) and on the server (`versions/`, latest 5 per save). Stale uploads fail safely with HTTP `409`.
 
-## How conflicts are handled
+## Storage Layout
 
-- If only one side changed, the newer side is copied over.
-- If both sides changed since the last sync, the newest copy wins. The other copy is not lost: when Nano replaces a local save it first backs it up to `data/backups/`, and before the server overwrites a save it keeps the previous version in `versions/`.
-- The server rejects a stale upload: if the copy on the server changed since the device last synced, the upload gets a `409` answer and nothing is overwritten.
-- After Nano installs or downloads a save, it verifies the SHA-256 hash of the bytes before writing them.
-- Save states only load on the same emulator version, so keep PCSX2 and PPSSPP updated on all devices.
-
-## Data on disk
-
-Everything lives under `NANO_DATA`:
-
-```
-accounts.json                                              accounts, password hashes and hashed device tokens
+```text
+accounts.json                                              accounts, Argon2 hashes, SHA-256 device tokens
 users/<username>/saves/<kind>/<name>.zip                   current save archive
-users/<username>/saves/<kind>/<name>.json                  metadata: key, hash, size, modified, device, dir
-users/<username>/versions/<kind>/<name>/<timestamp>.zip    older versions (the latest 5 per save)
+users/<username>/saves/<kind>/<name>.json                  metadata (key, hash, size, modified, device, dir)
+users/<username>/versions/<kind>/<name>/<timestamp>.zip    previous versions (latest 5 per save)
 ```
 
-Back up the whole data folder or Docker volume. It holds both the accounts and the saves.
+## Security
 
-## Security notes
-
-- The server speaks plain HTTP. Passwords are sent only on sign-in and the device token is sent on every request. Run it on a trusted home network, or put it behind an HTTPS reverse proxy (Caddy, Traefik, Nginx) or a VPN such as Tailscale or WireGuard for access from outside.
-- Passwords are stored only as argon2 hashes. Device tokens are stored only as SHA-256 hashes, and each account can have up to 20 signed-in devices.
-- New accounts can be created by anyone who can reach the server while `NANO_SIGNUP` is on. Turn it off once everyone has signed up.
-- Signing out in Nano clears the token on that device only. To cut an account off, run `nano-server user remove <name>`.
-- Keep `data/nano.toml` in Nano private too: it holds the device token for your account.
+- The server speaks plain HTTP. Run it on a trusted LAN, behind a TLS reverse proxy (Caddy, Traefik, Nginx), or over a VPN (Tailscale, WireGuard) when exposed remotely.
+- Passwords are stored as salted **Argon2** hashes; device tokens are stored as **SHA-256** hashes (up to 20 devices per account).
+- Set `NANO_SIGNUP=off` once everyone has an account.
+- Keep `data/nano.toml` on client devices private.
 
 ## HTTP API
 
-All endpoints except `/v1/health` and `/v1/login` need `Authorization: Bearer <token>`.
+All endpoints except `/v1/health` and `/v1/login` require `Authorization: Bearer <token>`.
 
-| Method | Path | Purpose |
+| Method | Path | Description |
 |---|---|---|
-| `GET` | `/v1/health` | Returns `ok`; needs no auth |
-| `POST` | `/v1/login` | Body `{"username","password"}`. Returns `{"token","created"}`. Creates the account if the username is free and sign-up is on. `400` invalid username or short password, `401` wrong password, `403` sign-up off |
-| `GET` | `/v1/saves` | Lists the signed-in user's saves as JSON metadata (`key`, `hash`, `size`, `modified`, `device`, `dir`) |
-| `GET` | `/v1/saves/{kind}/{name}` | Downloads one save archive, or `404` |
-| `PUT` | `/v1/saves/{kind}/{name}` | Uploads one save archive |
+| `GET` | `/v1/health` | Health check (`ok`); unauthenticated |
+| `POST` | `/v1/login` | JSON `{"username","password"}` → `{"token","created"}` (`400` invalid input, `401` bad password, `403` sign-up disabled) |
+| `GET` | `/v1/saves` | List the authenticated user's save metadata |
+| `GET` | `/v1/saves/{kind}/{name}` | Download a save archive (`404` if missing) |
+| `PUT` | `/v1/saves/{kind}/{name}` | Upload a save archive (max 1 GiB) |
 
 `PUT` headers:
 
-| Header | Meaning |
+| Header | Description |
 |---|---|
-| `X-Nano-Hash` | SHA-256 hex of the request body. A mismatch returns `400` |
-| `X-Nano-Base` | Hash the device last synced (optional). If the server copy differs, the answer is `409` and the current metadata is returned |
-| `X-Nano-Device` | Name of the uploading device, stored in metadata |
-| `X-Nano-Dir` | `1` when the save is a folder |
+| `X-Nano-Hash` | Required SHA-256 hex digest of the body (`400` on mismatch) |
+| `X-Nano-Base` | Optional previously synced hash (`409` if server copy changed) |
+| `X-Nano-Device` | Device name recorded in metadata |
+| `X-Nano-Dir` | `1` when the save represents a directory |
 
-Uploading the same content the server already has returns `200` without writing anything. Request bodies are limited to 1 GiB. `kind` and `name` must be 1 to 200 characters, cannot be `.` or `..`, and cannot contain slashes, backslashes, control characters or any of `:*?"<>|`.
+Identical uploads return `200` without rewriting disk state. `kind` and `name` must be 1–200 characters, cannot be `.` or `..`, and cannot contain `/`, `\`, control characters, or `:*?"<>|`.

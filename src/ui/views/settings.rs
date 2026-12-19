@@ -36,6 +36,18 @@ impl SettingsCategory {
         }
     }
 
+    pub fn description(&self) -> &'static str {
+        match self {
+            SettingsCategory::Appearance => "Theme, UI sound effects, motion, and text size.",
+            SettingsCategory::Controllers => "Vibration feedback and button layout options.",
+            SettingsCategory::Emulators => "Paths and setup for PCSX2, PPSSPP, and Azahar.",
+            SettingsCategory::Cloud => "Account sync with your self-hosted Nano server.",
+            SettingsCategory::Discord => "Show what you are playing via Discord Rich Presence.",
+            SettingsCategory::Library => "Startup scanning, cover downloads, and metadata keys.",
+            SettingsCategory::About => "App version, license, and in-app updates.",
+        }
+    }
+
     pub fn all() -> Vec<SettingsCategory> {
         vec![
             SettingsCategory::Appearance,
@@ -603,19 +615,33 @@ pub fn settings_view(
                     .py_2()
                     .child(
                         div()
-                            .text_size(gpui_kit::rems(20. / 16.))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(hex(&c.text_primary))
-                            .child(cat.label()),
+                            .flex()
+                            .flex_col()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .text_size(gpui_kit::rems(20. / 16.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(hex(&c.text_primary))
+                                    .child(cat.label()),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(hex(&c.text_muted))
+                                    .child(cat.description()),
+                            ),
                     )
-                    .when(!state.in_category, |d| {
-                        d.child(
-                            div()
-                                .text_xs()
-                                .text_color(hex(&c.text_muted))
-                                .child("Press → to edit"),
-                        )
-                    }),
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(hex(&c.text_muted))
+                            .child(if state.in_category {
+                                "Press ← for categories"
+                            } else {
+                                "Press → to edit"
+                            }),
+                    ),
             )
             .child(
                 div()

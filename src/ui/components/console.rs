@@ -138,12 +138,17 @@ pub fn shelf_card(
     let lift = if focused { 6.0 * pop } else { 0.0 };
     let radius = 14.0;
 
-    let art = game_art(game).or_else(|| {
-        game.cover_path
-            .as_ref()
-            .filter(|p| std::path::Path::new(p).exists())
-            .map(|p| crate::rom::thumbs::card_image(p))
-    });
+    let art = game
+        .backdrop_path
+        .as_ref()
+        .filter(|p| std::path::Path::new(p).exists())
+        .map(|p| crate::rom::thumbs::hero_image(p))
+        .or_else(|| {
+            game.cover_path
+                .as_ref()
+                .filter(|p| std::path::Path::new(p).exists())
+                .map(|p| crate::rom::thumbs::card_image(p))
+        });
 
     let mut card = div()
         .id(id)
@@ -187,6 +192,21 @@ pub fn shelf_card(
     let scrim = if focused { "e6" } else { "a8" };
     let title_px = if focused { 22.0 } else { 17.0 };
     card
+        .when(game.is_favorite, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .top(px(10.))
+                    .right(px(10.))
+                    .size(px(26.))
+                    .rounded(px(13.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(hex(&alpha(&c.bg_base, "b8")))
+                    .child(icon(Icon::Star, 14., &c.accent_secondary)),
+            )
+        })
         .child(
             div()
                 .absolute()
@@ -266,6 +286,10 @@ pub fn utility_card(
         .border_3()
         .border_color(if focused { hex(&c.focus_ring) } else { hex(&alpha(&c.line(), "88")) })
         .when(focused, |d| d.shadow_lg())
+        .when(!focused, |d| {
+            let ring = alpha(&c.focus_ring, "b0");
+            d.hover(move |s| s.border_color(hex(&ring)))
+        })
         .child(icon(glyph, if focused { 46. } else { 38. }, &icon_color))
         .child(
             div()
@@ -342,7 +366,22 @@ pub fn library_tile(
                     let ring = alpha(&c.focus_ring, "b0");
                     d.hover(move |s| s.border_color(hex(&ring)))
                 })
-                .child(face),
+                .child(face)
+                .when(game.is_favorite, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .top(px(8.))
+                            .right(px(8.))
+                            .size(px(26.))
+                            .rounded(px(13.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(hex(&alpha(&c.bg_base, "b8")))
+                            .child(icon(Icon::Star, 14., &c.accent_secondary)),
+                    )
+                }),
         )
         .child(
             div()

@@ -592,13 +592,13 @@ impl NanoShell {
         if !covers.is_empty() {
             thread::spawn(move || crate::rom::thumbs::backfill(covers));
         }
-        // Background results are checked 10 times a second, or 60 while something animates.
+        // Background results are checked 5 times a second while idle, or 60 while something animates.
         cx.spawn(move |this: WeakEntity<NanoShell>, cx: &mut AsyncApp| {
             let mut app = (&*cx).clone();
             async move {
                 let mut was_animating = false;
                 loop {
-                    let wait = if was_animating { 16 } else { 100 };
+                    let wait = if was_animating { 16 } else { 200 };
                     app.background_executor().timer(Duration::from_millis(wait)).await;
                     let step = this.update(&mut app, |this, cx| {
                         let changed = this.tick_background(cx);
@@ -4204,6 +4204,10 @@ impl NanoShell {
                         backdrop_path = Some(path.to_string_lossy().into_owned());
                     }
                 }
+                // The old banner belongs to the previous match: drop it when there is no new one.
+                if backdrop_path.is_none() {
+                    crate::rom::rawg::remove_old_art(&cache_dir.join(&game_id), "banner", None);
+                }
 
                 let genres_str = chosen.genres.as_ref().map(|gs| {
                     gs.iter()
@@ -5617,7 +5621,7 @@ pub fn run() {
                     }
                     // No pad plugged in: only hot-plug needs noticing, so wake rarely.
                     let pad_present = gilrs.as_ref().map_or(false, |g| g.gamepads().any(|(_, p)| p.is_connected()));
-                    let wait = if chord { 16 } else if pad_present { 25 } else { 120 };
+                    let wait = if chord { 16 } else if pad_present { 25 } else { 250 };
                     app.background_executor().timer(Duration::from_millis(wait)).await;
                 }
             }

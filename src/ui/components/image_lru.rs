@@ -10,7 +10,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 /// Most pictures kept decoded at once (cards are ~0.2 MB, hero art ~2 MB).
-const MAX_IMAGES: usize = 80;
+/// Kept modest for low-RAM handhelds while comfortably covering visible shelves and transitions.
+const MAX_IMAGES: usize = 48;
 
 pub struct LruImageCache {
     items: HashMap<u64, (ImageCacheItem, u64)>,

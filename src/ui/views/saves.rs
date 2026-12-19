@@ -580,13 +580,15 @@ pub fn saves_view(
     let count = state.card_count();
     let n_groups = state.groups.len();
     let total_saves: usize = state.groups.iter().map(|g| g.saves.len()).sum();
+    let total_bytes: u64 = state.group_stats.iter().map(|(bytes, _)| *bytes).sum();
     let intro = if total_saves == 0 {
-        "No saves found yet. Play a game in PCSX2 or PPSSPP and its memory card or save states will show up here.".to_string()
+        "Saves from PCSX2, PPSSPP, and Azahar appear here automatically once you play.".to_string()
     } else {
         format!(
-            "{total_saves} save file{} for {n_groups} game{} · right-click a card or press Options (≡) to see what you can do",
+            "{total_saves} save file{} · {n_groups} game{} · {} total — click a card or press Options (≡) for actions",
             if total_saves == 1 { "" } else { "s" },
             if n_groups == 1 { "" } else { "s" },
+            human_size(total_bytes),
         )
     };
 
@@ -720,7 +722,37 @@ pub fn saves_view(
                 .overflow_y_scroll()
                 .w_full()
                 .track_scroll(&crate::ui::components::motion::follow_scroll("saves", state.focused.saturating_sub(1) / cols))
-                .child(rows),
+                .when(total_saves == 0, |d| {
+                    d.child(
+                        div()
+                            .w(px(grid_w))
+                            .py_12()
+                            .px_6()
+                            .rounded(px(12.))
+                            .bg(hex(&c.bg_surface))
+                            .border_1()
+                            .border_color(hex(&c.line()))
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap_2()
+                            .child(icon(Icon::Disc, 34.0, &c.text_muted))
+                            .child(
+                                div()
+                                    .text_size(gpui_kit::rems(18. / 16.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(hex(&c.text_primary))
+                                    .child("No saves yet"),
+                            )
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(hex(&c.text_muted))
+                                    .child("Play a game in PCSX2, PPSSPP, or Azahar and its memory cards or save states will show up here."),
+                            ),
+                    )
+                })
+                .when(total_saves > 0, |d| d.child(rows)),
         );
 
     let mut root = div().relative().size_full().child(page("Saves", &state.status, body, c, cx));

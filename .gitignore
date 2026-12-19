@@ -12,12 +12,8 @@
 # Environment files
 .env
 
-# SQLite database (local only)
-data/nano.db
-
-# Theme cache / user themes
-data/themes/
-data/cache/
+# Local runtime data (db, wal/shm, settings, roms, saves, caches, themes)
+/data/
 
 # Save files (generated per-session)
 saves/
