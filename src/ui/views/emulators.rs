@@ -138,6 +138,17 @@ pub fn cards() -> Vec<EmuCard> {
     out
 }
 
+/// Responsive column count for the emulator card grid.
+pub fn grid_cols(win_w: f32) -> usize {
+    if win_w >= 1180.0 {
+        3
+    } else if win_w >= 760.0 {
+        2
+    } else {
+        1
+    }
+}
+
 /// View state.
 #[derive(Debug, Clone, Default)]
 pub struct EmulatorsState {
@@ -147,26 +158,34 @@ pub struct EmulatorsState {
 }
 
 impl EmulatorsState {
-    pub fn move_focus(&mut self, delta: isize) {
+    pub fn move_focus(&mut self, dx: isize, dy: isize, cols: usize) {
         if let Some(menu) = &mut self.menu {
+            let delta = if dy != 0 { dy } else { dx };
             let n = menu.entries().len() as isize;
-            if n > 0 {
+            if n > 0 && delta != 0 {
                 menu.focused = (menu.focused as isize + delta).rem_euclid(n) as usize;
             }
             return;
         }
         let n = cards().len() as isize;
-        if n > 0 {
-            self.focused = (self.focused as isize + delta).rem_euclid(n) as usize;
+        if n > 0 && (dx != 0 || dy != 0) {
+            let next = self.focused as isize + dx + dy * cols.max(1) as isize;
+            self.focused = next.rem_euclid(n) as usize;
         }
     }
 }
 
 pub fn emulators_view(
     state: &EmulatorsState,
+    win_w: f32,
     c: &crate::ui::theme::SemanticColorTokens,
     cx: &mut Context<NanoShell>,
 ) -> impl IntoElement {
+    let cols = grid_cols(win_w);
+    let gap = 16.0f32;
+    let avail = (win_w - 64.0).max(320.0);
+    let card_w = ((avail - gap * (cols as f32 - 1.0)) / cols as f32).clamp(260.0, 420.0);
+
     let card_list: Vec<AnyElement> = cards()
         .into_iter()
         .enumerate()
@@ -182,57 +201,36 @@ pub fn emulators_view(
             };
             div()
                 .id(("emu-card", i))
-                .w_full()
-                .px_5()
-                .py_4()
-                .rounded(px(8.))
+                .w(px(card_w))
+                .h(px(210.))
+                .flex_none()
+                .p_5()
+                .rounded(px(12.))
                 .cursor_pointer()
                 .bg(hex(&if focused { c.bg_elevated.clone() } else { c.bg_surface.clone() }))
                 .border_color(hex(&if focused { c.focus_ring.clone() } else { c.line() }))
                 .border_3()
                 .flex()
                 .flex_col()
-                .gap_2()
+                .justify_between()
+                .gap_3()
                 .on_click(cx.listener(move |this, _, _, cx| this.emulator_click(i, cx)))
                 .child(
                     div()
                         .flex()
-                        .items_center()
+                        .items_start()
                         .justify_between()
-                        .gap_4()
+                        .gap_3()
                         .child(
                             div()
+                                .size(px(64.))
+                                .flex_none()
                                 .flex()
                                 .items_center()
-                                .gap_3()
-                                .child(
-                                    div()
-                                        .size(px(44.))
-                                        .flex_none()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .rounded(px(10.))
-                                        .bg(hex(&c.bg_base))
-                                        .child(crate::ui::components::icons::emulator_logo(&card.id, 28.)),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(gpui_kit::rems(22. / 16.))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(hex(&c.text_primary))
-                                        .child(card.name),
-                                )
-                                .child(
-                                    div()
-                                        .px_2()
-                                        .py_0p5()
-                                        .rounded(px(10.))
-                                        .bg(hex(&c.bg_base))
-                                        .text_xs()
-                                        .text_color(hex(&c.text_muted))
-                                        .child(card.platform),
-                                ),
+                                .justify_center()
+                                .rounded(px(12.))
+                                .bg(hex(&c.bg_base))
+                                .child(crate::ui::components::icons::emulator_logo(&card.id, 44.)),
                         )
                         .child(
                             div()
@@ -248,13 +246,53 @@ pub fn emulators_view(
                 )
                 .child(
                     div()
-                        .text_sm()
-                        .text_color(hex(&c.text_secondary))
-                        .child(card.detail),
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_size(gpui_kit::rems(20. / 16.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(hex(&c.text_primary))
+                                        .text_ellipsis()
+                                        .child(card.name),
+                                )
+                                .child(
+                                    div()
+                                        .px_2()
+                                        .py_0p5()
+                                        .rounded(px(10.))
+                                        .bg(hex(&c.bg_base))
+                                        .text_xs()
+                                        .text_color(hex(&c.text_muted))
+                                        .child(card.platform),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(hex(&c.text_secondary))
+                                .child(card.detail),
+                        ),
                 )
                 .into_any_element()
         })
         .collect();
+
+    let mut rows = div().w_full().flex().flex_col().gap(px(gap));
+    let mut iter = card_list.into_iter();
+    loop {
+        let chunk: Vec<AnyElement> = iter.by_ref().take(cols).collect();
+        if chunk.is_empty() {
+            break;
+        }
+        rows = rows.child(div().w_full().flex().gap(px(gap)).children(chunk));
+    }
 
     let mut content = div()
         .relative()
@@ -264,13 +302,21 @@ pub fn emulators_view(
         .flex_col()
         .gap_3()
         .w_full()
-        .children(card_list)
         .child(
             div()
-                .pt_3()
-                .text_sm()
-                .text_color(hex(&c.text_muted))
-                .child("Emulators are saved in data/emulators and launched automatically."),
+                .id("emu-grid-scroll")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .w_full()
+                .child(rows)
+                .child(
+                    div()
+                        .pt_4()
+                        .text_sm()
+                        .text_color(hex(&c.text_muted))
+                        .child("Emulators are saved in data/emulators and launched automatically."),
+                ),
         );
 
     if let Some(menu) = &state.menu {

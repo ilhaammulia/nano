@@ -3279,19 +3279,24 @@ impl NanoShell {
                 }
                 _ => return,
             },
-            Some(View::Emulators) => match key {
-                "up" | "left" => self.emulators_state.move_focus(-1),
-                "down" | "right" => self.emulators_state.move_focus(1),
-                "enter" => self.run_emulator_action(),
-                "escape" | "menu" => {
-                    if self.emulators_state.menu.is_some() {
-                        self.emulators_state.menu = None;
-                    } else {
-                        let _ = self.nav.pop();
+            Some(View::Emulators) => {
+                let cols = crate::ui::views::emulators::grid_cols(self.win_w);
+                match key {
+                    "up" => self.emulators_state.move_focus(0, -1, cols),
+                    "down" => self.emulators_state.move_focus(0, 1, cols),
+                    "left" => self.emulators_state.move_focus(-1, 0, cols),
+                    "right" => self.emulators_state.move_focus(1, 0, cols),
+                    "enter" => self.run_emulator_action(),
+                    "escape" | "menu" => {
+                        if self.emulators_state.menu.is_some() {
+                            self.emulators_state.menu = None;
+                        } else {
+                            let _ = self.nav.pop();
+                        }
                     }
+                    _ => return,
                 }
-                _ => return,
-            },
+            }
             Some(View::CloudLogin) => match key {
                 "up" => self.cloud_login_state.move_focus(-1),
                 "down" | "tab" => self.cloud_login_state.move_focus(1),
@@ -3938,7 +3943,7 @@ impl Render for NanoShell {
             Some(View::Library) => self.library_view(&c, cx).into_any_element(),
             Some(View::Settings) => settings_view(&self.settings_state, &c, cx).into_any_element(),
             Some(View::RomManager) => rom_manager_view(&self.rom_manager_state, &c, cx).into_any_element(),
-            Some(View::Emulators) => emulators_view(&self.emulators_state, &c, cx).into_any_element(),
+            Some(View::Emulators) => emulators_view(&self.emulators_state, self.win_w, &c, cx).into_any_element(),
             Some(View::Saves) => saves_view(&self.saves_state, self.win_w, window.viewport_size().height.into(), &c, cx).into_any_element(),
             Some(View::CloudLogin) => cloud_login_view(&self.cloud_login_state, &c, cx).into_any_element(),
             Some(View::Discord) => crate::ui::views::discord_setup::discord_view(&self.discord_state, &c, cx).into_any_element(),
