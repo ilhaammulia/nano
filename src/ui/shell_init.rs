@@ -179,6 +179,8 @@ impl NanoShell {
             boot_started: Some(crate::ui::components::busy::anim_ms()),
             hero_prev_game: None,
             hero_fade_start: None,
+            news_items: Vec::new(),
+            news_pending: Arc::new(Mutex::new(None)),
             subscription,
         };
         let initial = if THEMES.contains(&config_ref.theme.as_str()) {
@@ -203,6 +205,13 @@ impl NanoShell {
         let covers: Vec<String> = shell.games.iter().filter_map(|g| g.cover_path.clone()).collect();
         if !covers.is_empty() {
             thread::spawn(move || crate::rom::thumbs::backfill(covers));
+        }
+        // Fetch up to 4 gaming RSS headlines once in the background when enabled (no polling loop).
+        if config_ref.show_news {
+            shell_news::spawn_fetch(
+                shell.news_pending.clone(),
+                shell_news::NewsRegion::from_config(&config_ref.news_region),
+            );
         }
         // Background results are checked 60x/s while animating, 5x/s while active, and ~1.6x/s while idle.
         cx.spawn(move |this: WeakEntity<NanoShell>, cx: &mut AsyncApp| {

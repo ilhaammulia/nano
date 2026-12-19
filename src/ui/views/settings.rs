@@ -90,6 +90,10 @@ pub enum SettingsAction {
     EditRaApiKey,
     /// Turn Discord Rich Presence on or off.
     ToggleDiscord,
+    /// Show or hide gaming RSS news headlines on the home screen.
+    ToggleHomeNews,
+    /// Switch gaming RSS news region between Global and Indonesian.
+    CycleNewsRegion,
     /// Check GitHub Releases for a newer Nano and install it if there is one.
     CheckForUpdates,
     /// Open the Nano server sign-in screen, optionally focusing a field (0 host, 1 user, 2 password).
@@ -126,6 +130,8 @@ pub struct SettingsState {
     pub vibration: bool,
     pub auto_scan: bool,
     pub download_covers: bool,
+    pub show_news: bool,
+    pub news_region: String,
     /// Nano server address, username and whether a sign-in token is stored.
     pub cloud_server: String,
     pub cloud_username: String,
@@ -167,6 +173,8 @@ impl SettingsState {
             vibration: false,
             auto_scan: config.auto_scan,
             download_covers: config.download_covers,
+            show_news: config.show_news,
+            news_region: config.news_region.clone(),
             cloud_server: config.cloud.server_url.clone(),
             cloud_username: config.cloud.username.clone(),
             cloud_signed_in: !config.cloud.server_url.trim().is_empty()
@@ -195,6 +203,15 @@ impl SettingsState {
                 SettingsOption { label: "UI sounds".into(), value: if self.ui_sounds { "On" } else { "Off" }.into() },
                 SettingsOption { label: "Reduce motion".into(), value: if self.reduce_motion { "On" } else { "Off" }.into() },
                 SettingsOption { label: "Large text".into(), value: if self.large_text { "On" } else { "Off" }.into() },
+                SettingsOption { label: "Home news".into(), value: if self.show_news { "On" } else { "Off" }.into() },
+                SettingsOption {
+                    label: "News region".into(),
+                    value: if self.news_region.eq_ignore_ascii_case("indonesian") || self.news_region.eq_ignore_ascii_case("id") {
+                        "Indonesian"
+                    } else {
+                        "Global"
+                    }.into(),
+                },
             ],
             SettingsCategory::Controllers => vec![
                 SettingsOption { label: "Vibration".into(), value: if self.vibration { "On" } else { "Off" }.into() },
@@ -311,6 +328,8 @@ impl SettingsState {
             "UI sounds" => Some(SettingsAction::ToggleSounds),
             "Reduce motion" => Some(SettingsAction::ToggleReduceMotion),
             "Large text" => Some(SettingsAction::ToggleLargeText),
+            "Home news" => Some(SettingsAction::ToggleHomeNews),
+            "News region" => Some(SettingsAction::CycleNewsRegion),
             "Vibration" => Some(SettingsAction::ToggleVibration),
             "Auto-scan on start" => Some(SettingsAction::ToggleAutoScan),
             "Download covers" => Some(SettingsAction::ToggleDownloadCovers),

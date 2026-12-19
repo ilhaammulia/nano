@@ -5,6 +5,7 @@ pub mod views;
 pub mod components;
 mod library_state;
 mod shell_home;
+mod shell_news;
 mod shell_library;
 mod shell_menus;
 mod shell_rawg;
@@ -281,6 +282,10 @@ pub struct NanoShell {
     hero_prev_game: Option<Game>,
     /// When the hero cross-fade started (anim ms), or None when idle.
     hero_fade_start: Option<u128>,
+    /// Gaming RSS headlines fetched once at startup for the home screen.
+    news_items: Vec<shell_news::NewsItem>,
+    /// Slot populated by the one-shot startup RSS fetch thread.
+    news_pending: Arc<Mutex<Option<Vec<shell_news::NewsItem>>>>,
     #[allow(dead_code)]
     subscription: Subscription,
 }

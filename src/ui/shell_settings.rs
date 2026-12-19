@@ -230,6 +230,56 @@ impl NanoShell {
                 self.settings_state.status = format!("Download covers: {}", if on { "On" } else { "Off" });
                 cx.notify();
             }
+            SettingsAction::ToggleHomeNews => {
+                self.settings_state.show_news = !self.settings_state.show_news;
+                let on = self.settings_state.show_news;
+                let path = self.data_dir.join("nano.toml");
+                let _ = crate::application::SettingsUseCase::update_and_save(
+                    &self.config,
+                    &path,
+                    |cfg| cfg.show_news = on,
+                );
+                if on {
+                    if self.news_items.is_empty() {
+                        let region = shell_news::NewsRegion::from_config(&self.settings_state.news_region);
+                        shell_news::spawn_fetch(self.news_pending.clone(), region);
+                    }
+                    self.settings_state.status = "Home news: On".into();
+                } else {
+                    self.news_items.clear();
+                    if let Ok(mut slot) = self.news_pending.lock() {
+                        *slot = None;
+                    }
+                    self.settings_state.status = "Home news: Off".into();
+                }
+                cx.notify();
+            }
+            SettingsAction::CycleNewsRegion => {
+                let next = match shell_news::NewsRegion::from_config(&self.settings_state.news_region) {
+                    shell_news::NewsRegion::Global => shell_news::NewsRegion::Indonesian,
+                    shell_news::NewsRegion::Indonesian => shell_news::NewsRegion::Global,
+                };
+                let value = match next {
+                    shell_news::NewsRegion::Global => "global",
+                    shell_news::NewsRegion::Indonesian => "indonesian",
+                };
+                self.settings_state.news_region = value.to_string();
+                let path = self.data_dir.join("nano.toml");
+                let _ = crate::application::SettingsUseCase::update_and_save(
+                    &self.config,
+                    &path,
+                    |cfg| cfg.news_region = value.to_string(),
+                );
+                self.news_items.clear();
+                if let Ok(mut slot) = self.news_pending.lock() {
+                    *slot = None;
+                }
+                if self.settings_state.show_news {
+                    shell_news::spawn_fetch(self.news_pending.clone(), next);
+                }
+                self.settings_state.status = format!("News region: {}", next.label());
+                cx.notify();
+            }
             SettingsAction::EditGamesDbKey => {
                 self.tgdb_key_draft = self.cfg().thegamesdb.api_key;
                 self.keyboard_state = Some(KeyboardState::default());

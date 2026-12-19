@@ -159,6 +159,12 @@ impl NanoShell {
             self.ra_progress.insert(game_id, label);
             changed = true;
         }
+        if let Some(items) = self.news_pending.lock().ok().and_then(|mut slot| slot.take()) {
+            if self.settings_state.show_news {
+                self.news_items = items;
+                changed = true;
+            }
+        }
         // Auto-close expired notifications and screen status toasts even while idle.
         let now = std::time::Instant::now();
         let before = self.notifications.len();

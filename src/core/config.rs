@@ -36,10 +36,20 @@ pub struct NanoConfig {
     /// Download cover pictures from RAWG. Off keeps only the text info.
     #[serde(default = "yes")]
     pub download_covers: bool,
+    /// Show lightweight gaming RSS news headlines on the home screen.
+    #[serde(default = "yes")]
+    pub show_news: bool,
+    /// Gaming news region: "global" or "indonesian".
+    #[serde(default = "default_news_region")]
+    pub news_region: String,
 }
 
 fn yes() -> bool {
     true
+}
+
+fn default_news_region() -> String {
+    "global".into()
 }
 
 impl Default for NanoConfig {
@@ -58,6 +68,8 @@ impl Default for NanoConfig {
             large_text: false,
             auto_scan: true,
             download_covers: true,
+            show_news: true,
+            news_region: default_news_region(),
         }
     }
 }
@@ -188,5 +200,7 @@ mod discord_tests {
     fn new_config_scans_and_downloads_covers() {
         let c = NanoConfig::default();
         assert!(c.auto_scan && c.download_covers);
+        assert!(c.show_news);
+        assert_eq!(c.news_region, "global");
     }
 }

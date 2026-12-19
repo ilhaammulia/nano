@@ -20,7 +20,21 @@ impl NanoShell {
         let focused = self.focused.min(n.saturating_sub(1));
         let hero_game = self.games[focused].clone();
         let backdrop = self.home_backdrop(&hero_game, c);
-        let title_block = self.home_title_block(&hero_game, n, pad, s, cx, c);
+        let title_block = self.home_title_block(&hero_game, n, s, cx, c);
+        let show_news_panel = self.settings_state.show_news
+            && self.win_w >= 1080.0
+            && !self.news_items.is_empty();
+        let mut hero_row = div()
+            .w_full()
+            .px(px(pad))
+            .pb(px(14.))
+            .flex()
+            .items_end()
+            .gap(px(28.))
+            .child(div().flex_1().min_w_0().child(title_block));
+        if show_news_panel {
+            hero_row = hero_row.child(self.home_news_panel(cx, c));
+        }
         let shelf = self.home_shelf(n, pad, s, cx, c);
 
         div()
@@ -36,7 +50,7 @@ impl NanoShell {
                     .flex_col()
                     .child(div().w_full().flex().justify_end().px(px(pad)).pt(px(4.)).child(tabs))
                     .child(div().flex_1().min_h_0())
-                    .child(title_block)
+                    .child(hero_row)
                     .child(shelf),
             )
             .into_any_element()
@@ -203,15 +217,12 @@ impl NanoShell {
         &self,
         hero_game: &Game,
         n: usize,
-        pad: f32,
         s: f32,
         cx: &mut Context<Self>,
         c: &crate::ui::theme::SemanticColorTokens,
     ) -> gpui_kit::Div {
         let mut title_block = div()
             .w_full()
-            .px(px(pad))
-            .pb(px(12.))
             .flex()
             .flex_col()
             .gap_2();
@@ -230,25 +241,50 @@ impl NanoShell {
                 meta.push("NEW TO LIBRARY".into());
             }
 
+            let mut meta_row = div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(components::console::meta_chip(game.platform.to_uppercase(), c));
+            if let Some(rating) = game.rating.filter(|r| *r > 0.0) {
+                meta_row = meta_row.child(components::console::meta_chip(
+                    format!("★ {rating:.1}"),
+                    c,
+                ));
+            }
+            if let Some(year) = game.release_year {
+                meta_row = meta_row.child(components::console::meta_chip(year.to_string(), c));
+            }
+            if let Some(ra_label) = self
+                .ra_progress
+                .get(&game.id)
+                .and_then(|v| v.as_deref())
+                .filter(|t| !t.trim().is_empty())
+            {
+                meta_row = meta_row.child(components::console::meta_chip(ra_label.to_uppercase(), c));
+            }
+            meta_row = meta_row.child(div().pl_1().child(components::console::eyebrow(meta.join("  ·  "), c)));
+
             let fg = c.on_fill(&c.accent_primary);
             let play_hover = crate::ui::mix(&c.accent_primary, "#FFFFFF", 0.14);
             let play_fg = fg.clone();
             let play_game = game.clone();
             let play_btn = div()
                 .id("home-play")
-                .h(px(56.))
+                .h(px(54.))
                 .px(px(26.))
-                .rounded(px(28.))
+                .rounded(px(27.))
                 .flex()
                 .items_center()
                 .gap_3()
                 .cursor_pointer()
                 .bg(hex(&c.accent_primary))
                 .text_color(hex(&fg))
-                .text_size(gpui_kit::rems(19. / 16.))
+                .text_size(gpui_kit::rems(18. / 16.))
                 .font_weight(FontWeight::BOLD)
                 .hover(move |st| st.bg(hex(&play_hover)))
-                .child(components::icons::icon(components::icons::Icon::Play, 22., &play_fg))
+                .child(components::icons::icon(components::icons::Icon::Play, 20., &play_fg))
                 .child("PLAY")
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.global::<AudioPlayer>().play_launch();
@@ -256,18 +292,77 @@ impl NanoShell {
                     cx.notify();
                 }));
 
+            let details_game = game.clone();
+            let sec_bg = crate::ui::components::buttons::alpha(&c.text_primary, "1a");
+            let sec_hover = crate::ui::components::buttons::alpha(&c.text_primary, "2b");
+            let sec_border = crate::ui::components::buttons::alpha(&c.text_primary, "22");
+            let details_btn = div()
+                .id("home-details")
+                .h(px(54.))
+                .px(px(22.))
+                .rounded(px(27.))
+                .border_1()
+                .border_color(hex(&sec_border))
+                .bg(hex(&sec_bg))
+                .hover(move |st| st.bg(hex(&sec_hover)))
+                .flex()
+                .items_center()
+                .gap_2()
+                .cursor_pointer()
+                .text_color(hex(&c.text_primary))
+                .text_size(gpui_kit::rems(15. / 16.))
+                .font_weight(FontWeight::BOLD)
+                .child("DETAILS")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.global::<AudioPlayer>().play_select();
+                    this.launch_game_hub(details_game.clone(), cx);
+                    cx.notify();
+                }));
+
+            let fav = game.is_favorite;
+            let fav_icon = if fav {
+                components::icons::Icon::Star
+            } else {
+                components::icons::Icon::StarOutline
+            };
+            let fav_color = if fav { &c.accent_primary } else { &c.text_primary };
+            let fav_bg = crate::ui::components::buttons::alpha(&c.text_primary, "1a");
+            let fav_hover = crate::ui::components::buttons::alpha(&c.text_primary, "2b");
+            let fav_border = crate::ui::components::buttons::alpha(&c.text_primary, "22");
+            let fav_btn = div()
+                .id("home-fav")
+                .h(px(54.))
+                .px(px(18.))
+                .rounded(px(27.))
+                .border_1()
+                .border_color(hex(&fav_border))
+                .bg(hex(&fav_bg))
+                .hover(move |st| st.bg(hex(&fav_hover)))
+                .flex()
+                .items_center()
+                .gap_2()
+                .cursor_pointer()
+                .text_color(hex(&c.text_primary))
+                .text_size(gpui_kit::rems(14. / 16.))
+                .font_weight(FontWeight::BOLD)
+                .child(components::icons::icon(fav_icon, 18., fav_color))
+                .child(if fav { "SAVED" } else { "FAVORITE" })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.toggle_favorite();
+                    cx.notify();
+                }));
+
+            let summary = game
+                .summary
+                .as_deref()
+                .map(|t| truncate_summary(t, 165))
+                .unwrap_or_default();
+
             title_block = title_block
+                .child(meta_row)
                 .child(
                     div()
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .child(components::console::meta_chip(game.platform.to_uppercase(), c))
-                        .child(components::console::eyebrow(meta.join("  ·  "), c)),
-                )
-                .child(
-                    div()
-                        .max_w(px(980.))
+                        .max_w(px(900.))
                         .w_full()
                         .overflow_hidden()
                         .text_ellipsis()
@@ -276,7 +371,26 @@ impl NanoShell {
                         .text_color(hex(&c.text_primary))
                         .child(SharedString::from(game.title.clone())),
                 )
-                .child(div().flex().items_center().gap_3().pt_1().child(play_btn));
+                .when(!summary.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .max_w(px(720.))
+                            .text_size(gpui_kit::rems(15. * s.min(1.15) / 16.))
+                            .line_height(gpui_kit::rems(21. * s.min(1.15) / 16.))
+                            .text_color(hex(&c.text_secondary))
+                            .child(SharedString::from(summary)),
+                    )
+                })
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .pt_1()
+                        .child(play_btn)
+                        .child(details_btn)
+                        .child(fav_btn),
+                );
         } else {
             let library = self.focused == n;
             let (title, meta, cta) = if library {
@@ -434,6 +548,92 @@ impl NanoShell {
         );
 
         shelf.child(div().w(px(34.)).h(px(1.)).flex_none())
+    }
+
+    fn home_news_panel(
+        &self,
+        cx: &mut Context<Self>,
+        c: &crate::ui::theme::SemanticColorTokens,
+    ) -> gpui_kit::Div {
+        let panel_bg = crate::ui::components::buttons::alpha(&c.bg_surface, "cc");
+        let panel_border = crate::ui::components::buttons::alpha(&c.text_primary, "1a");
+        let region_label = shell_news::NewsRegion::from_config(&self.settings_state.news_region).label();
+        let mut panel = div()
+            .w(px(340.))
+            .flex_none()
+            .p_4()
+            .rounded(px(16.))
+            .bg(hex(&panel_bg))
+            .border_1()
+            .border_color(hex(&panel_border))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .pb_1()
+                    .child(components::console::eyebrow("GAMING NEWS", c))
+                    .child(
+                        div()
+                            .text_size(gpui_kit::rems(11. / 16.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(hex(&c.text_muted))
+                            .child(SharedString::from(region_label.to_uppercase())),
+                    ),
+            );
+
+        for (i, item) in self.news_items.iter().take(4).enumerate() {
+            let link = item.link.clone();
+            let hover_bg = crate::ui::components::buttons::alpha(&c.text_primary, "12");
+            let row = div()
+                .id(("home-news-item", i))
+                .w_full()
+                .px_2()
+                .py_1()
+                .rounded(px(10.))
+                .cursor_pointer()
+                .hover(move |st| st.bg(hex(&hover_bg)))
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .w_full()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .text_size(gpui_kit::rems(13. / 16.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(hex(&c.text_primary))
+                        .child(SharedString::from(item.title.clone())),
+                )
+                .child(
+                    div()
+                        .text_size(gpui_kit::rems(11. / 16.))
+                        .text_color(hex(&c.text_muted))
+                        .child(SharedString::from(item.source.clone())),
+                )
+                .on_click(cx.listener(move |_, _, _, _| {
+                    shell_news::open_url(&link);
+                }));
+            panel = panel.child(row);
+        }
+        panel
+    }
+}
+
+fn truncate_summary(raw: &str, max_chars: usize) -> String {
+    let flat = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() <= max_chars {
+        return flat;
+    }
+    let cut: String = flat.chars().take(max_chars).collect();
+    if let Some(pos) = cut.rfind(' ') {
+        format!("{}…", cut[..pos].trim_end())
+    } else {
+        format!("{cut}…")
     }
 }
 
