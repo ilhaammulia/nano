@@ -395,10 +395,17 @@ pub fn library_tile(
         )
         .child(
             div()
-                .text_size(gpui_kit::rems(12. / 16.))
-                .font_weight(FontWeight::BOLD)
-                .text_color(hex(&plat_color))
-                .child(SharedString::from(game.platform.to_uppercase())),
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .child(crate::ui::components::icons::emulator_logo(&game.platform, 14.))
+                .child(
+                    div()
+                        .text_size(gpui_kit::rems(12. / 16.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(hex(&plat_color))
+                        .child(SharedString::from(game.platform.to_uppercase())),
+                ),
         )
 }
 

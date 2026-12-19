@@ -5687,7 +5687,7 @@ impl NanoShell {
             .relative()
             .size_full()
             .overflow_hidden()
-            .child(components::console::backdrop(art, 0.62, c))
+            .child(components::console::backdrop(art, 0.48, c))
             .child(
                 div()
                     .relative()

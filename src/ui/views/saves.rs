@@ -376,6 +376,7 @@ fn save_card(
         .bg(hex(&bg))
         .border_3()
         .border_color(hex(&if focused { c.focus_ring.clone() } else { transparent }))
+        .when(focused, |d| d.shadow_lg())
         .when(!focused, |d| d.hover(move |st| st.bg(hex(&hover_bg)).border_color(hex(&hover_ring))))
         .child(thumb)
         .child(
@@ -618,16 +619,20 @@ pub fn saves_view(
                 "Sign In",
             ),
         };
+        let banner_hover_bg = crate::ui::mix(&c.bg_elevated, &c.accent_primary, 0.14);
+        let banner_hover_ring = crate::ui::components::buttons::alpha(&c.focus_ring, "66");
         div()
             .id(("save-card", 0usize))
             .w(px(grid_w))
             .px_5()
             .py_3()
-            .rounded(px(8.))
+            .rounded(px(12.))
             .cursor_pointer()
             .bg(hex(&bg))
             .border_3()
             .border_color(hex(&if focused { c.focus_ring.clone() } else { c.line() }))
+            .when(focused, |d| d.shadow_lg())
+            .when(!focused, move |d| d.hover(move |st| st.bg(hex(&banner_hover_bg)).border_color(hex(&banner_hover_ring))))
             .flex()
             .items_center()
             .gap_4()
