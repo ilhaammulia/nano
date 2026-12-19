@@ -52,85 +52,89 @@ impl NanoShell {
         });
     }
 
-    /// Save the TheGamesDB key typed in Settings → Library and use it right away.
-    pub(crate) fn save_tgdb_key(&mut self, cx: &mut Context<Self>) {
-        let key = std::mem::take(&mut self.tgdb_key_draft).trim().to_string();
+    fn persist_credential(
+        &mut self,
+        value: String,
+        removed_msg: &str,
+        saved_msg: &str,
+        update_cfg: impl FnOnce(&mut NanoConfig, String),
+        update_state: impl FnOnce(&mut SettingsState, String),
+    ) -> bool {
         let path = self.data_dir.join("nano.toml");
         let _ = crate::application::SettingsUseCase::update_and_save(
             &self.config,
             &path,
-            |cfg| cfg.thegamesdb.api_key = key.clone(),
+            |cfg| update_cfg(cfg, value.clone()),
         );
-        let rawg = self.cfg().rawg.api_key;
-        cx.set_global(RawgClient::new(rawg).with_thegamesdb(key.clone()));
-        self.settings_state.tgdb_key = key.clone();
-        if key.is_empty() {
-            self.settings_state.status = "TheGamesDB key removed".into();
+        let empty = value.is_empty();
+        update_state(&mut self.settings_state, value);
+        self.settings_state.status = if empty {
+            removed_msg.into()
         } else {
-            self.settings_state.status = "TheGamesDB key saved".into();
-            if self.cfg().auto_scan {
-                self.scan_missing(cx);
-            }
+            saved_msg.into()
+        };
+        !empty
+    }
+
+    fn refresh_rawg_client(&mut self, trigger_scan: bool, cx: &mut Context<Self>) {
+        let cfg = self.cfg();
+        cx.set_global(RawgClient::new(cfg.rawg.api_key).with_thegamesdb(cfg.thegamesdb.api_key));
+        if trigger_scan && cfg.auto_scan {
+            self.scan_missing(cx);
         }
+    }
+
+    /// Save the TheGamesDB key typed in Settings → Library and use it right away.
+    pub(crate) fn save_tgdb_key(&mut self, cx: &mut Context<Self>) {
+        let key = std::mem::take(&mut self.tgdb_key_draft).trim().to_string();
+        let has_value = self.persist_credential(
+            key,
+            "TheGamesDB key removed",
+            "TheGamesDB key saved",
+            |cfg, v| cfg.thegamesdb.api_key = v,
+            |s, v| s.tgdb_key = v,
+        );
+        self.refresh_rawg_client(has_value, cx);
         cx.notify();
     }
 
     /// Save the RetroAchievements username typed in Settings → RetroAchievements.
     pub(crate) fn save_ra_username(&mut self, cx: &mut Context<Self>) {
         let username = std::mem::take(&mut self.ra_username_draft).trim().to_string();
-        let path = self.data_dir.join("nano.toml");
-        let _ = crate::application::SettingsUseCase::update_and_save(
-            &self.config,
-            &path,
-            |cfg| cfg.retroachievements.username = username.clone(),
+        self.persist_credential(
+            username,
+            "RetroAchievements username cleared",
+            "RetroAchievements username saved",
+            |cfg, v| cfg.retroachievements.username = v,
+            |s, v| s.ra_username = v,
         );
-        self.settings_state.ra_username = username.clone();
-        self.settings_state.status = if username.is_empty() {
-            "RetroAchievements username cleared".into()
-        } else {
-            "RetroAchievements username saved".into()
-        };
         cx.notify();
     }
 
     /// Save the RetroAchievements Web API key typed in Settings → RetroAchievements.
     pub(crate) fn save_ra_key(&mut self, cx: &mut Context<Self>) {
         let key = std::mem::take(&mut self.ra_key_draft).trim().to_string();
-        let path = self.data_dir.join("nano.toml");
-        let _ = crate::application::SettingsUseCase::update_and_save(
-            &self.config,
-            &path,
-            |cfg| cfg.retroachievements.api_key = key.clone(),
+        self.persist_credential(
+            key,
+            "RetroAchievements API key removed",
+            "RetroAchievements API key saved",
+            |cfg, v| cfg.retroachievements.api_key = v,
+            |s, v| s.ra_api_key = v,
         );
-        self.settings_state.ra_api_key = key.clone();
-        self.settings_state.status = if key.is_empty() {
-            "RetroAchievements API key removed".into()
-        } else {
-            "RetroAchievements API key saved".into()
-        };
         cx.notify();
     }
 
     /// Save the RAWG key typed in Settings → Library and use it right away.
     pub(crate) fn save_rawg_key(&mut self, cx: &mut Context<Self>) {
         let key = std::mem::take(&mut self.rawg_key_draft).trim().to_string();
-        let path = self.data_dir.join("nano.toml");
-        let _ = crate::application::SettingsUseCase::update_and_save(
-            &self.config,
-            &path,
-            |cfg| cfg.rawg.api_key = key.clone(),
+        let has_value = self.persist_credential(
+            key,
+            "RAWG key removed. Covers and info are off",
+            "RAWG key saved",
+            |cfg, v| cfg.rawg.api_key = v,
+            |s, v| s.rawg_key = v,
         );
-        let tgdb = self.cfg().thegamesdb.api_key;
-        cx.set_global(RawgClient::new(key.clone()).with_thegamesdb(tgdb));
-        self.settings_state.rawg_key = key.clone();
-        if key.is_empty() {
-            self.settings_state.status = "RAWG key removed. Covers and info are off".into();
-        } else {
-            self.settings_state.status = "RAWG key saved".into();
-            if self.cfg().auto_scan {
-                self.scan_missing(cx);
-            }
-        }
+        self.refresh_rawg_client(has_value, cx);
         cx.notify();
     }
 
