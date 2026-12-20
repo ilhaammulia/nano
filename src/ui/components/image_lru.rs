@@ -9,11 +9,11 @@ use gpui_kit::{
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Limits for decoded pictures. Cards are ~0.2 MB, shelf banners ~0.5 MB and hero art
-/// ~2 MB, so 12 MB covers every visible picture plus a few screens around it, and 24
-/// entries also bound how many decodes can be in flight during fast navigation.
-const MAX_IMAGES: usize = 24;
-const MAX_BYTES: usize = 12 * 1024 * 1024;
+/// Limits for decoded pictures. Card thumbnails are ~195 KB decoded (180x270), shelf
+/// banners ~520 KB (480x270) and hero art ~2 MB (960x540). Keeping up to 96 entries /
+/// 36 MB prevents scroll thrashing in large libraries while still bounding memory tightly.
+const MAX_IMAGES: usize = 96;
+const MAX_BYTES: usize = 36 * 1024 * 1024;
 
 pub struct LruImageCache {
     /// Key -> (load handle, last use tick, decoded size in bytes).

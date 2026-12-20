@@ -104,6 +104,12 @@ pub fn shelf_image(media: &str) -> PathBuf {
 /// Make the small landscape copies of a banner (Home shelf and big hero backdrop).
 /// Returns the shelf copy, or None if the picture can't be read.
 pub fn make_banner_thumbs(banner: &Path) -> Option<PathBuf> {
+    let out = make_banner_thumbs_raw(banner)?;
+    clear_cache();
+    Some(out)
+}
+
+fn make_banner_thumbs_raw(banner: &Path) -> Option<PathBuf> {
     let out = shelf_path(banner);
     let img = image::open(banner).ok()?;
     let shelf = img.resize_to_fill(SHELF_W, SHELF_H, image::imageops::FilterType::Triangle).to_rgb8();
@@ -113,12 +119,17 @@ pub fn make_banner_thumbs(banner: &Path) -> Option<PathBuf> {
         let hero = img.resize_to_fill(HERO_W, HERO_H, image::imageops::FilterType::Triangle).to_rgb8();
         let _ = hero.save_with_format(hero_path(banner), image::ImageFormat::Jpeg);
     }
-    clear_cache();
     Some(out)
 }
 
 /// Make (or refresh) the card-sized copy. Returns its path, or None if the picture can't be read.
 pub fn make_thumb(cover: &Path) -> Option<PathBuf> {
+    let out = make_thumb_raw(cover)?;
+    clear_cache();
+    Some(out)
+}
+
+fn make_thumb_raw(cover: &Path) -> Option<PathBuf> {
     let out = thumb_path(cover);
     let img = image::open(cover).ok()?;
     let small = img.resize_to_fill(W, H, image::imageops::FilterType::Triangle).to_rgb8();
@@ -130,7 +141,6 @@ pub fn make_thumb(cover: &Path) -> Option<PathBuf> {
         img.to_rgb8()
     };
     let _ = hero.save_with_format(hero_path(cover), image::ImageFormat::Jpeg);
-    clear_cache();
     Some(out)
 }
 
@@ -146,10 +156,13 @@ pub fn card_image(cover: &str) -> PathBuf {
 
 /// Make small copies for every cover and banner that has none (media saved by older versions).
 pub fn backfill(covers: Vec<String>, banners: Vec<String>) {
+    let mut created = false;
     for c in covers {
         let cover = PathBuf::from(&c);
         if cover.is_file() && (!thumb_path(&cover).exists() || !hero_path(&cover).exists()) {
-            make_thumb(&cover);
+            if make_thumb_raw(&cover).is_some() {
+                created = true;
+            }
         }
     }
     for b in banners {
@@ -158,8 +171,13 @@ pub fn backfill(covers: Vec<String>, banners: Vec<String>) {
             .map(|(w, h)| w > HERO_W || h > HERO_H)
             .unwrap_or(false);
         if banner.is_file() && (!shelf_path(&banner).exists() || hero_missing) {
-            make_banner_thumbs(&banner);
+            if make_banner_thumbs_raw(&banner).is_some() {
+                created = true;
+            }
         }
+    }
+    if created {
+        clear_cache();
     }
 }
 
