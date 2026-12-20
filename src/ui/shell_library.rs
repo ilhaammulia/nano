@@ -219,7 +219,8 @@ impl NanoShell {
             row_count,
             cx.processor(move |this: &mut NanoShell, range: std::ops::Range<usize>, _window, cx| {
                 let focused = this.library_state.focused;
-                let games = this.library_state.games.clone();
+                let colors = &this.theme.colors;
+                let games = &this.library_state.games;
                 range
                     .map(|r| {
                         let mut row = div()
@@ -229,7 +230,6 @@ impl NanoShell {
                             .flex()
                             .gap(px(gap));
                         for i in (r * cols)..((r + 1) * cols).min(games.len()) {
-                            let colors = this.theme.colors.clone();
                             row = row.child(
                                 components::console::library_tile(
                                     "library",
@@ -239,7 +239,7 @@ impl NanoShell {
                                     tile_w,
                                     tile_h,
                                     i == focused,
-                                    &colors,
+                                    colors,
                                 )
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     if components::swipe::click_is_guarded(this.drag_ended) {

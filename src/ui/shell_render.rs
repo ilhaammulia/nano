@@ -31,11 +31,6 @@ impl Render for NanoShell {
                     .collect();
                 self.home_focus.set_items(items);
                 self.home_focus.set_focused(0);
-            } else {
-                let positions: Vec<(i32, i32)> = (0..n)
-                    .map(|i| (i as i32, 0))
-                    .collect();
-                self.home_focus.set_positions(&positions);
             }
             self.focused = self.home_focus.focused();
         }

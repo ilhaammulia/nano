@@ -18,6 +18,7 @@ const MAX_BYTES: usize = 12 * 1024 * 1024;
 pub struct LruImageCache {
     /// Key -> (load handle, last use tick, decoded size in bytes).
     items: HashMap<u64, (ImageCacheItem, u64, usize)>,
+    total_bytes: usize,
     tick: u64,
 }
 
@@ -35,8 +36,13 @@ fn image_bytes(item: &ImageCacheItem) -> usize {
 
 impl LruImageCache {
     pub fn new(cx: &mut App) -> Entity<Self> {
-        let e = cx.new(|_cx: &mut Context<Self>| Self { items: HashMap::new(), tick: 0 });
+        let e = cx.new(|_cx: &mut Context<Self>| Self {
+            items: HashMap::new(),
+            total_bytes: 0,
+            tick: 0,
+        });
         cx.observe_release(&e, |cache, cx| {
+            cache.total_bytes = 0;
             for (_, (item, _, _)) in std::mem::take(&mut cache.items) {
                 if let Some(Ok(image)) = item.get() {
                     cx.drop_image(image, None);
@@ -48,12 +54,7 @@ impl LruImageCache {
     }
 
     fn evict(&mut self, window: &mut Window, cx: &mut App, keep: u64) {
-        loop {
-            let total: usize = self.items.values().map(|(_, _, b)| *b).sum();
-            let over_bytes = total > MAX_BYTES && self.items.len() > 1;
-            if self.items.len() <= MAX_IMAGES && !over_bytes {
-                break;
-            }
+        while self.items.len() > MAX_IMAGES || (self.total_bytes > MAX_BYTES && self.items.len() > 1) {
             let Some(oldest) = self
                 .items
                 .iter()
@@ -63,7 +64,8 @@ impl LruImageCache {
             else {
                 break;
             };
-            if let Some((item, _, _)) = self.items.remove(&oldest) {
+            if let Some((item, _, bytes)) = self.items.remove(&oldest) {
+                self.total_bytes = self.total_bytes.saturating_sub(bytes);
                 if let Some(Ok(image)) = item.get() {
                     cx.drop_image(image, Some(window));
                 }
@@ -89,7 +91,11 @@ impl ImageCache for LruImageCache {
                 .or_insert_with(|| (ImageCacheItem::new(resource, cx), tick, 0));
             entry.1 = tick;
             let out = entry.0.use_image(window);
-            entry.2 = image_bytes(&entry.0);
+            let new_bytes = image_bytes(&entry.0);
+            if new_bytes != entry.2 {
+                self.total_bytes = self.total_bytes.saturating_sub(entry.2).saturating_add(new_bytes);
+                entry.2 = new_bytes;
+            }
             out
         };
         self.evict(window, cx, key);

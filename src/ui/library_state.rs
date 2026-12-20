@@ -42,33 +42,45 @@ pub(crate) struct LibraryState {
 impl LibraryState {
     /// Rebuild the filtered + sorted game list from the full library.
     pub fn refresh(&mut self, all: &[Game]) {
-        let mut out: Vec<Game> = all.iter().cloned().collect();
-        self.counts = [
-            all.len(),
-            all.iter().filter(|g| g.platform == "PS2").count(),
-            all.iter().filter(|g| g.platform == "PS1").count(),
-            all.iter().filter(|g| g.platform == "PSP").count(),
-            all.iter().filter(|g| g.platform == "GC").count(),
-            all.iter().filter(|g| g.platform == "3DS").count(),
-            all.iter().filter(|g| g.is_favorite).count(),
-            all.iter().filter(|g| g.last_played_at.is_some()).count(),
-        ];
-        let q = self.query.trim().to_lowercase();
-        if !q.is_empty() {
-            out.retain(|g| g.title.to_lowercase().contains(&q));
-        }
-        match self.filter {
-            LibraryFilter::PlayStation2 => out.retain(|g| g.platform == "PS2"),
-            LibraryFilter::PlayStation1 => out.retain(|g| g.platform == "PS1"),
-            LibraryFilter::PSP => out.retain(|g| g.platform == "PSP"),
-            LibraryFilter::GameCube => out.retain(|g| g.platform == "GC"),
-            LibraryFilter::Nintendo3DS => out.retain(|g| g.platform == "3DS"),
-            LibraryFilter::Favorites => out.retain(|g| g.is_favorite),
-            LibraryFilter::RecentlyPlayed => {
-                out.retain(|g| g.last_played_at.is_some());
+        // Compute all tab counts in a single pass.
+        let mut counts = [all.len(), 0, 0, 0, 0, 0, 0, 0];
+        for g in all {
+            match g.platform.as_str() {
+                "PS2" => counts[1] += 1,
+                "PS1" => counts[2] += 1,
+                "PSP" => counts[3] += 1,
+                "GC" => counts[4] += 1,
+                "3DS" => counts[5] += 1,
+                _ => {}
             }
-            LibraryFilter::All => {}
+            if g.is_favorite {
+                counts[6] += 1;
+            }
+            if g.last_played_at.is_some() {
+                counts[7] += 1;
+            }
         }
+        self.counts = counts;
+
+        // Filter by reference before cloning so large libraries don't clone excluded entries.
+        let q = self.query.trim().to_lowercase();
+        let has_q = !q.is_empty();
+        let mut out: Vec<Game> = all
+            .iter()
+            .filter(|g| match self.filter {
+                LibraryFilter::PlayStation2 => g.platform == "PS2",
+                LibraryFilter::PlayStation1 => g.platform == "PS1",
+                LibraryFilter::PSP => g.platform == "PSP",
+                LibraryFilter::GameCube => g.platform == "GC",
+                LibraryFilter::Nintendo3DS => g.platform == "3DS",
+                LibraryFilter::Favorites => g.is_favorite,
+                LibraryFilter::RecentlyPlayed => g.last_played_at.is_some(),
+                LibraryFilter::All => true,
+            })
+            .filter(|g| !has_q || g.title.to_lowercase().contains(&q))
+            .cloned()
+            .collect();
+
         match self.sort {
             LibrarySort::TitleAZ => out.sort_by(|a, b| a.title.cmp(&b.title)),
             LibrarySort::LastPlayed => {

@@ -97,22 +97,34 @@ async fn fetch_all(region: NewsRegion, cache_dir: &Path) -> Vec<NewsItem> {
         return Vec::new();
     };
 
+    // Fetch regional feeds concurrently so one slow source never blocks the other.
+    let mut feed_jobs = tokio::task::JoinSet::new();
+    for (order, &(source, url)) in region.feeds().iter().enumerate() {
+        let client = client.clone();
+        feed_jobs.spawn(async move {
+            let resp = client.get(url).send().await.ok()?;
+            if !resp.status().is_success() {
+                return None;
+            }
+            let body = resp.text().await.ok()?;
+            Some((order, parse_feed(&body, source, PER_FEED_LIMIT)))
+        });
+    }
+    let mut results = Vec::new();
+    while let Some(done) = feed_jobs.join_next().await {
+        if let Ok(Some(batch)) = done {
+            results.push(batch);
+        }
+    }
+    results.sort_by_key(|(order, _)| *order);
+
     let mut out = Vec::with_capacity(MAX_NEWS_ITEMS);
-    for &(source, url) in region.feeds() {
-        if out.len() >= MAX_NEWS_ITEMS {
+    for (_, batch) in results {
+        let remaining = MAX_NEWS_ITEMS.saturating_sub(out.len());
+        if remaining == 0 {
             break;
         }
-        let Ok(resp) = client.get(url).send().await else {
-            continue;
-        };
-        if !resp.status().is_success() {
-            continue;
-        }
-        let Ok(body) = resp.text().await else {
-            continue;
-        };
-        let remaining = (MAX_NEWS_ITEMS - out.len()).min(PER_FEED_LIMIT);
-        out.extend(parse_feed(&body, source, remaining));
+        out.extend(batch.into_iter().take(remaining));
     }
 
     // Download and downscale thumbnails in parallel. The cache keeps navigation and

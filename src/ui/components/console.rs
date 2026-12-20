@@ -16,8 +16,8 @@ use std::path::PathBuf;
 pub fn game_art(game: &Game) -> Option<PathBuf> {
     game.backdrop_path
         .as_ref()
-        .filter(|p| std::path::Path::new(p).exists())
-        .or_else(|| game.cover_path.as_ref().filter(|p| std::path::Path::new(p).exists()))
+        .filter(|p| crate::rom::thumbs::media_exists(p))
+        .or_else(|| game.cover_path.as_ref().filter(|p| crate::rom::thumbs::media_exists(p)))
         .map(|p| crate::rom::thumbs::hero_image(p))
 }
 
@@ -141,11 +141,11 @@ pub fn shelf_card(
     let backdrop = game
         .backdrop_path
         .as_ref()
-        .filter(|p| std::path::Path::new(p).exists());
+        .filter(|p| crate::rom::thumbs::media_exists(p));
     let cover = game
         .cover_path
         .as_ref()
-        .filter(|p| std::path::Path::new(p).exists());
+        .filter(|p| crate::rom::thumbs::media_exists(p));
     let art = backdrop
         .and_then(|p| crate::rom::thumbs::shelf_thumb(p))
         .or_else(|| cover.map(|p| crate::rom::thumbs::card_image(p)))
@@ -325,7 +325,7 @@ pub fn library_tile(
     let cover = game
         .cover_path
         .as_ref()
-        .filter(|p| std::path::Path::new(p).exists())
+        .filter(|p| crate::rom::thumbs::media_exists(p))
         .map(|p| crate::rom::thumbs::card_image(p));
     let face: AnyElement = match cover {
         Some(path) => img(path).size_full().object_fit(ObjectFit::Cover).into_any_element(),

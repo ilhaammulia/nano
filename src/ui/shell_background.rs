@@ -82,15 +82,15 @@ impl NanoShell {
         self.clear_current_page_status();
     }
 
-    pub(crate) fn current_page_status(&self) -> String {
+    pub(crate) fn current_page_status(&self) -> &str {
         match self.nav.current() {
-            Some(View::Settings) => self.settings_state.status.clone(),
-            Some(View::RomManager) => self.rom_manager_state.status.clone(),
-            Some(View::Saves) => self.saves_state.status.clone(),
-            Some(View::CloudLogin) => self.cloud_login_state.status.clone(),
-            Some(View::Discord) => self.discord_state.status.clone(),
-            Some(View::Emulators) => self.emulators_state.status.clone(),
-            _ => String::new(),
+            Some(View::Settings) => self.settings_state.status.as_str(),
+            Some(View::RomManager) => self.rom_manager_state.status.as_str(),
+            Some(View::Saves) => self.saves_state.status.as_str(),
+            Some(View::CloudLogin) => self.cloud_login_state.status.as_str(),
+            Some(View::Discord) => self.discord_state.status.as_str(),
+            Some(View::Emulators) => self.emulators_state.status.as_str(),
+            _ => "",
         }
     }
 
@@ -115,11 +115,11 @@ impl NanoShell {
             self.page_status_seen = None;
             return;
         }
-        let ttl = components::notifications::ttl(components::notifications::infer_kind(&text));
+        let ttl = components::notifications::ttl(components::notifications::infer_kind(text));
         let expired = match &self.page_status_seen {
-            Some((seen, at)) if seen == &text => now.duration_since(*at) >= ttl,
+            Some((seen, at)) if seen == text => now.duration_since(*at) >= ttl,
             _ => {
-                self.page_status_seen = Some((text, now));
+                self.page_status_seen = Some((text.to_string(), now));
                 false
             }
         };
@@ -133,10 +133,10 @@ impl NanoShell {
         if text.trim().is_empty() {
             return false;
         }
-        let ttl = components::notifications::ttl(components::notifications::infer_kind(&text));
+        let ttl = components::notifications::ttl(components::notifications::infer_kind(text));
         self.page_status_seen
             .as_ref()
-            .map(|(seen, at)| seen == &text && at.elapsed() < ttl)
+            .map(|(seen, at)| seen == text && at.elapsed() < ttl)
             .unwrap_or(false)
     }
 

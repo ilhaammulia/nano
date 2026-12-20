@@ -2,7 +2,9 @@
 //! decoding a full-size cover or banner for every card costs megabytes each, while
 //! an 180x270 copy costs under 200 KB decoded and a 480x270 banner under 520 KB.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 const W: u32 = 180;
 const H: u32 = 270;
@@ -10,6 +12,52 @@ const SHELF_W: u32 = 480;
 const SHELF_H: u32 = 270;
 const HERO_W: u32 = 960;
 const HERO_H: u32 = 540;
+const MAX_CACHE_ENTRIES: usize = 2048;
+
+#[derive(Clone, Copy, Hash, PartialEq, Eq)]
+enum PathKind {
+    Exists,
+    Card,
+    Shelf,
+    Hero,
+}
+
+fn path_cache() -> &'static Mutex<HashMap<(PathKind, String), Option<PathBuf>>> {
+    static CACHE: OnceLock<Mutex<HashMap<(PathKind, String), Option<PathBuf>>>> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+fn cached_lookup(kind: PathKind, key: &str, compute: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
+    if let Ok(guard) = path_cache().lock() {
+        if let Some(hit) = guard.get(&(kind, key.to_string())) {
+            return hit.clone();
+        }
+    }
+    let val = compute();
+    if let Ok(mut guard) = path_cache().lock() {
+        if guard.len() >= MAX_CACHE_ENTRIES {
+            guard.clear();
+        }
+        guard.insert((kind, key.to_string()), val.clone());
+    }
+    val
+}
+
+/// Drop cached lookups after new thumbnails are written to disk.
+pub fn clear_cache() {
+    if let Ok(mut guard) = path_cache().lock() {
+        guard.clear();
+    }
+}
+
+/// Cached `Path::exists()` check for media files so render loops don't `stat()` every frame.
+pub fn media_exists(path: &str) -> bool {
+    cached_lookup(PathKind::Exists, path, || {
+        let p = Path::new(path);
+        p.exists().then(|| p.to_path_buf())
+    })
+    .is_some()
+}
 
 /// `cover.jpg` -> `cover_hero.jpg`: a 960x540 copy for the big Home hero (about 1.5 MB decoded).
 pub fn hero_path(cover: &Path) -> PathBuf {
@@ -19,9 +67,12 @@ pub fn hero_path(cover: &Path) -> PathBuf {
 
 /// The picture the hero should show: the 960x540 copy when there is one.
 pub fn hero_image(cover: &str) -> PathBuf {
-    let cover = PathBuf::from(cover);
-    let hero = hero_path(&cover);
-    if hero.exists() { hero } else { cover }
+    cached_lookup(PathKind::Hero, cover, || {
+        let cover_p = PathBuf::from(cover);
+        let hero = hero_path(&cover_p);
+        Some(if hero.exists() { hero } else { cover_p })
+    })
+    .unwrap_or_else(|| PathBuf::from(cover))
 }
 
 /// `cover.jpg` -> `cover_card.jpg` in the same folder.
@@ -39,8 +90,10 @@ pub fn shelf_path(media: &Path) -> PathBuf {
 /// The small shelf copy of a backdrop, once it exists. None until `make_banner_thumbs`
 /// has run, so a shelf card can use the cover copy instead of decoding a full-size banner.
 pub fn shelf_thumb(media: &str) -> Option<PathBuf> {
-    let shelf = shelf_path(&PathBuf::from(media));
-    shelf.exists().then_some(shelf)
+    cached_lookup(PathKind::Shelf, media, || {
+        let shelf = shelf_path(&PathBuf::from(media));
+        shelf.exists().then_some(shelf)
+    })
 }
 
 /// The picture a 16:9 shelf card should show for a backdrop: the small copy when present.
@@ -60,6 +113,7 @@ pub fn make_banner_thumbs(banner: &Path) -> Option<PathBuf> {
         let hero = img.resize_to_fill(HERO_W, HERO_H, image::imageops::FilterType::Triangle).to_rgb8();
         let _ = hero.save_with_format(hero_path(banner), image::ImageFormat::Jpeg);
     }
+    clear_cache();
     Some(out)
 }
 
@@ -76,14 +130,18 @@ pub fn make_thumb(cover: &Path) -> Option<PathBuf> {
         img.to_rgb8()
     };
     let _ = hero.save_with_format(hero_path(cover), image::ImageFormat::Jpeg);
+    clear_cache();
     Some(out)
 }
 
 /// The picture a card should show: the small copy when there is one.
 pub fn card_image(cover: &str) -> PathBuf {
-    let cover = PathBuf::from(cover);
-    let thumb = thumb_path(&cover);
-    if thumb.exists() { thumb } else { cover }
+    cached_lookup(PathKind::Card, cover, || {
+        let cover_p = PathBuf::from(cover);
+        let thumb = thumb_path(&cover_p);
+        Some(if thumb.exists() { thumb } else { cover_p })
+    })
+    .unwrap_or_else(|| PathBuf::from(cover))
 }
 
 /// Make small copies for every cover and banner that has none (media saved by older versions).

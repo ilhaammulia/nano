@@ -26,6 +26,10 @@ pub enum Icon {
     Handheld,
     /// Upright console with a disc slot (PCSX2).
     Console,
+    /// Folded newspaper / RSS feed icon.
+    News,
+    /// Arrow leaving a rounded square (open external link).
+    ExternalLink,
 }
 
 fn path(icon: Icon) -> &'static str {
@@ -46,6 +50,8 @@ fn path(icon: Icon) -> &'static str {
         Icon::Handheld => r#"<g fill="none" stroke="C" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="6.5" width="21" height="11" rx="4"/><rect x="7.5" y="8.5" width="9" height="7" rx="1.2"/><path d="M4 10.5v3M2.5 12h3"/><circle cx="19" cy="11" r=".5" fill="C"/><circle cx="19" cy="13.2" r=".5" fill="C"/></g>"#,
         Icon::Console => r#"<g fill="none" stroke="C" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M9.5 7h5M9.5 10h5"/><circle cx="12" cy="16.2" r="1.6"/></g>"#,
         Icon::Disc => r#"<g fill="none" stroke="C" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></g>"#,
+        Icon::News => r#"<g fill="none" stroke="C" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h11A1.5 1.5 0 0 1 18 5.5V19a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 19z"/><path d="M18 8.5h1.5A1.5 1.5 0 0 1 21 10v8a2.5 2.5 0 0 1-2.5 2.5H16"/><path d="M7.5 8.5h7M7.5 12h7M7.5 15.5h4.5"/></g>"#,
+        Icon::ExternalLink => r#"<g fill="none" stroke="C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"/><path d="M10 14L20 4"/><path d="M19 13v5.5a1.5 1.5 0 0 1-1.5 1.5h-12A1.5 1.5 0 0 1 4 18.5v-12A1.5 1.5 0 0 1 5.5 5H11"/></g>"#,
     }
 }
 

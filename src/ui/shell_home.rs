@@ -26,7 +26,7 @@ impl NanoShell {
         let hero_row = div()
             .w_full()
             .px(px(pad))
-            .pb(px(if show_news { 6. } else { 14. }))
+            .pb(px(if show_news { 8. } else { 14. }))
             .flex()
             .items_end()
             .gap(px(28.))
@@ -570,47 +570,101 @@ impl NanoShell {
         shelf.child(div().w(px(34.)).h(px(1.)).flex_none())
     }
 
-    /// Contained news list under the game shelf: thumbnail on the left, headline,
-    /// summary and source/date details on the right.
+    /// Contained news panel under the game shelf: 16:9 thumbnail cards with
+    /// headline, summary, source/date metadata, and a subtle external-link cue.
     fn home_news_panel(
         &self,
         pad: f32,
         cx: &mut Context<Self>,
         c: &crate::ui::theme::SemanticColorTokens,
     ) -> gpui_kit::Div {
-        let panel_bg = crate::ui::components::buttons::alpha(&c.bg_surface, "d9");
-        let panel_border = crate::ui::components::buttons::alpha(&c.text_primary, "1c");
-        let row_hover = crate::ui::components::buttons::alpha(&c.text_primary, "12");
+        let s = self.ui_scale.clamp(0.9, 1.15);
+        let panel_bg = crate::ui::components::buttons::alpha(&c.bg_surface, "e0");
+        let panel_border = crate::ui::components::buttons::alpha(&c.text_primary, "1f");
+        let divider_bg = crate::ui::components::buttons::alpha(&c.text_primary, "14");
+        let card_bg = crate::ui::components::buttons::alpha(&c.bg_elevated, "73");
+        let card_border = crate::ui::components::buttons::alpha(&c.text_primary, "12");
+        let card_hover_bg = crate::ui::components::buttons::alpha(&c.bg_elevated, "cc");
+        let card_hover_border = crate::ui::components::buttons::alpha(&c.accent_primary, "66");
+        let chip_bg = crate::ui::components::buttons::alpha(&c.text_primary, "14");
+        let thumb_border = crate::ui::components::buttons::alpha(&c.text_primary, "18");
+        let link_icon_fg = crate::ui::components::buttons::alpha(&c.text_muted, "b3");
+
         let region_label =
             shell_news::NewsRegion::from_config(&self.settings_state.news_region).label();
         let cols = if self.win_w >= 1000.0 { 2 } else { 1 };
         let shown = self.news_items.len().min(if cols == 2 { 4 } else { 2 });
-        let gap = 8.0;
-        let inner_pad = 12.0;
-        // Leave a couple of pixels for the panel border so two columns never wrap.
+        let gap_x = (10.0 * s).round();
+        let gap_y = (8.0 * s).round();
+        let inner_pad = (14.0 * s).round();
+        // Account for the panel border so two columns never wrap onto an extra row.
         let inner_w = (self.win_w - 2.0 * pad - 2.0 * inner_pad - 2.0).max(200.0);
-        let col_w = (((inner_w - gap * (cols - 1) as f32) / cols as f32).floor()).max(160.0);
+        let col_w = (((inner_w - gap_x * (cols - 1) as f32) / cols as f32).floor()).max(160.0);
+
+        let thumb_w = (96.0 * s).round();
+        let thumb_h = (thumb_w * 9.0 / 16.0).round();
 
         let story_word = if shown == 1 { "STORY" } else { "STORIES" };
         let header = div()
+            .w_full()
             .flex()
             .items_center()
             .justify_between()
-            .child(components::console::eyebrow("GAMING NEWS", c))
             .child(
                 div()
-                    .text_size(gpui_kit::rems(11. / 16.))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(hex(&c.text_muted))
-                    .child(SharedString::from(format!(
-                        "{}  ·  {shown} {story_word}",
-                        region_label.to_uppercase()
-                    ))),
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(components::icons::icon(
+                        components::icons::Icon::News,
+                        (14.0 * s).round(),
+                        &c.accent_secondary,
+                    ))
+                    .child(
+                        div()
+                            .text_size(gpui_kit::rems(12. / 16.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(hex(&c.text_secondary))
+                            .child("GAMING NEWS"),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .h(px(20.))
+                            .px_2()
+                            .rounded(px(10.))
+                            .bg(hex(&chip_bg))
+                            .flex()
+                            .items_center()
+                            .text_size(gpui_kit::rems(10. / 16.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(hex(&c.text_secondary))
+                            .child(SharedString::from(region_label.to_uppercase())),
+                    )
+                    .child(
+                        div()
+                            .text_size(gpui_kit::rems(10.5 / 16.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(hex(&c.text_muted))
+                            .child(SharedString::from(format!("{shown} {story_word}"))),
+                    ),
             );
 
-        let mut list = div().w_full().flex().flex_wrap().gap_x(px(gap)).gap_y(px(4.));
-        let thumb_bg = crate::ui::mix(&c.bg_elevated, &c.accent_primary, 0.20);
-        let thumb_fg = crate::ui::components::buttons::alpha(&c.accent_secondary, "dd");
+        let mut list = div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .gap_x(px(gap_x))
+            .gap_y(px(gap_y));
+        let fallback_a = crate::ui::mix(&c.bg_elevated, &c.accent_primary, 0.28);
+        let fallback_b = crate::ui::mix(&c.bg_surface, &c.accent_secondary, 0.14);
+        let fallback_fg = crate::ui::components::buttons::alpha(&c.text_primary, "d9");
+
         for (i, item) in self.news_items.iter().take(shown).enumerate() {
             let link = item.link.clone();
             let thumb_path = item
@@ -619,12 +673,18 @@ impl NanoShell {
                 .filter(|p| p.is_file())
                 .cloned();
             let mut thumb = div()
-                .w(px(72.))
-                .h(px(40.))
+                .w(px(thumb_w))
+                .h(px(thumb_h))
                 .flex_none()
                 .rounded(px(8.))
+                .border_1()
+                .border_color(hex(&thumb_border))
                 .overflow_hidden()
-                .bg(hex(&thumb_bg))
+                .bg(gpui_kit::linear_gradient(
+                    135.,
+                    gpui_kit::linear_color_stop(hex(&fallback_a), 0.0),
+                    gpui_kit::linear_color_stop(hex(&fallback_b), 1.0),
+                ))
                 .flex()
                 .items_center()
                 .justify_center();
@@ -639,9 +699,9 @@ impl NanoShell {
                     .unwrap_or_else(|| "N".into());
                 thumb = thumb.child(
                     div()
-                        .text_size(gpui_kit::rems(18. / 16.))
+                        .text_size(gpui_kit::rems(20. * s / 16.))
                         .font_weight(FontWeight::BOLD)
-                        .text_color(hex(&thumb_fg))
+                        .text_color(hex(&fallback_fg))
                         .child(SharedString::from(initial)),
                 );
             }
@@ -649,7 +709,8 @@ impl NanoShell {
             let mut details = div()
                 .flex()
                 .items_center()
-                .gap_1()
+                .gap(px(5.))
+                .pt(px(1.))
                 .text_size(gpui_kit::rems(10.5 / 16.))
                 .line_height(gpui_kit::rems(13. / 16.))
                 .child(
@@ -677,16 +738,16 @@ impl NanoShell {
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(1.))
+                .gap(px(2.))
                 .child(
                     div()
                         .w_full()
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .text_size(gpui_kit::rems(13. / 16.))
-                        .line_height(gpui_kit::rems(16. / 16.))
-                        .font_weight(FontWeight::MEDIUM)
+                        .text_size(gpui_kit::rems(13.5 * s.min(1.08) / 16.))
+                        .line_height(gpui_kit::rems(17. * s.min(1.08) / 16.))
+                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(hex(&c.text_primary))
                         .child(SharedString::from(item.title.clone())),
                 );
@@ -697,28 +758,41 @@ impl NanoShell {
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .text_size(gpui_kit::rems(12. / 16.))
-                        .line_height(gpui_kit::rems(14.5 / 16.))
+                        .text_size(gpui_kit::rems(11.5 * s.min(1.05) / 16.))
+                        .line_height(gpui_kit::rems(15. * s.min(1.05) / 16.))
                         .text_color(hex(&c.text_secondary))
                         .child(SharedString::from(item.summary.clone())),
                 );
             }
             right = right.child(details);
 
-            let row_hover = row_hover.clone();
+            let hover_bg = card_hover_bg.clone();
+            let hover_border = card_hover_border.clone();
             let row = div()
                 .id(("home-news-item", i))
                 .w(px(col_w))
-                .px_1()
-                .py(px(1.))
-                .rounded(px(10.))
+                .p(px(7.))
+                .rounded(px(12.))
+                .bg(hex(&card_bg))
+                .border_1()
+                .border_color(hex(&card_border))
                 .cursor_pointer()
-                .hover(move |st| st.bg(hex(&row_hover)))
+                .hover(move |st| st.bg(hex(&hover_bg)).border_color(hex(&hover_border)))
                 .flex()
                 .items_center()
-                .gap_2()
+                .gap(px(10.))
                 .child(thumb)
                 .child(right)
+                .child(
+                    div()
+                        .flex_none()
+                        .pr(px(3.))
+                        .child(components::icons::icon(
+                            components::icons::Icon::ExternalLink,
+                            13.,
+                            &link_icon_fg,
+                        )),
+                )
                 .on_click(cx.listener(move |_, _, _, _| {
                     shell_news::open_url(&link);
                 }));
@@ -728,21 +802,22 @@ impl NanoShell {
         let panel = div()
             .w_full()
             .px(px(inner_pad))
-            .py(px(6.))
-            .rounded(px(16.))
+            .py(px((10.0 * s).round()))
+            .rounded(px(14.))
             .bg(hex(&panel_bg))
             .border_1()
             .border_color(hex(&panel_border))
             .flex()
             .flex_col()
-            .gap(px(4.))
+            .gap(px(8.))
             .child(header)
+            .child(div().w_full().h(px(1.)).bg(hex(&divider_bg)))
             .child(list);
 
         div()
             .w_full()
             .px(px(pad))
-            .pb(px(4.))
+            .pb(px(10.))
             .child(panel)
     }
 }
