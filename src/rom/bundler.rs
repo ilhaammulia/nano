@@ -348,15 +348,17 @@ impl NanopackBundle {
             .map_err(io_err)?
         };
 
-        let platform_id = match platform.as_str() {
+        let platform_id = match platform.to_ascii_uppercase().as_str() {
             "PS2" => Some(8),
+            "PS1" | "PSX" => Some(10),
             "PSP" => Some(38),
+            "GC" | "GAMECUBE" => Some(2),
             "3DS" => Some(37),
             _ => None,
         };
 
         let results = igdb.search_games(&title, platform_id).await.map_err(|e| {
-            io::Error::new(io::ErrorKind::Other, format!("IGDB error: {e}"))
+            io::Error::new(io::ErrorKind::Other, format!("Metadata error: {e}"))
         })?;
 
         let Some(best) = results.into_iter().next() else {

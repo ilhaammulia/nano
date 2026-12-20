@@ -351,7 +351,7 @@ impl NanoShell {
                 .text_size(gpui_kit::rems(14. / 16.))
                 .font_weight(FontWeight::BOLD)
                 .child(components::icons::icon(fav_icon, 18., fav_color))
-                .child(if fav { "SAVED" } else { "FAVORITE" })
+                .child(if fav { "FAVORITED" } else { "FAVORITE" })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.toggle_favorite();
                     cx.notify();
@@ -401,7 +401,7 @@ impl NanoShell {
             let (title, meta, cta) = if library {
                 ("Library", "ALL YOUR GAMES IN ONE GRID", "OPEN LIBRARY")
             } else {
-                ("Add Games", "ISO, CHD, CSO, ZIP, 7Z OR NANOPACK", "ADD GAMES")
+                ("Add Games", "ISO, CHD, RVZ, 3DS, ZIP, 7Z OR NANOPACK", "ADD GAMES")
             };
             let fg = c.on_fill(&c.accent_primary);
             let hover = crate::ui::mix(&c.accent_primary, "#FFFFFF", 0.14);

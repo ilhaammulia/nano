@@ -57,11 +57,11 @@ impl NanoShell {
                     "Add to Favorites"
                 }
             })
-            .unwrap_or("Favorite / unfavorite");
+            .unwrap_or("Add to Favorites");
         let labels: [&str; 5] = [
             "Update info & cover",
             "Choose metadata",
-            "Find game in folder",
+            "Show in folder",
             fav_label,
             "Remove game (keeps saves)",
         ];
@@ -74,7 +74,7 @@ impl NanoShell {
             .top(pos.y)
             .w(px(280.))
             .p_2()
-            .rounded(px(6.))
+            .rounded(px(12.))
             .bg(hex(&c.bg_elevated))
             .border_1()
             .border_color(hex(&c.line()))
@@ -180,6 +180,17 @@ impl NanoShell {
             el.child(label)
         };
         let title = self.games.get(index).map(|g| g.title.clone()).unwrap_or_default();
+        let fav_label = self
+            .games
+            .get(index)
+            .map(|g| {
+                if g.is_favorite {
+                    "Remove from Favorites"
+                } else {
+                    "Add to Favorites"
+                }
+            })
+            .unwrap_or("Add to Favorites");
         div()
             .absolute()
             .top_0()
@@ -210,7 +221,7 @@ impl NanoShell {
                     .top(pos.y)
                     .w(px(260.))
                     .p_2()
-                    .rounded(px(10.))
+                    .rounded(px(12.))
                     .bg(hex(&c.bg_elevated))
                     .border_1()
                     .border_color(hex(&c.line()))
@@ -237,7 +248,7 @@ impl NanoShell {
                             this.activate_card_menu_item(index, 1, cx);
                         },
                     )))
-                    .child(item(2, "ctx-play", "Play").on_click(cx.listener(move |this, _, _, cx| {
+                    .child(item(2, "ctx-details", "Details").on_click(cx.listener(move |this, _, _, cx| {
                         this.activate_card_menu_item(index, 2, cx);
                     })))
                     .child(item(3, "ctx-remove", "Remove game (keeps saves)").on_click(cx.listener(
@@ -245,7 +256,7 @@ impl NanoShell {
                             this.activate_card_menu_item(index, 3, cx);
                         },
                     )))
-                    .child(item(4, "ctx-fav", "Favorite / unfavorite").on_click(cx.listener(
+                    .child(item(4, "ctx-fav", fav_label).on_click(cx.listener(
                         move |this, _, _, cx| {
                             this.activate_card_menu_item(index, 4, cx);
                         },

@@ -17,8 +17,8 @@ pub const HUB_ACTIONS: usize = 4;
 pub const HUB_CONTEXT_ITEMS: [&str; 5] = [
     "Update info & cover",
     "Choose metadata",
-    "Find game in folder",
-    "Favorite / unfavorite",
+    "Show in folder",
+    "Add to Favorites",
     "Remove game (keeps saves)",
 ];
 

@@ -9,8 +9,8 @@ pub(crate) struct RawgPickerState {
     pub(crate) query_dirty: bool,
     pub(crate) search_seq: u64,
     pub(crate) results: Vec<crate::rom::rawg::RawgGame>,
-    /// Cached preview paths keyed by `RawgGame.id` as they finish downloading.
-    pub(crate) thumbs: std::collections::HashMap<i32, PathBuf>,
+    /// Cached preview paths keyed by result index as they finish downloading.
+    pub(crate) thumbs: std::collections::HashMap<usize, PathBuf>,
     pub(crate) focused: usize,
     pub(crate) loading: bool,
     pub(crate) status: String,
@@ -81,14 +81,15 @@ impl NanoShell {
             async move {
                 let mut client = client;
                 let res = client.search_games(&search_query, platform_id).await;
-                let hits_for_thumbs: Vec<(i32, crate::rom::rawg::RawgImage)> = match &res {
+                let hits_for_thumbs: Vec<(usize, i32, crate::rom::rawg::RawgImage)> = match &res {
                     Ok(list) => list
                         .iter()
-                        .filter_map(|g| {
+                        .enumerate()
+                        .filter_map(|(idx, g)| {
                             g.cover
                                 .clone()
                                 .or_else(|| g.banner.clone())
-                                .map(|img| (g.id, img))
+                                .map(|img| (idx, g.id, img))
                         })
                         .collect(),
                     Err(_) => Vec::new(),
@@ -107,10 +108,7 @@ impl NanoShell {
                                 picker.status = format!("No results found for \"{query}\"");
                             }
                             Ok(list) => {
-                                picker.status = format!(
-                                    "{} result(s) for \"{query}\" — Click or Enter to apply, or edit query above",
-                                    list.len()
-                                );
+                                picker.status = format!("{} result(s) for \"{query}\"", list.len());
                                 picker.results = list;
                             }
                             Err(e) => {
@@ -122,27 +120,28 @@ impl NanoShell {
                     cx.notify();
                 });
 
-                for (rawg_id, img) in hits_for_thumbs {
-                    if let Some(path) =
-                        crate::rom::rawg::download_preview_thumb(&img, rawg_id, &cache_dir).await
-                    {
-                        let still_valid = this
-                            .update(&mut app, |this, cx| {
+                // Download preview thumbnails concurrently (capped at 8) so results populate fast.
+                for (idx, rawg_id, img) in hits_for_thumbs.into_iter().take(8) {
+                    let cache_dir = cache_dir.clone();
+                    let this = this.clone();
+                    app.spawn(async move |cx: &mut AsyncApp| {
+                        let mut app = (&*cx).clone();
+                        if let Some(path) =
+                            crate::rom::rawg::download_preview_thumb(&img, rawg_id, &cache_dir).await
+                        {
+                            let _ = this.update(&mut app, |this, cx| {
                                 let Some(picker) = this.rawg_picker.as_mut() else {
-                                    return false;
+                                    return;
                                 };
                                 if picker.search_seq != seq {
-                                    return false;
+                                    return;
                                 }
-                                picker.thumbs.insert(rawg_id, path);
+                                picker.thumbs.insert(idx, path);
                                 cx.notify();
-                                true
-                            })
-                            .unwrap_or(false);
-                        if !still_valid {
-                            break;
+                            });
                         }
-                    }
+                    })
+                    .detach();
                 }
             }
         })

@@ -160,9 +160,9 @@ impl Render for NanoShell {
                     Some(View::GameHub) => "Game",
                     Some(View::QuickMenu) => "Quick Menu",
                     Some(View::RomManager) => "ROM Manager",
-                    Some(View::CloudLogin) => "Cloud sign-in",
+                    Some(View::CloudLogin) => "Cloud Sign-In",
                     Some(View::Discord) => "Discord",
-                    Some(View::FileBrowser) => "Add games",
+                    Some(View::FileBrowser) => "Add Games",
                     _ => "",
                 },
                 self.active_tab(),
@@ -319,7 +319,7 @@ impl Render for NanoShell {
             let (title, text) = match target {
                 Some(KeyboardTarget::LibrarySearch) => ("Search library", self.library_state.query.clone()),
                 Some(KeyboardTarget::RawgQuery) => (
-                    "Search metadata",
+                    "Search Metadata",
                     self.rawg_picker
                         .as_ref()
                         .map(|p| p.query.clone())

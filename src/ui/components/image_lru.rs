@@ -13,12 +13,14 @@ use std::sync::Arc;
 /// evict dozens of small shelf/library covers on low-RAM PCs:
 /// - Thumbnails: card covers (~195 KB, 180x270) and shelf banners (~520 KB, 480x270).
 ///   72 entries / 18 MB keeps visible shelves + nearby scroll buffer warm.
-/// - Backdrops: hero art (~2 MB, 960x540). 3 entries / 8 MB holds the active backdrop,
-///   previous cross-fade layer, and one extra without blowing memory.
+/// - Backdrops: hero art (~2 MB, 960x540) and any un-backfilled large banners.
+///   6 entries / 16 MB holds the active backdrop, previous cross-fade layer, and any
+///   visible un-backfilled banners simultaneously so they never evict each other mid-frame
+///   and flicker.
 const MAX_THUMBS: usize = 72;
 const MAX_THUMB_BYTES: usize = 18 * 1024 * 1024;
-const MAX_BACKDROPS: usize = 3;
-const MAX_BACKDROP_BYTES: usize = 8 * 1024 * 1024;
+const MAX_BACKDROPS: usize = 6;
+const MAX_BACKDROP_BYTES: usize = 16 * 1024 * 1024;
 const BACKDROP_THRESHOLD_BYTES: usize = 1024 * 1024;
 
 #[derive(Default)]
@@ -184,8 +186,8 @@ mod tests {
     #[test]
     fn pool_budgets_stay_lean() {
         assert_eq!(MAX_THUMBS, 72);
-        assert_eq!(MAX_BACKDROPS, 3);
-        assert!(MAX_THUMB_BYTES + MAX_BACKDROP_BYTES <= 26 * 1024 * 1024);
+        assert_eq!(MAX_BACKDROPS, 6);
+        assert!(MAX_THUMB_BYTES + MAX_BACKDROP_BYTES <= 34 * 1024 * 1024);
     }
 }
 

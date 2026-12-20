@@ -229,10 +229,10 @@ impl SettingsState {
                     .unwrap_or_else(|| "Not set".into());
                 let duckstation = crate::emulator::installer::installed_exe("duckstation")
                     .map(|p| p.display().to_string())
-                    .unwrap_or_else(|| "PATH or not installed".into());
+                    .unwrap_or_else(|| "Not set".into());
                 let dolphin = crate::emulator::installer::installed_exe("dolphin")
                     .map(|p| p.display().to_string())
-                    .unwrap_or_else(|| "PATH or not installed".into());
+                    .unwrap_or_else(|| "Not set".into());
                 vec![
                     SettingsOption { label: "PCSX2 path".into(), value: pcsx2 },
                     SettingsOption { label: "PPSSPP path".into(), value: ppsspp },
@@ -339,7 +339,11 @@ impl SettingsState {
             "Sign in" | "Change account" => Some(SettingsAction::OpenCloudLogin(None)),
             "Sync now" => Some(SettingsAction::SyncCloudNow),
             "Sign out" => Some(SettingsAction::SignOutCloud),
-            "PCSX2 path" | "PPSSPP path" | "Azahar path" => Some(SettingsAction::OpenEmulators),
+            "PCSX2 path"
+            | "PPSSPP path"
+            | "Azahar path"
+            | "DuckStation path"
+            | "Dolphin path" => Some(SettingsAction::OpenEmulators),
             "Rich presence" => Some(SettingsAction::ToggleDiscord),
             "Custom application" => Some(SettingsAction::OpenDiscord),
             "RAWG fallback key" => Some(SettingsAction::EditRawgKey),

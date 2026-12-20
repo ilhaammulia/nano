@@ -431,19 +431,59 @@ pub fn backup(src: &Path, backups: &Path) -> std::io::Result<PathBuf> {
     Ok(dest)
 }
 
+/// Convert a path to an absolute path, stripping Windows' extended-length `\\?\` prefix
+/// which `explorer.exe` rejects.
+fn abs_clean(path: &Path) -> PathBuf {
+    let abs = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    #[cfg(windows)]
+    {
+        let s = abs.to_string_lossy();
+        if let Some(stripped) = s.strip_prefix(r"\\?\") {
+            return PathBuf::from(stripped);
+        }
+    }
+    abs
+}
+
+/// Percent-encode a filesystem path for a `file://` URI (preserves `/`).
+#[cfg(not(any(windows, target_os = "macos")))]
+fn file_uri(path: &Path) -> String {
+    let mut out = String::from("file://");
+    for &b in path.to_string_lossy().as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 /// Show a folder in the system file manager.
 pub fn open_folder(path: &Path) -> std::io::Result<()> {
-    let opener = if cfg!(windows) {
-        "explorer"
-    } else if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    std::process::Command::new(opener)
-        .arg(path)
-        .spawn()
-        .map(|_| ())
+    let abs = abs_clean(path);
+    #[cfg(windows)]
+    {
+        let win = abs.to_string_lossy().replace('/', "\\");
+        return std::process::Command::new("explorer")
+            .arg(win)
+            .spawn()
+            .map(|_| ());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return std::process::Command::new("open")
+            .arg(&abs)
+            .spawn()
+            .map(|_| ());
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&abs)
+            .spawn()
+            .map(|_| ())
+    }
 }
 
 /// Show a file in the system file manager with the file itself selected.
@@ -452,37 +492,49 @@ pub fn reveal_file(path: &Path) -> std::io::Result<()> {
     if !path.is_file() {
         return open_folder(path.parent().filter(|p| p.exists()).unwrap_or(path));
     }
-    if cfg!(windows) {
-        // Explorer wants backslashes and "/select," glued to the path.
-        let win = path.to_string_lossy().replace('/', "\\");
+    let abs = abs_clean(path);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // Explorer requires `/select,"C:\path with spaces\file.iso"` — quoting the whole
+        // `/select,...` argument (as Command::arg does when spaces exist) breaks selection
+        // and opens Documents instead.
+        let win = abs.to_string_lossy().replace('/', "\\");
         return std::process::Command::new("explorer")
-            .arg(format!("/select,{win}"))
+            .raw_arg(format!("/select,\"{win}\""))
             .spawn()
             .map(|_| ());
     }
-    if cfg!(target_os = "macos") {
-        return std::process::Command::new("open").arg("-R").arg(path).spawn().map(|_| ());
+    #[cfg(target_os = "macos")]
+    {
+        return std::process::Command::new("open")
+            .arg("-R")
+            .arg(&abs)
+            .spawn()
+            .map(|_| ());
     }
-    // Linux: ask the file manager over D-Bus to select the file.
-    let abs = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    let uri = format!("file://{}", abs.to_string_lossy());
-    let ok = std::process::Command::new("dbus-send")
-        .args([
-            "--session",
-            "--print-reply",
-            "--dest=org.freedesktop.FileManager1",
-            "/org/freedesktop/FileManager1",
-            "org.freedesktop.FileManager1.ShowItems",
-        ])
-        .arg(format!("array:string:{uri}"))
-        .arg("string:")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-    if ok {
-        return Ok(());
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        // Linux: ask the file manager over D-Bus to select the file.
+        let uri = file_uri(&abs);
+        let ok = std::process::Command::new("dbus-send")
+            .args([
+                "--session",
+                "--print-reply",
+                "--dest=org.freedesktop.FileManager1",
+                "/org/freedesktop/FileManager1",
+                "org.freedesktop.FileManager1.ShowItems",
+            ])
+            .arg(format!("array:string:{uri}"))
+            .arg("string:")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if ok {
+            return Ok(());
+        }
+        open_folder(abs.parent().unwrap_or(&abs))
     }
-    open_folder(abs.parent().unwrap_or(&abs))
 }

@@ -591,11 +591,13 @@ pub fn remove_old_art(media_dir: &Path, kind: &str, keep: Option<&Path>) {
     }
 }
 
-/// Download a preview thumbnail for a RAWG search result into `cache_dir/rawg_preview/{rawg_id}.jpg`
-/// and resize it to a compact `120x80` JPEG when possible.
+/// Download a preview thumbnail for a metadata search result into
+/// `cache_dir/rawg_preview/{url_hash}.jpg` and resize it to a compact `120x80` JPEG.
+/// Keyed by image URL hash (not provider ID) so Hasheous, IGDB, TheGamesDB, and RAWG
+/// results never collide on the same filename or stale GPUI image cache entry.
 pub async fn download_preview_thumb(
     image: &RawgImage,
-    rawg_id: i32,
+    _rawg_id: i32,
     cache_dir: &Path,
 ) -> Option<std::path::PathBuf> {
     let url = match image.url.split_once("/media/") {
@@ -608,6 +610,17 @@ pub async fn download_preview_thumb(
         }
         _ => image.url.clone(),
     };
+    let preview_dir = cache_dir.join("rawg_preview");
+    fs::create_dir_all(&preview_dir).ok()?;
+    let hash = {
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest(url.as_bytes());
+        digest.iter().take(8).map(|b| format!("{b:02x}")).collect::<String>()
+    };
+    let out_path = preview_dir.join(format!("{hash}.jpg"));
+    if out_path.is_file() {
+        return Some(out_path);
+    }
     let resp = media_http_client()
         .get(&url)
         .header("User-Agent", "Nano-Launcher")
@@ -618,12 +631,9 @@ pub async fn download_preview_thumb(
         return None;
     }
     let bytes = resp.bytes().await.ok()?;
-    let preview_dir = cache_dir.join("rawg_preview");
-    fs::create_dir_all(&preview_dir).ok()?;
-    let out_path = preview_dir.join(format!("{rawg_id}.jpg"));
     if let Ok(decoded) = image::load_from_memory(&bytes) {
         let small = decoded
-            .resize_to_fill(120, 80, image::imageops::FilterType::Triangle)
+            .resize(160, 160, image::imageops::FilterType::Triangle)
             .to_rgb8();
         if small
             .save_with_format(&out_path, image::ImageFormat::Jpeg)
