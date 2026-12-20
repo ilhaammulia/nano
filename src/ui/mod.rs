@@ -276,10 +276,18 @@ pub struct NanoShell {
     keyboard_edit: Option<KeyboardEdit>,
     /// Local minute last shown in the title bar clock; a change repaints the screen.
     clock_minute: i64,
+    /// Cached formatted clock string updated only when `clock_minute` changes.
+    clock_label: String,
     /// When the boot splash started (anim ms), or None once dismissed.
     boot_started: Option<u128>,
-    /// Previous game during a hero cross-fade, for the fade-out layer.
-    hero_prev_game: Option<Game>,
+    /// Currently displayed Home hero backdrop art (debounced so rapid navigation skips decoding).
+    hero_art: Option<std::path::PathBuf>,
+    /// Game ID corresponding to `hero_art`.
+    hero_art_game_id: Option<String>,
+    /// Previous backdrop art during a hero cross-fade, for the fade-out layer.
+    hero_prev_art: Option<std::path::PathBuf>,
+    /// When focus last moved to a different game, awaiting the hero debounce window.
+    hero_pending_since: Option<u128>,
     /// When the hero cross-fade started (anim ms), or None when idle.
     hero_fade_start: Option<u128>,
     /// Gaming RSS headlines fetched once at startup for the home screen.
@@ -302,6 +310,12 @@ impl Focusable for NanoShell {
 
 #[allow(dead_code)]
 type _ShellEntity = Entity<NanoShell>;
+
+/// Debounce delay before swapping the Home hero backdrop so rapid Left/Right navigation
+/// never decodes skipped games' backdrops.
+pub(crate) const HERO_DEBOUNCE_MS: u128 = 120;
+/// Duration of the debounced Home hero backdrop cross-fade.
+pub(crate) const HERO_FADE_MS: u128 = 160;
 
 /// Blend two "#RRGGBB" colors: `t` = 0 gives `a`, 1 gives `b`.
 pub(crate) fn mix(a: &str, b: &str, t: f32) -> String {

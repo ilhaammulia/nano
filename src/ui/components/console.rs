@@ -51,13 +51,12 @@ pub fn backdrop(art: Option<PathBuf>, dim: f32, c: &Colors) -> Div {
                 .object_fit(ObjectFit::Cover),
         );
     }
-    // Overall wash keeps bright art from fighting the UI.
-    let wash = format!("{:02X}", (0.30f32 * 255.0) as u8);
+    // Merge the overall wash (0.30) and optional `dim` into a single full-screen pass
+    // instead of stacking two overlapping translucent layers over the whole viewport.
+    let dim_alpha = dim.clamp(0.0, 1.0);
+    let combined = 1.0 - (1.0 - 0.30f32) * (1.0 - dim_alpha);
+    let wash = format!("{:02X}", (combined * 255.0).round() as u8);
     root = root.child(div().absolute().top_0().left_0().size_full().bg(hex(&alpha(&c.bg_base, &wash))));
-    if dim > 0.0 {
-        let d = format!("{:02X}", (dim.clamp(0.0, 1.0) * 255.0) as u8);
-        root = root.child(div().absolute().top_0().left_0().size_full().bg(hex(&alpha(&c.bg_base, &d))));
-    }
     // Top scrim: solid under the system bar, clearing into the art.
     root
         .child(
@@ -164,7 +163,7 @@ pub fn shelf_card(
         .bg(hex(&c.bg_elevated))
         .border_3()
         .border_color(if focused { hex(&c.focus_ring) } else { hex(&alpha(&c.line(), "55")) })
-        .when(focused, |d| d.shadow_lg())
+        .when(focused && !crate::ui::components::busy::reduce_motion(), |d| d.shadow_lg())
         .when(!focused, |d| {
             let ring = alpha(&c.focus_ring, "b0");
             d.hover(move |s| s.border_color(hex(&ring)))
@@ -286,7 +285,7 @@ pub fn utility_card(
         .bg(hex(&alpha(&c.bg_elevated, if focused { "f0" } else { "b8" })))
         .border_3()
         .border_color(if focused { hex(&c.focus_ring) } else { hex(&alpha(&c.line(), "88")) })
-        .when(focused, |d| d.shadow_lg())
+        .when(focused && !crate::ui::components::busy::reduce_motion(), |d| d.shadow_lg())
         .when(!focused, |d| {
             let ring = alpha(&c.focus_ring, "b0");
             d.hover(move |s| s.border_color(hex(&ring)))
@@ -362,7 +361,7 @@ pub fn library_tile(
                 .bg(hex(&c.bg_surface))
                 .border_3()
                 .border_color(if focused { hex(&c.focus_ring) } else { hex(&alpha(&c.line(), "66")) })
-                .when(focused, |d| d.shadow_lg())
+                .when(focused && !crate::ui::components::busy::reduce_motion(), |d| d.shadow_lg())
                 .when(!focused, |d| {
                     let ring = alpha(&c.focus_ring, "b0");
                     d.hover(move |s| s.border_color(hex(&ring)))

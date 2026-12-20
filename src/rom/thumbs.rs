@@ -134,8 +134,9 @@ fn make_thumb_raw(cover: &Path) -> Option<PathBuf> {
     let img = image::open(cover).ok()?;
     let small = img.resize_to_fill(W, H, image::imageops::FilterType::Triangle).to_rgb8();
     small.save_with_format(&out, image::ImageFormat::Jpeg).ok()?;
-    // Hero copy: only shrink, never enlarge a small picture.
-    let hero = if img.width() > HERO_W {
+    // Hero copy: only shrink, never enlarge a small picture. Check both width and height
+    // so tall portrait covers never bypass downscaling.
+    let hero = if img.width() > HERO_W || img.height() > HERO_H {
         img.resize_to_fill(HERO_W, HERO_H, image::imageops::FilterType::Triangle).to_rgb8()
     } else {
         img.to_rgb8()

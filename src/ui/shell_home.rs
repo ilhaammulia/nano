@@ -19,9 +19,13 @@ impl NanoShell {
         }
 
         let focused = self.focused.min(n.saturating_sub(1));
-        let hero_game = self.games[focused].clone();
-        let backdrop = self.home_backdrop(&hero_game, c);
-        let title_block = self.home_title_block(&hero_game, n, s, cx, c);
+        // Seed initial hero art synchronously so the first frame isn't blank.
+        if self.hero_art_game_id.is_none() {
+            self.commit_hero_art();
+        }
+        let backdrop = self.home_backdrop(c);
+        let hero_game = &self.games[focused];
+        let title_block = self.home_title_block(hero_game, focused, n, s, cx, c);
         let show_news = self.settings_state.show_news && !self.news_items.is_empty();
         let hero_row = div()
             .w_full()
@@ -170,17 +174,19 @@ impl NanoShell {
 
     fn home_backdrop(
         &mut self,
-        hero_game: &Game,
         c: &crate::ui::theme::SemanticColorTokens,
     ) -> gpui_kit::Div {
         let mut fade: Option<f32> = None;
-        if let Some(started) = self.hero_fade_start {
+        if crate::ui::components::busy::reduce_motion() {
+            self.hero_prev_art = None;
+            self.hero_fade_start = None;
+        } else if let Some(started) = self.hero_fade_start {
             let elapsed = crate::ui::components::busy::anim_ms().saturating_sub(started);
-            if elapsed >= 180 {
-                self.hero_prev_game = None;
+            if elapsed >= HERO_FADE_MS {
+                self.hero_prev_art = None;
                 self.hero_fade_start = None;
             } else {
-                fade = Some(1.0 - elapsed as f32 / 180.0);
+                fade = Some(1.0 - elapsed as f32 / HERO_FADE_MS as f32);
             }
         }
         let mut backdrop = div()
@@ -189,8 +195,8 @@ impl NanoShell {
             .left_0()
             .size_full()
             .overflow_hidden()
-            .child(components::console::backdrop(components::console::game_art(hero_game), 0.12, c));
-        if let (Some(prev), Some(t)) = (self.hero_prev_game.clone(), fade) {
+            .child(components::console::backdrop(self.hero_art.clone(), 0.12, c));
+        if let (Some(prev), Some(t)) = (self.hero_prev_art.clone(), fade) {
             backdrop = backdrop.child(
                 div()
                     .absolute()
@@ -199,7 +205,7 @@ impl NanoShell {
                     .size_full()
                     .opacity(t)
                     .child(
-                        components::console::backdrop(components::console::game_art(&prev), 0.12, c)
+                        components::console::backdrop(Some(prev), 0.12, c)
                             .absolute()
                             .top_0()
                             .left_0()
@@ -212,7 +218,8 @@ impl NanoShell {
 
     fn home_title_block(
         &self,
-        hero_game: &Game,
+        game: &Game,
+        focused: usize,
         n: usize,
         s: f32,
         cx: &mut Context<Self>,
@@ -225,7 +232,6 @@ impl NanoShell {
             .gap_2();
 
         if self.focused < n {
-            let game = hero_game.clone();
             let mut meta: Vec<String> = Vec::new();
             let lp = format_home_last_played(game.last_played_at);
             if game.playtime_seconds >= 60 {
@@ -266,7 +272,6 @@ impl NanoShell {
             let fg = c.on_fill(&c.accent_primary);
             let play_hover = crate::ui::mix(&c.accent_primary, "#FFFFFF", 0.14);
             let play_fg = fg.clone();
-            let play_game = game.clone();
             let play_btn = div()
                 .id("home-play")
                 .h(px(54.))
@@ -284,12 +289,13 @@ impl NanoShell {
                 .child(components::icons::icon(components::icons::Icon::Play, 20., &play_fg))
                 .child("PLAY")
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.global::<AudioPlayer>().play_launch();
-                    this.launch_game(play_game.clone());
-                    cx.notify();
+                    if let Some(g) = this.games.get(focused).cloned() {
+                        cx.global::<AudioPlayer>().play_launch();
+                        this.launch_game(g);
+                        cx.notify();
+                    }
                 }));
 
-            let details_game = game.clone();
             let sec_bg = crate::ui::components::buttons::alpha(&c.text_primary, "1a");
             let sec_hover = crate::ui::components::buttons::alpha(&c.text_primary, "2b");
             let sec_border = crate::ui::components::buttons::alpha(&c.text_primary, "22");
@@ -311,9 +317,11 @@ impl NanoShell {
                 .font_weight(FontWeight::BOLD)
                 .child("DETAILS")
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.global::<AudioPlayer>().play_select();
-                    this.launch_game_hub(details_game.clone(), cx);
-                    cx.notify();
+                    if let Some(g) = this.games.get(focused).cloned() {
+                        cx.global::<AudioPlayer>().play_select();
+                        this.launch_game_hub(g, cx);
+                        cx.notify();
+                    }
                 }));
 
             let fav = game.is_favorite;
@@ -670,7 +678,7 @@ impl NanoShell {
             let thumb_path = item
                 .image_path
                 .as_ref()
-                .filter(|p| p.is_file())
+                .filter(|p| crate::rom::thumbs::media_exists(&p.to_string_lossy()))
                 .cloned();
             let mut thumb = div()
                 .w(px(thumb_w))

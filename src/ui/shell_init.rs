@@ -176,8 +176,12 @@ impl NanoShell {
             keyboard_state: None,
             keyboard_edit: None,
             clock_minute: chrono::Local::now().timestamp() / 60,
+            clock_label: chrono::Local::now().format("%-I:%M %p").to_string(),
             boot_started: Some(crate::ui::components::busy::anim_ms()),
-            hero_prev_game: None,
+            hero_art: None,
+            hero_art_game_id: None,
+            hero_prev_art: None,
+            hero_pending_since: None,
             hero_fade_start: None,
             news_items: Vec::new(),
             news_pending: Arc::new(Mutex::new(None)),
@@ -241,13 +245,16 @@ impl NanoShell {
                         if changed || animating || was_animating {
                             cx.notify();
                         }
-                        (animating, active)
+                        let hero_wait = this.hero_debounce_remaining_ms();
+                        (animating, active, hero_wait)
                     });
                     match step {
-                        Ok((animating, active)) => {
+                        Ok((animating, active, hero_wait)) => {
                             was_animating = animating;
                             wait_ms = if animating {
                                 16
+                            } else if let Some(rem) = hero_wait {
+                                rem.clamp(16, 120)
                             } else if active {
                                 200
                             } else {

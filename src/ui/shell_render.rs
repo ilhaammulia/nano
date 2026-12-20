@@ -167,7 +167,7 @@ impl Render for NanoShell {
                 },
                 self.active_tab(),
                 self.win_w < 1150.0,
-                &chrono::Local::now().format("%-I:%M %p").to_string(),
+                &self.clock_label,
                 &sync_label,
                 self.syncing.load(std::sync::atomic::Ordering::Relaxed),
                 &c,
@@ -234,7 +234,7 @@ impl Render for NanoShell {
                         .launching
                         .as_ref()
                         .and_then(|g| g.cover_path.clone())
-                        .filter(|p| std::path::Path::new(p).exists())
+                        .filter(|p| crate::rom::thumbs::media_exists(p))
                         .map(|p| crate::rom::thumbs::card_image(&p));
                     root = root.child(components::launch_zoom(&title, started, cover, &c));
                 }

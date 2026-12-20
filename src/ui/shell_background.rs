@@ -3,6 +3,29 @@
 use super::*;
 
 impl NanoShell {
+    /// Commit the focused game's hero backdrop art after the debounce window settles.
+    /// Returns true if the displayed backdrop art changed.
+    pub(crate) fn commit_hero_art(&mut self) -> bool {
+        let Some(game) = self.games.get(self.focused) else {
+            return false;
+        };
+        let next_art = components::console::game_art(game);
+        let next_id = Some(game.id.clone());
+        if next_art == self.hero_art && next_id == self.hero_art_game_id {
+            return false;
+        }
+        let reduce = crate::ui::components::busy::reduce_motion();
+        self.hero_prev_art = if reduce { None } else { self.hero_art.take() };
+        self.hero_art = next_art;
+        self.hero_art_game_id = next_id;
+        self.hero_fade_start = if reduce || self.hero_prev_art.is_none() {
+            None
+        } else {
+            Some(crate::ui::components::busy::anim_ms())
+        };
+        true
+    }
+
     /// True while a background job is using the shared progress card.
     pub(crate) fn progress_busy(&self) -> bool {
         self.progress.lock().map(|p| p.active).unwrap_or(false)
@@ -19,7 +42,24 @@ impl NanoShell {
             || self.launch_zoom_running()
             || self.quick_menu_running()
             || self.view_fade_running()
+            || self.hero_fade_running()
             || crate::ui::components::motion::focus_anim_running()
+    }
+
+    /// Milliseconds remaining before the debounced Home hero backdrop swap fires.
+    pub(crate) fn hero_debounce_remaining_ms(&self) -> Option<u64> {
+        let since = self.hero_pending_since?;
+        let elapsed = crate::ui::components::busy::anim_ms().saturating_sub(since);
+        Some(HERO_DEBOUNCE_MS.saturating_sub(elapsed) as u64)
+    }
+
+    /// True while a debounced Home hero backdrop cross-fade is still settling.
+    pub(crate) fn hero_fade_running(&self) -> bool {
+        if crate::ui::components::busy::reduce_motion() {
+            return false;
+        }
+        self.hero_fade_start
+            .map_or(false, |s| crate::ui::components::busy::anim_ms().saturating_sub(s) < HERO_FADE_MS)
     }
 
     /// True while the fallback status notice (`self.notice`) is still within its 6s window.
@@ -38,12 +78,18 @@ impl NanoShell {
 
     /// True for the first 140 ms after the screen changes, while the new screen fades in.
     pub(crate) fn view_fade_running(&self) -> bool {
+        if crate::ui::components::busy::reduce_motion() {
+            return false;
+        }
         self.view_shown_at
             .map_or(false, |s| crate::ui::components::busy::anim_ms().saturating_sub(s) < 170)
     }
 
     /// True during the first 160ms after the quick menu opens, while its panel slides in.
     pub(crate) fn quick_menu_running(&self) -> bool {
+        if crate::ui::components::busy::reduce_motion() {
+            return false;
+        }
         self.quick_menu_opened
             .map_or(false, |s| crate::ui::components::busy::anim_ms().saturating_sub(s) < 160)
     }
@@ -56,6 +102,9 @@ impl NanoShell {
 
     /// True during the first 600ms after a launch, while the cover zooms in.
     pub(crate) fn launch_zoom_running(&self) -> bool {
+        if crate::ui::components::busy::reduce_motion() {
+            return false;
+        }
         self.launch_started
             .map_or(false, |s| crate::ui::components::busy::anim_ms().saturating_sub(s) < 600)
     }
@@ -184,10 +233,21 @@ impl NanoShell {
             changed = true;
         }
         // The title bar clock shows minutes, so repaint once each minute turns over.
-        let minute = chrono::Local::now().timestamp() / 60;
+        let now_local = chrono::Local::now();
+        let minute = now_local.timestamp() / 60;
         if minute != self.clock_minute {
             self.clock_minute = minute;
+            self.clock_label = now_local.format("%-I:%M %p").to_string();
             changed = true;
+        }
+        // Apply debounced Home hero backdrop swap once focus settles.
+        if let Some(since) = self.hero_pending_since {
+            if crate::ui::components::busy::anim_ms().saturating_sub(since) >= HERO_DEBOUNCE_MS {
+                self.hero_pending_since = None;
+                if self.commit_hero_art() {
+                    changed = true;
+                }
+            }
         }
         // Wait briefly after spawning an emulator before committing to play mode.
         if let Some(started_at) = self.launch_verifying {

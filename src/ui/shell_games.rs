@@ -59,6 +59,7 @@ impl NanoShell {
         if self.focused >= self.games.len() {
             self.focused = self.games.len().saturating_sub(1);
         }
+        self.hero_pending_since = Some(crate::ui::components::busy::anim_ms());
         // Library view shows all games with its own filter/sort.
         self.refresh_library();
     }
@@ -93,22 +94,20 @@ impl NanoShell {
         self.notice.clear();
         self.games = Self::load_games(&self.db, self.ribbon);
         self.home_focus.set_items(Vec::new());
+        self.hero_pending_since = Some(crate::ui::components::busy::anim_ms());
         self.refresh_library();
     }
 
-    /// Move home focus in a direction and start a hero cross-fade when the
-    /// focused game changes. Returns the new focused index.
+    /// Move home focus in a direction and debounce the hero backdrop swap so rapid
+    /// Left/Right navigation never decodes skipped games' backdrops.
     pub(crate) fn move_home_focus(&mut self, dir: MoveDir, _cx: &mut Context<Self>) -> usize {
         let prev = self.focused;
         self.home_focus.move_dir(dir);
         let focused = self.home_focus.focused();
         self.focused = focused;
         let game_count = self.games.len();
-        if focused != prev && prev < game_count && focused < game_count {
-            if let Some(game) = self.games.get(prev).cloned() {
-                self.hero_prev_game = Some(game);
-            }
-            self.hero_fade_start = Some(crate::ui::components::busy::anim_ms());
+        if focused != prev && focused < game_count {
+            self.hero_pending_since = Some(crate::ui::components::busy::anim_ms());
         }
         // Scrolling the shelf to follow focus happens in `render` when `focused` changes.
         focused
