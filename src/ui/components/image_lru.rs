@@ -17,11 +17,13 @@ use std::sync::Arc;
 ///   6 entries / 16 MB holds the active backdrop, previous cross-fade layer, and any
 ///   visible un-backfilled banners simultaneously so they never evict each other mid-frame
 ///   and flicker.
-const MAX_THUMBS: usize = 72;
-const MAX_THUMB_BYTES: usize = 18 * 1024 * 1024;
+const MAX_THUMBS: usize = 96;
+const MAX_THUMB_BYTES: usize = 24 * 1024 * 1024;
 const MAX_BACKDROPS: usize = 6;
 const MAX_BACKDROP_BYTES: usize = 16 * 1024 * 1024;
-const BACKDROP_THRESHOLD_BYTES: usize = 1024 * 1024;
+/// Only promote un-backfilled images larger than 4 MB into the backdrop pool so regular
+/// covers/thumbnails in the Library grid never crowd out and evict the background banner.
+const BACKDROP_THRESHOLD_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Default)]
 struct CachePool {
@@ -185,9 +187,9 @@ mod tests {
 
     #[test]
     fn pool_budgets_stay_lean() {
-        assert_eq!(MAX_THUMBS, 72);
+        assert_eq!(MAX_THUMBS, 96);
         assert_eq!(MAX_BACKDROPS, 6);
-        assert!(MAX_THUMB_BYTES + MAX_BACKDROP_BYTES <= 34 * 1024 * 1024);
+        assert!(MAX_THUMB_BYTES + MAX_BACKDROP_BYTES <= 40 * 1024 * 1024);
     }
 }
 

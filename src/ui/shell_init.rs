@@ -183,6 +183,10 @@ impl NanoShell {
             hero_prev_art: None,
             hero_pending_since: None,
             hero_fade_start: None,
+            library_art: None,
+            library_art_game_id: None,
+            library_pending_game_id: None,
+            library_pending_since: None,
             news_items: Vec::new(),
             news_pending: Arc::new(Mutex::new(None)),
             art_backfill_pending: None,
@@ -245,7 +249,11 @@ impl NanoShell {
                         if changed || animating || was_animating {
                             cx.notify();
                         }
-                        let hero_wait = this.hero_debounce_remaining_ms();
+                        let hero_wait = this
+                            .hero_debounce_remaining_ms()
+                            .into_iter()
+                            .chain(this.library_debounce_remaining_ms())
+                            .min();
                         (animating, active, hero_wait)
                     });
                     match step {

@@ -53,6 +53,13 @@ impl NanoShell {
         Some(HERO_DEBOUNCE_MS.saturating_sub(elapsed) as u64)
     }
 
+    /// Milliseconds remaining before the debounced Library backdrop swap fires.
+    pub(crate) fn library_debounce_remaining_ms(&self) -> Option<u64> {
+        let since = self.library_pending_since?;
+        let elapsed = crate::ui::components::busy::anim_ms().saturating_sub(since);
+        Some(HERO_DEBOUNCE_MS.saturating_sub(elapsed) as u64)
+    }
+
     /// True while a debounced Home hero backdrop cross-fade is still settling.
     pub(crate) fn hero_fade_running(&self) -> bool {
         if crate::ui::components::busy::reduce_motion() {
@@ -247,6 +254,25 @@ impl NanoShell {
                 if self.commit_hero_art() {
                     changed = true;
                 }
+            }
+        }
+        // Apply debounced Library background art swap once focus settles.
+        if let Some(since) = self.library_pending_since {
+            if crate::ui::components::busy::anim_ms().saturating_sub(since) >= HERO_DEBOUNCE_MS {
+                self.library_pending_since = None;
+                if let Some(game) = self.library_state.games.get(self.library_state.focused) {
+                    let next_art = components::console::game_art(game);
+                    let next_id = Some(game.id.clone());
+                    if next_art != self.library_art || next_id != self.library_art_game_id {
+                        self.library_art = next_art;
+                        self.library_art_game_id = next_id;
+                        changed = true;
+                    }
+                } else if self.library_art.take().is_some() {
+                    self.library_art_game_id = None;
+                    changed = true;
+                }
+                self.library_pending_game_id = None;
             }
         }
         // Wait briefly after spawning an emulator before committing to play mode.

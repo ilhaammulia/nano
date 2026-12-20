@@ -310,8 +310,25 @@ impl NanoShell {
             list.into_any_element()
         };
 
-        // Dimmed wash of the focused game's art behind the grid.
-        let art = self.library_state.games.get(focused).and_then(components::console::game_art);
+        // Dimmed wash of the focused game's art behind the grid, debounced so rapid
+        // navigation never swaps or flickers skipped games' backdrops.
+        let focused_game = self.library_state.games.get(focused);
+        let focused_id = focused_game.map(|g| g.id.clone());
+        if self.library_art_game_id.is_none() && focused_game.is_some() {
+            self.library_art = focused_game.and_then(components::console::game_art);
+            self.library_art_game_id = focused_id.clone();
+            self.library_pending_game_id = None;
+            self.library_pending_since = None;
+        } else if focused_id != self.library_art_game_id {
+            if focused_id != self.library_pending_game_id {
+                self.library_pending_game_id = focused_id;
+                self.library_pending_since = Some(crate::ui::components::busy::anim_ms());
+            }
+        } else {
+            self.library_pending_game_id = None;
+            self.library_pending_since = None;
+        }
+        let art = self.library_art.clone();
         div()
             .relative()
             .size_full()
