@@ -242,6 +242,13 @@ impl RawgClient {
         platform: Option<u32>,
     ) -> Result<Vec<RawgGame>, RawgError> {
         let name = clean_query(query);
+        // Primary keyless provider: Hasheous (public MCP + ByHash) paired with libretro-thumbnails.
+        match crate::rom::hasheous::search_games(&self.http, &name, platform).await {
+            Ok(found) if !found.is_empty() => return Ok(found),
+            Ok(_) => {}
+            Err(_) if self.has_key() => {}
+            Err(e) => return Err(RawgError::Api(e)),
+        }
         if !self.tgdb_key.trim().is_empty() {
             match self.tgdb_search(&name, platform).await {
                 Ok(mut found) if !found.is_empty() => {
@@ -438,7 +445,7 @@ pub struct RawgGame {
     pub rating: Option<f64>,
     pub cover: Option<RawgImage>,
     pub banner: Option<RawgImage>,
-    released: Option<String>,
+    pub(crate) released: Option<String>,
 }
 
 impl From<RawgHit> for RawgGame {

@@ -1,5 +1,6 @@
-//! ROM handling: scanners, IGDB metadata, .nanopack bundles, adding games.
+//! ROM handling: scanners, Hasheous/libretro-thumbnails metadata, .nanopack bundles, adding games.
 pub mod bundler;
+pub mod hasheous;
 pub mod rawg;
 pub mod library;
 pub mod scanner;

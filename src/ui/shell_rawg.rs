@@ -19,12 +19,6 @@ pub(crate) struct RawgPickerState {
 
 impl NanoShell {
     pub(crate) fn open_rawg_picker(&mut self, game: crate::core::models::Game, cx: &mut Context<Self>) {
-        let client = cx.global::<RawgClient>().clone();
-        if !client.has_key() {
-            self.announce("Add a TheGamesDB or RAWG key in Settings → Library");
-            cx.notify();
-            return;
-        }
         let query = game.title.clone();
         self.rawg_picker = Some(RawgPickerState {
             game: game.clone(),
@@ -35,7 +29,7 @@ impl NanoShell {
             thumbs: std::collections::HashMap::new(),
             focused: 0,
             loading: true,
-            status: format!("Searching RAWG for \"{}\"...", query),
+            status: format!("Searching for \"{}\"...", query),
         });
         cx.notify();
         self.run_rawg_search(query, cx);
@@ -53,11 +47,6 @@ impl NanoShell {
         }
 
         let client = cx.global::<RawgClient>().clone();
-        if !client.has_key() {
-            self.announce("Add a TheGamesDB or RAWG key in Settings → Library");
-            cx.notify();
-            return;
-        }
 
         let platform_id: Option<u32> = self
             .rawg_picker

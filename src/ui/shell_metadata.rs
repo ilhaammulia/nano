@@ -138,12 +138,9 @@ impl NanoShell {
         cx.notify();
     }
 
-    /// Look up games that still have no cover or info (new games, or ones added before a RAWG
-    /// key existed). Quiet when there is nothing to do or no key.
+    /// Look up games that still have no cover or info using Hasheous + libretro-thumbnails
+    /// (with TheGamesDB/RAWG as optional fallbacks). Quiet when there is nothing to do.
     pub(crate) fn scan_missing(&mut self, cx: &mut Context<Self>) {
-        if !cx.global::<RawgClient>().has_key() {
-            return;
-        }
         let ids: Vec<String> = self
             .db
             .lock()
@@ -254,18 +251,14 @@ impl NanoShell {
                     this.after_library_change();
                     cx.notify();
                 });
-                let message = if !igdb.has_key() {
-                    format!("{serial_note}. No lookup key: add TheGamesDB or RAWG in Settings → Library")
-                } else {
-                    let mut igdb = igdb;
-                    match crate::application::RomUseCase::enrich_with_rawg(&id, db, &mut igdb).await {
-                        Ok(Some(m)) => match m.cover_note {
-                            None => format!("{serial_note}. Matched \"{}\", info and cover updated", m.title),
-                            Some(n) => format!("{serial_note}. Matched \"{}\", info updated but {n}", m.title),
-                        },
-                        Ok(None) => format!("{serial_note}. No RAWG match for \"{title}\""),
-                        Err(e) => format!("{serial_note}. {e}"),
-                    }
+                let mut igdb = igdb;
+                let message = match crate::application::RomUseCase::enrich_with_rawg(&id, db, &mut igdb).await {
+                    Ok(Some(m)) => match m.cover_note {
+                        None => format!("{serial_note}. Matched \"{}\", info and cover updated", m.title),
+                        Some(n) => format!("{serial_note}. Matched \"{}\", info updated but {n}", m.title),
+                    },
+                    Ok(None) => format!("{serial_note}. No match found for \"{title}\""),
+                    Err(e) => format!("{serial_note}. {e}"),
                 };
                 let _ = this.update(&mut app, |this, cx| {
                     this.announce(&message);
@@ -309,11 +302,6 @@ impl NanoShell {
             return;
         }
         let igdb = cx.global::<RawgClient>().clone();
-        if !igdb.has_key() {
-            let msg = "Covers and info need a RAWG key: add it in Settings → Library (free at rawg.io/apidocs)";
-            self.announce(msg);
-            return;
-        }
         let msg = format!("Fetching covers and info for {} game(s)...", ids.len());
         self.notice = msg.clone();
         self.quick_menu_state.status = msg.clone();
