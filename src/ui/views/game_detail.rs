@@ -16,7 +16,7 @@ pub const HUB_ACTIONS: usize = 4;
 /// Menu items shown when opening the Game Options submenu under Saves & Cloud.
 pub const HUB_CONTEXT_ITEMS: [&str; 5] = [
     "Update info & cover",
-    "Choose metadata from RAWG",
+    "Choose metadata",
     "Find game in folder",
     "Favorite / unfavorite",
     "Remove game (keeps saves)",

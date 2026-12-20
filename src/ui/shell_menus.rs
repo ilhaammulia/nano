@@ -60,7 +60,7 @@ impl NanoShell {
             .unwrap_or("Favorite / unfavorite");
         let labels: [&str; 5] = [
             "Update info & cover",
-            "Choose metadata from RAWG",
+            "Choose metadata",
             "Find game in folder",
             fav_label,
             "Remove game (keeps saves)",
@@ -232,7 +232,7 @@ impl NanoShell {
                             this.activate_card_menu_item(index, 0, cx);
                         },
                     )))
-                    .child(item(1, "ctx-rawg", "Choose metadata from RAWG").on_click(cx.listener(
+                    .child(item(1, "ctx-rawg", "Choose metadata").on_click(cx.listener(
                         move |this, _, _, cx| {
                             this.activate_card_menu_item(index, 1, cx);
                         },

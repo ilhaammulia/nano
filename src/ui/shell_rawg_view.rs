@@ -205,7 +205,7 @@ impl NanoShell {
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(hex(&c.text_primary))
                                     .child(gpui_kit::SharedString::from(format!(
-                                        "Choose RAWG metadata — {}",
+                                        "Choose metadata — {}",
                                         picker.game.title
                                     ))),
                             )

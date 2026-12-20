@@ -67,7 +67,7 @@ impl NanoShell {
             picker.search_seq = picker.search_seq.wrapping_add(1);
             picker.loading = true;
             picker.focused = 0;
-            picker.status = format!("Searching RAWG for \"{}\"...", query);
+            picker.status = format!("Searching for \"{}\"...", query);
             picker.search_seq
         } else {
             return;
@@ -104,7 +104,7 @@ impl NanoShell {
                         match res {
                             Ok(list) if list.is_empty() => {
                                 picker.results.clear();
-                                picker.status = format!("No RAWG results found for \"{query}\"");
+                                picker.status = format!("No results found for \"{query}\"");
                             }
                             Ok(list) => {
                                 picker.status = format!(
@@ -115,7 +115,7 @@ impl NanoShell {
                             }
                             Err(e) => {
                                 picker.results.clear();
-                                picker.status = format!("RAWG search error: {e}");
+                                picker.status = format!("Search error: {e}");
                             }
                         }
                     }
@@ -233,10 +233,10 @@ impl NanoShell {
 
                 let msg = match save_res {
                     Ok(()) => match cover_note {
-                        None => format!("Updated \"{}\" with RAWG match \"{}\"", target.title, chosen.title),
+                        None => format!("Updated \"{}\" with match \"{}\"", target.title, chosen.title),
                         Some(n) => format!("Updated \"{}\" ({n})", chosen.title),
                     },
-                    Err(e) => format!("Failed saving RAWG match: {e}"),
+                    Err(e) => format!("Failed saving match: {e}"),
                 };
 
                 let _ = this.update(&mut app, |this, cx| {

@@ -319,7 +319,7 @@ impl Render for NanoShell {
             let (title, text) = match target {
                 Some(KeyboardTarget::LibrarySearch) => ("Search library", self.library_state.query.clone()),
                 Some(KeyboardTarget::RawgQuery) => (
-                    "Search RAWG",
+                    "Search metadata",
                     self.rawg_picker
                         .as_ref()
                         .map(|p| p.query.clone())
@@ -329,8 +329,8 @@ impl Render for NanoShell {
                 Some(KeyboardTarget::CloudUsername) => ("Username", kb.text.clone()),
                 Some(KeyboardTarget::CloudPassword) => ("Password", kb.text.clone()),
                 Some(KeyboardTarget::DiscordId) => ("Discord Application ID", self.discord_state.id.clone()),
-                Some(KeyboardTarget::RawgKey) => ("RAWG API key", self.rawg_key_draft.clone()),
-                Some(KeyboardTarget::GamesDbKey) => ("TheGamesDB API key", self.tgdb_key_draft.clone()),
+                Some(KeyboardTarget::RawgKey) => ("RAWG fallback key", self.rawg_key_draft.clone()),
+                Some(KeyboardTarget::GamesDbKey) => ("TheGamesDB fallback key", self.tgdb_key_draft.clone()),
                 Some(KeyboardTarget::RaUsername) => ("RetroAchievements username", self.ra_username_draft.clone()),
                 Some(KeyboardTarget::RaApiKey) => ("RetroAchievements Web API key", self.ra_key_draft.clone()),
                 None => ("Type", kb.text.clone()),

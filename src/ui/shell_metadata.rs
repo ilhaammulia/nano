@@ -129,8 +129,8 @@ impl NanoShell {
         let key = std::mem::take(&mut self.rawg_key_draft).trim().to_string();
         let has_value = self.persist_credential(
             key,
-            "RAWG key removed. Covers and info are off",
-            "RAWG key saved",
+            "RAWG fallback key removed (Hasheous remains active)",
+            "RAWG fallback key saved",
             |cfg, v| cfg.rawg.api_key = v,
             |s, v| s.rawg_key = v,
         );

@@ -208,7 +208,7 @@ impl NanoShell {
                     |cfg| cfg.auto_scan = on,
                 );
                 self.settings_state.status = if on {
-                    "Auto-scan: On. New games get covers and info from RAWG".into()
+                    "Auto-scan: On. New games get covers and info automatically".into()
                 } else {
                     "Auto-scan: Off. Use Update games to fetch covers and info".into()
                 };
