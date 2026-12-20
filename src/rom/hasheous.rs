@@ -324,8 +324,15 @@ pub async fn search_games(
         return Ok(Vec::new());
     }
 
-    // Prefer US/EU/World releases when deduplicating identical titles on the same platform.
-    hits.sort_by_key(|h| region_rank(&h.country));
+    // Prefer standard disc/cart dumps over PSN .pkg entries, and US/EU/World over JP.
+    hits.sort_by_key(|h| {
+        let is_psn = h.platform_name.to_ascii_lowercase().contains("psn")
+            || h.rom_stem
+                .as_deref()
+                .map(|s| s.to_ascii_lowercase().ends_with(".pkg"))
+                .unwrap_or(false);
+        (u8::from(is_psn), region_rank(&h.country))
+    });
     let mut seen = HashSet::new();
     let mut unique = Vec::with_capacity(6);
     for hit in hits {
