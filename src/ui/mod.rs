@@ -286,6 +286,9 @@ pub struct NanoShell {
     news_items: Vec<shell_news::NewsItem>,
     /// Slot populated by the one-shot startup RSS fetch thread.
     news_pending: Arc<Mutex<Option<Vec<shell_news::NewsItem>>>>,
+    /// Set by the background art thumb backfill thread; checked on the idle tick so
+    /// the Home shelf switches from cover copies to the new small banner copies.
+    art_backfill_pending: Option<Arc<std::sync::atomic::AtomicBool>>,
     #[allow(dead_code)]
     subscription: Subscription,
 }

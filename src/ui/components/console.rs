@@ -138,17 +138,18 @@ pub fn shelf_card(
     let lift = if focused { 6.0 * pop } else { 0.0 };
     let radius = 14.0;
 
-    let art = game
+    let backdrop = game
         .backdrop_path
         .as_ref()
-        .filter(|p| std::path::Path::new(p).exists())
-        .map(|p| crate::rom::thumbs::hero_image(p))
-        .or_else(|| {
-            game.cover_path
-                .as_ref()
-                .filter(|p| std::path::Path::new(p).exists())
-                .map(|p| crate::rom::thumbs::card_image(p))
-        });
+        .filter(|p| std::path::Path::new(p).exists());
+    let cover = game
+        .cover_path
+        .as_ref()
+        .filter(|p| std::path::Path::new(p).exists());
+    let art = backdrop
+        .and_then(|p| crate::rom::thumbs::shelf_thumb(p))
+        .or_else(|| cover.map(|p| crate::rom::thumbs::card_image(p)))
+        .or_else(|| backdrop.map(PathBuf::from));
 
     let mut card = div()
         .id(id)

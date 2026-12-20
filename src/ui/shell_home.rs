@@ -1,6 +1,7 @@
 //! Home screen hero and shelf rendering for NanoShell.
 
 use super::*;
+use gpui_kit::ObjectFit;
 
 impl NanoShell {
     pub(crate) fn render_home(
@@ -21,20 +22,15 @@ impl NanoShell {
         let hero_game = self.games[focused].clone();
         let backdrop = self.home_backdrop(&hero_game, c);
         let title_block = self.home_title_block(&hero_game, n, s, cx, c);
-        let show_news_panel = self.settings_state.show_news
-            && self.win_w >= 1080.0
-            && !self.news_items.is_empty();
-        let mut hero_row = div()
+        let show_news = self.settings_state.show_news && !self.news_items.is_empty();
+        let hero_row = div()
             .w_full()
             .px(px(pad))
-            .pb(px(14.))
+            .pb(px(if show_news { 6. } else { 14. }))
             .flex()
             .items_end()
             .gap(px(28.))
             .child(div().flex_1().min_w_0().child(title_block));
-        if show_news_panel {
-            hero_row = hero_row.child(self.home_news_panel(cx, c));
-        }
         let shelf = self.home_shelf(n, pad, s, cx, c);
 
         div()
@@ -51,7 +47,8 @@ impl NanoShell {
                     .child(div().w_full().flex().justify_end().px(px(pad)).pt(px(4.)).child(tabs))
                     .child(div().flex_1().min_h_0())
                     .child(hero_row)
-                    .child(shelf),
+                    .child(shelf)
+                    .when(show_news, |d| d.child(self.home_news_panel(pad, cx, c))),
             )
             .into_any_element()
     }
@@ -461,7 +458,7 @@ impl NanoShell {
         let mut shelf = div()
             .id("home-shelf")
             .w_full()
-            .h(px(shelf_h + 14.))
+            .h(px(shelf_h + 6.))
             .flex()
             .items_center()
             .gap(px(gap))
@@ -469,158 +466,284 @@ impl NanoShell {
             .overflow_x_scroll()
             .track_scroll(&self.shelf_scroll);
 
-        for i in 0..n {
-            shelf = shelf.child(
-                components::console::shelf_card(
-                    "home-shelf",
-                    i,
-                    ("shelf-card", i),
-                    &self.games[i],
-                    card_w,
-                    card_h,
-                    self.focused == i,
-                    c,
-                )
-                .on_mouse_down(
-                    gpui_kit::MouseButton::Right,
-                    cx.listener(move |this, ev: &gpui_kit::MouseDownEvent, _, cx| {
-                        this.open_card_menu(i, ev.position, cx);
-                    }),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if components::swipe::click_is_guarded(this.drag_ended) {
-                        return;
-                    }
-                    if let Some(game) = this.games.get(i).cloned() {
-                        cx.global::<AudioPlayer>().play_select();
-                        this.focused = i;
-                        this.home_focus.set_focused(i);
-                        this.launch_game_hub(game, cx);
-                    }
-                    cx.notify();
-                })),
-            );
+        // Only cards near the viewport (and near the focused card) are built and their
+        // pictures decoded. Every other slot stays as an empty placeholder of the same
+        // size, so the shelf length and ScrollHandle item indexes do not change.
+        let count = n + 2;
+        let step = (card_w + gap).max(1.0);
+        let visible = ((self.win_w / step).ceil() as usize + 1).max(2);
+        let scroll_x = -f32::from(self.shelf_scroll.offset().x);
+        let scroll_first = (scroll_x / step).floor().max(0.0) as usize;
+        let focus = self.focused.min(count.saturating_sub(1));
+        let scroll_lo = scroll_first.saturating_sub(2);
+        let scroll_hi = (scroll_first + visible + 2).min(count);
+        let focus_lo = focus.saturating_sub(2);
+        let focus_hi = (focus + 3).min(count);
+
+        for i in 0..count {
+            let in_window = (i >= scroll_lo && i < scroll_hi) || (i >= focus_lo && i < focus_hi);
+            if !in_window {
+                shelf = shelf.child(div().w(px(card_w)).h(px(card_h)).flex_none());
+                continue;
+            }
+            if i < n {
+                shelf = shelf.child(
+                    components::console::shelf_card(
+                        "home-shelf",
+                        i,
+                        ("shelf-card", i),
+                        &self.games[i],
+                        card_w,
+                        card_h,
+                        self.focused == i,
+                        c,
+                    )
+                    .on_mouse_down(
+                        gpui_kit::MouseButton::Right,
+                        cx.listener(move |this, ev: &gpui_kit::MouseDownEvent, _, cx| {
+                            this.open_card_menu(i, ev.position, cx);
+                        }),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if components::swipe::click_is_guarded(this.drag_ended) {
+                            return;
+                        }
+                        if let Some(game) = this.games.get(i).cloned() {
+                            cx.global::<AudioPlayer>().play_select();
+                            this.focused = i;
+                            this.home_focus.set_focused(i);
+                            this.launch_game_hub(game, cx);
+                        }
+                        cx.notify();
+                    })),
+                );
+            } else if i == n {
+                shelf = shelf.child(
+                    components::console::utility_card(
+                        n,
+                        ("shelf-util", 0usize),
+                        components::icons::Icon::Grid,
+                        "Library",
+                        &format!("{n} GAMES"),
+                        self.focused == n,
+                        card_w,
+                        card_h,
+                        c,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if components::swipe::click_is_guarded(this.drag_ended) {
+                            return;
+                        }
+                        cx.global::<AudioPlayer>().play_tab();
+                        this.focused = this.games.len();
+                        this.home_focus.set_focused(this.focused);
+                        this.open_library(cx);
+                        cx.notify();
+                    })),
+                );
+            } else {
+                shelf = shelf.child(
+                    components::console::utility_card(
+                        n + 1,
+                        ("shelf-util", 1usize),
+                        components::icons::Icon::Plus,
+                        "Add Games",
+                        "IMPORT ROMS",
+                        self.focused == n + 1,
+                        card_w,
+                        card_h,
+                        c,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if components::swipe::click_is_guarded(this.drag_ended) {
+                            return;
+                        }
+                        this.focused = this.games.len() + 1;
+                        this.home_focus.set_focused(this.focused);
+                        this.pick_games(false);
+                        cx.notify();
+                    })),
+                );
+            }
         }
-        shelf = shelf.child(
-            components::console::utility_card(
-                n,
-                ("shelf-util", 0usize),
-                components::icons::Icon::Grid,
-                "Library",
-                &format!("{n} GAMES"),
-                self.focused == n,
-                card_w,
-                card_h,
-                c,
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                if components::swipe::click_is_guarded(this.drag_ended) {
-                    return;
-                }
-                cx.global::<AudioPlayer>().play_tab();
-                this.focused = this.games.len();
-                this.home_focus.set_focused(this.focused);
-                this.open_library(cx);
-                cx.notify();
-            })),
-        );
-        shelf = shelf.child(
-            components::console::utility_card(
-                n + 1,
-                ("shelf-util", 1usize),
-                components::icons::Icon::Plus,
-                "Add Games",
-                "IMPORT ROMS",
-                self.focused == n + 1,
-                card_w,
-                card_h,
-                c,
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                if components::swipe::click_is_guarded(this.drag_ended) {
-                    return;
-                }
-                this.focused = this.games.len() + 1;
-                this.home_focus.set_focused(this.focused);
-                this.pick_games(false);
-                cx.notify();
-            })),
-        );
 
         shelf.child(div().w(px(34.)).h(px(1.)).flex_none())
     }
 
+    /// Contained news list under the game shelf: thumbnail on the left, headline,
+    /// summary and source/date details on the right.
     fn home_news_panel(
         &self,
+        pad: f32,
         cx: &mut Context<Self>,
         c: &crate::ui::theme::SemanticColorTokens,
     ) -> gpui_kit::Div {
-        let panel_bg = crate::ui::components::buttons::alpha(&c.bg_surface, "cc");
-        let panel_border = crate::ui::components::buttons::alpha(&c.text_primary, "1a");
-        let region_label = shell_news::NewsRegion::from_config(&self.settings_state.news_region).label();
-        let mut panel = div()
-            .w(px(340.))
-            .flex_none()
-            .p_4()
+        let panel_bg = crate::ui::components::buttons::alpha(&c.bg_surface, "d9");
+        let panel_border = crate::ui::components::buttons::alpha(&c.text_primary, "1c");
+        let row_hover = crate::ui::components::buttons::alpha(&c.text_primary, "12");
+        let region_label =
+            shell_news::NewsRegion::from_config(&self.settings_state.news_region).label();
+        let cols = if self.win_w >= 1000.0 { 2 } else { 1 };
+        let shown = self.news_items.len().min(if cols == 2 { 4 } else { 2 });
+        let gap = 8.0;
+        let inner_pad = 12.0;
+        // Leave a couple of pixels for the panel border so two columns never wrap.
+        let inner_w = (self.win_w - 2.0 * pad - 2.0 * inner_pad - 2.0).max(200.0);
+        let col_w = (((inner_w - gap * (cols - 1) as f32) / cols as f32).floor()).max(160.0);
+
+        let story_word = if shown == 1 { "STORY" } else { "STORIES" };
+        let header = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(components::console::eyebrow("GAMING NEWS", c))
+            .child(
+                div()
+                    .text_size(gpui_kit::rems(11. / 16.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(hex(&c.text_muted))
+                    .child(SharedString::from(format!(
+                        "{}  ·  {shown} {story_word}",
+                        region_label.to_uppercase()
+                    ))),
+            );
+
+        let mut list = div().w_full().flex().flex_wrap().gap_x(px(gap)).gap_y(px(4.));
+        let thumb_bg = crate::ui::mix(&c.bg_elevated, &c.accent_primary, 0.20);
+        let thumb_fg = crate::ui::components::buttons::alpha(&c.accent_secondary, "dd");
+        for (i, item) in self.news_items.iter().take(shown).enumerate() {
+            let link = item.link.clone();
+            let thumb_path = item
+                .image_path
+                .as_ref()
+                .filter(|p| p.is_file())
+                .cloned();
+            let mut thumb = div()
+                .w(px(72.))
+                .h(px(40.))
+                .flex_none()
+                .rounded(px(8.))
+                .overflow_hidden()
+                .bg(hex(&thumb_bg))
+                .flex()
+                .items_center()
+                .justify_center();
+            if let Some(path) = thumb_path {
+                thumb = thumb.child(img(path).size_full().object_fit(ObjectFit::Cover));
+            } else {
+                let initial = item
+                    .source
+                    .chars()
+                    .find(|ch| ch.is_alphanumeric())
+                    .map(|ch| ch.to_uppercase().collect::<String>())
+                    .unwrap_or_else(|| "N".into());
+                thumb = thumb.child(
+                    div()
+                        .text_size(gpui_kit::rems(18. / 16.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(hex(&thumb_fg))
+                        .child(SharedString::from(initial)),
+                );
+            }
+
+            let mut details = div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .text_size(gpui_kit::rems(10.5 / 16.))
+                .line_height(gpui_kit::rems(13. / 16.))
+                .child(
+                    div()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(hex(&c.accent_secondary))
+                        .child(SharedString::from(item.source.to_uppercase())),
+                );
+            if !item.date.is_empty() {
+                details = details
+                    .child(
+                        div()
+                            .text_color(hex(&c.text_muted))
+                            .child(SharedString::from("·")),
+                    )
+                    .child(
+                        div()
+                            .text_color(hex(&c.text_muted))
+                            .child(SharedString::from(item.date.clone())),
+                    );
+            }
+
+            let mut right = div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(1.))
+                .child(
+                    div()
+                        .w_full()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_size(gpui_kit::rems(13. / 16.))
+                        .line_height(gpui_kit::rems(16. / 16.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(hex(&c.text_primary))
+                        .child(SharedString::from(item.title.clone())),
+                );
+            if !item.summary.is_empty() {
+                right = right.child(
+                    div()
+                        .w_full()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_size(gpui_kit::rems(12. / 16.))
+                        .line_height(gpui_kit::rems(14.5 / 16.))
+                        .text_color(hex(&c.text_secondary))
+                        .child(SharedString::from(item.summary.clone())),
+                );
+            }
+            right = right.child(details);
+
+            let row_hover = row_hover.clone();
+            let row = div()
+                .id(("home-news-item", i))
+                .w(px(col_w))
+                .px_1()
+                .py(px(1.))
+                .rounded(px(10.))
+                .cursor_pointer()
+                .hover(move |st| st.bg(hex(&row_hover)))
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(thumb)
+                .child(right)
+                .on_click(cx.listener(move |_, _, _, _| {
+                    shell_news::open_url(&link);
+                }));
+            list = list.child(row);
+        }
+
+        let panel = div()
+            .w_full()
+            .px(px(inner_pad))
+            .py(px(6.))
             .rounded(px(16.))
             .bg(hex(&panel_bg))
             .border_1()
             .border_color(hex(&panel_border))
             .flex()
             .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .pb_1()
-                    .child(components::console::eyebrow("GAMING NEWS", c))
-                    .child(
-                        div()
-                            .text_size(gpui_kit::rems(11. / 16.))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(hex(&c.text_muted))
-                            .child(SharedString::from(region_label.to_uppercase())),
-                    ),
-            );
+            .gap(px(4.))
+            .child(header)
+            .child(list);
 
-        for (i, item) in self.news_items.iter().take(4).enumerate() {
-            let link = item.link.clone();
-            let hover_bg = crate::ui::components::buttons::alpha(&c.text_primary, "12");
-            let row = div()
-                .id(("home-news-item", i))
-                .w_full()
-                .px_2()
-                .py_1()
-                .rounded(px(10.))
-                .cursor_pointer()
-                .hover(move |st| st.bg(hex(&hover_bg)))
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .child(
-                    div()
-                        .w_full()
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .text_size(gpui_kit::rems(13. / 16.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(hex(&c.text_primary))
-                        .child(SharedString::from(item.title.clone())),
-                )
-                .child(
-                    div()
-                        .text_size(gpui_kit::rems(11. / 16.))
-                        .text_color(hex(&c.text_muted))
-                        .child(SharedString::from(item.source.clone())),
-                )
-                .on_click(cx.listener(move |_, _, _, _| {
-                    shell_news::open_url(&link);
-                }));
-            panel = panel.child(row);
-        }
-        panel
+        div()
+            .w_full()
+            .px(px(pad))
+            .pb(px(4.))
+            .child(panel)
     }
 }
 

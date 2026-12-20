@@ -155,6 +155,12 @@ impl NanoShell {
     /// Returns true when the screen needs a repaint.
     pub(crate) fn tick_background(&mut self, cx: &mut Context<Self>) -> bool {
         let mut changed = self.poll_background(cx);
+        if let Some(done) = &self.art_backfill_pending {
+            if done.load(std::sync::atomic::Ordering::Acquire) {
+                self.art_backfill_pending = None;
+                changed = true;
+            }
+        }
         if let Some((game_id, label)) = self.ra_pending.lock().ok().and_then(|mut slot| slot.take()) {
             self.ra_progress.insert(game_id, label);
             changed = true;

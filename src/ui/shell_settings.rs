@@ -242,7 +242,11 @@ impl NanoShell {
                 if on {
                     if self.news_items.is_empty() {
                         let region = shell_news::NewsRegion::from_config(&self.settings_state.news_region);
-                        shell_news::spawn_fetch(self.news_pending.clone(), region);
+                        shell_news::spawn_fetch(
+                            self.news_pending.clone(),
+                            region,
+                            self.data_dir.join("cache").join("news"),
+                        );
                     }
                     self.settings_state.status = "Home news: On".into();
                 } else {
@@ -275,7 +279,11 @@ impl NanoShell {
                     *slot = None;
                 }
                 if self.settings_state.show_news {
-                    shell_news::spawn_fetch(self.news_pending.clone(), next);
+                    shell_news::spawn_fetch(
+                        self.news_pending.clone(),
+                        next,
+                        self.data_dir.join("cache").join("news"),
+                    );
                 }
                 self.settings_state.status = format!("News region: {}", next.label());
                 cx.notify();

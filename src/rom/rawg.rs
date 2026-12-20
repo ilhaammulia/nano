@@ -518,7 +518,7 @@ async fn download_media_file(
     game_id: &str,
     filename: &str,
     cache_dir: &Path,
-    make_thumb: bool,
+    make_card: bool,
 ) -> Result<std::path::PathBuf, RawgError> {
     // RAWG can resize on its side: ask for a 640px wide picture instead of the full-size one.
     let url = match image.url.split_once("/media/") {
@@ -555,8 +555,10 @@ async fn download_media_file(
     file.write_all(&bytes)
         .map_err(|e| RawgError::Io(e.to_string()))?;
     drop(file);
-    if make_thumb {
+    if make_card {
         crate::rom::thumbs::make_thumb(&out_path);
+    } else {
+        crate::rom::thumbs::make_banner_thumbs(&out_path);
     }
     remove_old_art(&media_dir, filename, Some(&out_path));
 

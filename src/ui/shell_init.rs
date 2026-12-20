@@ -181,6 +181,7 @@ impl NanoShell {
             hero_fade_start: None,
             news_items: Vec::new(),
             news_pending: Arc::new(Mutex::new(None)),
+            art_backfill_pending: None,
             subscription,
         };
         let initial = if THEMES.contains(&config_ref.theme.as_str()) {
@@ -201,16 +202,24 @@ impl NanoShell {
         audio.play_boot();
         // Seed the library view with all games (its own filter/sort applies on top).
         shell.library_state.refresh(&games);
-        // Covers saved by older versions get a small card-sized copy, off the UI thread.
+        // Covers and banners saved by older versions get small copies, off the UI thread.
         let covers: Vec<String> = shell.games.iter().filter_map(|g| g.cover_path.clone()).collect();
-        if !covers.is_empty() {
-            thread::spawn(move || crate::rom::thumbs::backfill(covers));
+        let banners: Vec<String> = shell.games.iter().filter_map(|g| g.backdrop_path.clone()).collect();
+        if !covers.is_empty() || !banners.is_empty() {
+            let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let done_thread = done.clone();
+            shell.art_backfill_pending = Some(done);
+            thread::spawn(move || {
+                crate::rom::thumbs::backfill(covers, banners);
+                done_thread.store(true, std::sync::atomic::Ordering::Release);
+            });
         }
         // Fetch up to 4 gaming RSS headlines once in the background when enabled (no polling loop).
         if config_ref.show_news {
             shell_news::spawn_fetch(
                 shell.news_pending.clone(),
                 shell_news::NewsRegion::from_config(&config_ref.news_region),
+                shell.data_dir.join("cache").join("news"),
             );
         }
         // Background results are checked 60x/s while animating, 5x/s while active, and ~1.6x/s while idle.

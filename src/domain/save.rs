@@ -60,6 +60,8 @@ pub fn norm(name: &str) -> String {
 }
 
 /// Extract a disc/game serial like `SLUS-20312` or `ULUS10041` (normalized) if present.
+/// The serial is 4 letters plus 5 digits; PSP/PS2 save folder names often glue another
+/// numeric suffix right after it (e.g. `ULUS103200013000`), so take the first 5 digits.
 pub(crate) fn extract_serial_norm(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
     let mut i = 0;
@@ -75,12 +77,12 @@ pub(crate) fn extract_serial_norm(text: &str) -> Option<String> {
                 j += 1;
             }
             let digits = j - digits_start;
-            if digits == 5 {
+            if digits >= 5 {
                 let prefix: String = bytes[i..i + 4]
                     .iter()
                     .map(|b| (b.to_ascii_lowercase()) as char)
                     .collect();
-                let num = &text[digits_start..j];
+                let num = &text[digits_start..digits_start + 5];
                 return Some(format!("{prefix}{num}"));
             }
         }
@@ -184,6 +186,14 @@ mod match_tests {
         let g = game("ULUS-10041", "Crisis Core", "/r/crisis.iso");
         assert!(matches_game("ULUS10041DATA00", &g));
         assert!(!matches_game("ULUS10042DATA00", &g));
+    }
+
+    #[test]
+    fn serial_id_matches_save_with_numeric_suffix() {
+        let g = game("ULUS-10320", "PSP Game", "/r/psp.iso");
+        assert_eq!(extract_serial_norm("ULUS103200013000").as_deref(), Some("ulus10320"));
+        assert!(matches_game("ULUS103200013000", &g));
+        assert!(!matches_game("ULUS103210013000", &g));
     }
 
     #[test]
