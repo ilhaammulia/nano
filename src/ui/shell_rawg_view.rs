@@ -128,6 +128,7 @@ impl NanoShell {
                     .child(match thumb_path {
                         Some(path) => img(path)
                             .size_full()
+                            .rounded(px(7.))
                             .object_fit(gpui_kit::ObjectFit::Contain)
                             .into_any_element(),
                         None => div()

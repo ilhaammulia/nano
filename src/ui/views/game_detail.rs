@@ -144,12 +144,18 @@ fn detail_left_column(
         .bg(hex(&c.bg_elevated));
     match art_path {
         Some(path) => {
-            art = art.child(img(path).size_full().object_fit(ObjectFit::Cover));
+            art = art.child(
+                img(path)
+                    .size_full()
+                    .rounded(px(11.))
+                    .object_fit(ObjectFit::Cover),
+            );
         }
         None => {
             art = art.child(
                 div()
                     .size_full()
+                    .rounded(px(11.))
                     .flex()
                     .items_center()
                     .justify_center()

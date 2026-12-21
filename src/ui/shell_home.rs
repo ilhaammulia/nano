@@ -578,38 +578,37 @@ impl NanoShell {
         shelf.child(div().w(px(34.)).h(px(1.)).flex_none())
     }
 
-    /// Borderless news strip sitting directly over the hero's bottom scrim so it aligns
-    /// flush with the hero title and game shelf.
+    /// Borderless news strip sitting directly over the hero's bottom scrim. Each story
+    /// card matches the game shelf card width above (slightly shorter) with rounded art
+    /// so both rows align column-for-column.
     fn home_news_panel(
         &self,
         pad: f32,
         cx: &mut Context<Self>,
         c: &crate::ui::theme::SemanticColorTokens,
     ) -> gpui_kit::Div {
-        let s = self.ui_scale.clamp(0.9, 1.15);
-        let row_hover_bg = crate::ui::components::buttons::alpha(&c.text_primary, "12");
-        let link_icon_fg = crate::ui::components::buttons::alpha(&c.text_muted, "99");
+        let s = self.ui_scale;
+        let card_h = (160.0 * s).clamp(144.0, 220.0);
+        let card_w = (card_h * 16.0 / 9.0).floor();
+        let news_h = (card_h * 0.78).round();
+        let gap = (18.0 * s).clamp(14.0, 26.0);
+        let radius = 14.0;
+        let sc = s.clamp(0.9, 1.15);
 
+        let link_icon_fg = crate::ui::components::buttons::alpha(&c.text_primary, "cc");
         let region_label =
             shell_news::NewsRegion::from_config(&self.settings_state.news_region).label();
-        let cols = if self.win_w >= 1000.0 { 2 } else { 1 };
-        let shown = self.news_items.len().min(if cols == 2 { 4 } else { 2 });
-        let gap_x = (16.0 * s).round();
-        let gap_y = (6.0 * s).round();
-        let inner_w = (self.win_w - 2.0 * pad).max(200.0);
-        let col_w = (((inner_w - gap_x * (cols - 1) as f32) / cols as f32).floor()).max(160.0);
-
-        let thumb_w = (92.0 * s).round();
-        let thumb_h = (thumb_w * 9.0 / 16.0).round();
+        let shown = self.news_items.len().min(4);
 
         let header = div()
             .w_full()
+            .px(px(pad))
             .flex()
             .items_center()
             .gap_2()
             .child(components::icons::icon(
                 components::icons::Icon::News,
-                (13.0 * s).round(),
+                (13.0 * sc).round(),
                 &c.accent_secondary,
             ))
             .child(
@@ -628,14 +627,16 @@ impl NanoShell {
             );
 
         let mut list = div()
+            .id("home-news-row")
             .w_full()
+            .px(px(pad))
             .flex()
-            .flex_wrap()
-            .gap_x(px(gap_x))
-            .gap_y(px(gap_y));
+            .items_center()
+            .gap(px(gap))
+            .overflow_x_scroll();
         let fallback_a = crate::ui::mix(&c.bg_elevated, &c.accent_primary, 0.28);
         let fallback_b = crate::ui::mix(&c.bg_surface, &c.accent_secondary, 0.14);
-        let fallback_fg = crate::ui::components::buttons::alpha(&c.text_primary, "d9");
+        let fallback_fg = crate::ui::components::buttons::alpha(&c.text_primary, "b8");
 
         for (i, item) in self.news_items.iter().take(shown).enumerate() {
             let link = item.link.clone();
@@ -644,22 +645,32 @@ impl NanoShell {
                 .as_ref()
                 .filter(|p| crate::rom::thumbs::media_exists(&p.to_string_lossy()))
                 .cloned();
-            let mut thumb = div()
-                .w(px(thumb_w))
-                .h(px(thumb_h))
+            let mut card = div()
+                .id(("home-news-item", i))
+                .relative()
+                .w(px(card_w))
+                .h(px(news_h))
                 .flex_none()
-                .rounded(px(8.))
+                .rounded(px(radius))
                 .overflow_hidden()
+                .cursor_pointer()
                 .bg(gpui_kit::linear_gradient(
                     135.,
                     gpui_kit::linear_color_stop(hex(&fallback_a), 0.0),
                     gpui_kit::linear_color_stop(hex(&fallback_b), 1.0),
                 ))
-                .flex()
-                .items_center()
-                .justify_center();
+                .hover(|st| st.opacity(0.92));
+
             if let Some(path) = thumb_path {
-                thumb = thumb.child(img(path).size_full().object_fit(ObjectFit::Cover));
+                card = card.child(
+                    img(path)
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .rounded(px(radius))
+                        .object_fit(ObjectFit::Cover),
+                );
             } else {
                 let initial = item
                     .source
@@ -667,20 +678,27 @@ impl NanoShell {
                     .find(|ch| ch.is_alphanumeric())
                     .map(|ch| ch.to_uppercase().collect::<String>())
                     .unwrap_or_else(|| "N".into());
-                thumb = thumb.child(
+                card = card.child(
                     div()
-                        .text_size(gpui_kit::rems(19. * s / 16.))
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .rounded(px(radius))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(gpui_kit::rems(38. * sc / 16.))
                         .font_weight(FontWeight::BOLD)
                         .text_color(hex(&fallback_fg))
                         .child(SharedString::from(initial)),
                 );
             }
 
-            let mut details = div()
+            let mut meta_line = div()
                 .flex()
                 .items_center()
                 .gap(px(5.))
-                .pt(px(1.))
                 .text_size(gpui_kit::rems(10.5 / 16.))
                 .line_height(gpui_kit::rems(13. / 16.))
                 .child(
@@ -690,7 +708,7 @@ impl NanoShell {
                         .child(SharedString::from(item.source.to_uppercase())),
                 );
             if !item.date.is_empty() {
-                details = details
+                meta_line = meta_line
                     .child(
                         div()
                             .text_color(hex(&c.text_muted))
@@ -698,82 +716,88 @@ impl NanoShell {
                     )
                     .child(
                         div()
-                            .text_color(hex(&c.text_muted))
+                            .text_color(hex(&c.text_secondary))
                             .child(SharedString::from(item.date.clone())),
                     );
             }
 
-            let mut right = div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
+            let scrim = gpui_kit::linear_gradient(
+                180.,
+                gpui_kit::linear_color_stop(
+                    hex(&crate::ui::components::buttons::alpha(&c.bg_base, "00")),
+                    0.0,
+                ),
+                gpui_kit::linear_color_stop(
+                    hex(&crate::ui::components::buttons::alpha(&c.bg_base, "e8")),
+                    1.0,
+                ),
+            );
+            card = card
                 .child(
                     div()
-                        .w_full()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_size(gpui_kit::rems(13.5 * s.min(1.08) / 16.))
-                        .line_height(gpui_kit::rems(17. * s.min(1.08) / 16.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(hex(&c.text_primary))
-                        .child(SharedString::from(item.title.clone())),
-                );
-            if !item.summary.is_empty() {
-                right = right.child(
-                    div()
-                        .w_full()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_size(gpui_kit::rems(11.5 * s.min(1.05) / 16.))
-                        .line_height(gpui_kit::rems(15. * s.min(1.05) / 16.))
-                        .text_color(hex(&c.text_secondary))
-                        .child(SharedString::from(item.summary.clone())),
-                );
-            }
-            right = right.child(details);
-
-            let hover_bg = row_hover_bg.clone();
-            let row = div()
-                .id(("home-news-item", i))
-                .w(px(col_w))
-                .px(px(6.))
-                .py(px(6.))
-                .rounded(px(10.))
-                .cursor_pointer()
-                .hover(move |st| st.bg(hex(&hover_bg)))
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .child(thumb)
-                .child(right)
-                .child(
-                    div()
-                        .flex_none()
-                        .pr(px(2.))
+                        .absolute()
+                        .top(px(8.))
+                        .right(px(10.))
+                        .size(px(24.))
+                        .rounded(px(12.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(hex(&crate::ui::components::buttons::alpha(&c.bg_base, "99")))
                         .child(components::icons::icon(
                             components::icons::Icon::ExternalLink,
-                            13.,
+                            12.,
                             &link_icon_fg,
                         )),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .w_full()
+                        .h(px(news_h * 0.72))
+                        .rounded_b(px(radius))
+                        .bg(scrim),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .w_full()
+                        .px(px(12.))
+                        .pb(px(10.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(meta_line)
+                        .child(
+                            div()
+                                .w_full()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_size(gpui_kit::rems(14. * sc.min(1.1) / 16.))
+                                .line_height(gpui_kit::rems(18. * sc.min(1.1) / 16.))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(hex(&c.text_primary))
+                                .child(SharedString::from(item.title.clone())),
+                        ),
                 )
                 .on_click(cx.listener(move |_, _, _, _| {
                     shell_news::open_url(&link);
                 }));
-            list = list.child(row);
+            list = list.child(card);
         }
 
         div()
             .w_full()
-            .px(px(pad))
             .pt(px(2.))
             .pb(px(10.))
             .flex()
             .flex_col()
-            .gap(px(6.))
+            .gap(px(8.))
             .child(header)
             .child(list)
     }

@@ -169,14 +169,24 @@ pub fn shelf_card(
             d.hover(move |s| s.border_color(hex(&ring)))
         });
 
+    let inner_r = (radius - 3.0).max(0.0);
     card = match art {
-        Some(path) => card.child(img(path).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover)),
+        Some(path) => card.child(
+            img(path)
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .rounded(px(inner_r))
+                .object_fit(ObjectFit::Cover),
+        ),
         None => card.child(
             div()
                 .absolute()
                 .top_0()
                 .left_0()
                 .size_full()
+                .rounded(px(inner_r))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -214,6 +224,7 @@ pub fn shelf_card(
                 .left_0()
                 .w_full()
                 .h(px(h * 0.58))
+                .rounded_b(px(inner_r))
                 .bg(fade_v(c, "00", scrim)),
         )
         .child(
@@ -327,9 +338,14 @@ pub fn library_tile(
         .filter(|p| crate::rom::thumbs::media_exists(p))
         .map(|p| crate::rom::thumbs::card_image(p));
     let face: AnyElement = match cover {
-        Some(path) => img(path).size_full().object_fit(ObjectFit::Cover).into_any_element(),
+        Some(path) => img(path)
+            .size_full()
+            .rounded(px(9.))
+            .object_fit(ObjectFit::Cover)
+            .into_any_element(),
         None => div()
             .size_full()
+            .rounded(px(9.))
             .flex()
             .items_center()
             .justify_center()

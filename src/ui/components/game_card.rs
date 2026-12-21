@@ -59,9 +59,14 @@ pub fn cover_tile(
         .filter(|p| std::path::Path::new(p).exists())
         .map(|p| crate::rom::thumbs::card_image(p));
     let face = match cover {
-        Some(path) => div().size_full().child(img(path).size_full().object_fit(ObjectFit::Cover)).into_any_element(),
+        Some(path) => img(path)
+            .size_full()
+            .rounded(px(5.))
+            .object_fit(ObjectFit::Cover)
+            .into_any_element(),
         None => div()
             .size_full()
+            .rounded(px(5.))
             .flex()
             .flex_col()
             .items_center()

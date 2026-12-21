@@ -52,12 +52,14 @@ pub fn launch_zoom(
                         .border_1()
                         .border_color(hex(&c.line()))
                         .child(match cover {
-                            Some(path) => div()
+                            Some(path) => img(path)
                                 .size_full()
-                                .child(img(path).size_full().object_fit(ObjectFit::Cover))
+                                .rounded(px(15.))
+                                .object_fit(ObjectFit::Cover)
                                 .into_any_element(),
                             None => div()
                                 .size_full()
+                                .rounded(px(15.))
                                 .bg(hex(&c.bg_surface))
                                 .flex()
                                 .items_center()
