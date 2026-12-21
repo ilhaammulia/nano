@@ -12,10 +12,6 @@ pub struct NanoConfig {
     #[serde(default)]
     pub device_id: String,
     #[serde(default)]
-    pub rawg: RawgConfig,
-    #[serde(default)]
-    pub thegamesdb: GamesDbConfig,
-    #[serde(default)]
     pub cloud: CloudConfig,
     #[serde(default)]
     pub discord: DiscordConfig,
@@ -58,8 +54,6 @@ impl Default for NanoConfig {
             theme: String::new(),
             device_name: String::new(),
             device_id: String::new(),
-            rawg: RawgConfig::default(),
-            thegamesdb: GamesDbConfig::default(),
             cloud: CloudConfig::default(),
             discord: DiscordConfig::default(),
             retroachievements: RetroAchievementsConfig::default(),
@@ -93,20 +87,6 @@ impl NanoConfig {
         fs::write(path, contents)?;
         Ok(())
     }
-}
-
-/// RAWG.io API key (free at https://rawg.io/apidocs).
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct RawgConfig {
-    #[serde(default)]
-    pub api_key: String,
-}
-
-/// TheGamesDB API key (https://api.thegamesdb.net). Asked first, RAWG is the fallback.
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct GamesDbConfig {
-    #[serde(default)]
-    pub api_key: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

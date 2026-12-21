@@ -76,28 +76,6 @@ impl NanoShell {
         !empty
     }
 
-    fn refresh_rawg_client(&mut self, trigger_scan: bool, cx: &mut Context<Self>) {
-        let cfg = self.cfg();
-        cx.set_global(RawgClient::new(cfg.rawg.api_key).with_thegamesdb(cfg.thegamesdb.api_key));
-        if trigger_scan && cfg.auto_scan {
-            self.scan_missing(cx);
-        }
-    }
-
-    /// Save the TheGamesDB key typed in Settings → Library and use it right away.
-    pub(crate) fn save_tgdb_key(&mut self, cx: &mut Context<Self>) {
-        let key = std::mem::take(&mut self.tgdb_key_draft).trim().to_string();
-        let has_value = self.persist_credential(
-            key,
-            "TheGamesDB key removed",
-            "TheGamesDB key saved",
-            |cfg, v| cfg.thegamesdb.api_key = v,
-            |s, v| s.tgdb_key = v,
-        );
-        self.refresh_rawg_client(has_value, cx);
-        cx.notify();
-    }
-
     /// Save the RetroAchievements username typed in Settings → RetroAchievements.
     pub(crate) fn save_ra_username(&mut self, cx: &mut Context<Self>) {
         let username = std::mem::take(&mut self.ra_username_draft).trim().to_string();
@@ -124,22 +102,8 @@ impl NanoShell {
         cx.notify();
     }
 
-    /// Save the RAWG key typed in Settings → Library and use it right away.
-    pub(crate) fn save_rawg_key(&mut self, cx: &mut Context<Self>) {
-        let key = std::mem::take(&mut self.rawg_key_draft).trim().to_string();
-        let has_value = self.persist_credential(
-            key,
-            "RAWG fallback key removed (Hasheous remains active)",
-            "RAWG fallback key saved",
-            |cfg, v| cfg.rawg.api_key = v,
-            |s, v| s.rawg_key = v,
-        );
-        self.refresh_rawg_client(has_value, cx);
-        cx.notify();
-    }
-
-    /// Look up games that still have no cover or info using Hasheous + libretro-thumbnails
-    /// (with TheGamesDB/RAWG as optional fallbacks). Quiet when there is nothing to do.
+    /// Look up games that still have no cover or info using Hasheous + libretro-thumbnails.
+    /// Quiet when there is nothing to do.
     pub(crate) fn scan_missing(&mut self, cx: &mut Context<Self>) {
         let ids: Vec<String> = self
             .db

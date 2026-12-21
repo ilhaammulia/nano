@@ -57,15 +57,7 @@ pub fn run() {
             config.lock().map(|c| c.reduce_motion).unwrap_or(false),
         );
         cx.set_global(audio);
-        let rawg_cfg = {
-            let lock = config.lock().ok();
-            lock.as_deref()
-                .unwrap_or(&NanoConfig::default())
-                .rawg
-                .clone()
-        };
-        let tgdb_key = config.lock().ok().map(|c| c.thegamesdb.api_key.clone()).unwrap_or_default();
-        cx.set_global(RawgClient::new(rawg_cfg.api_key).with_thegamesdb(tgdb_key));
+        cx.set_global(RawgClient::new());
         cx.spawn(|cx: &mut AsyncApp| {
             let app = (*cx).clone();
             async move {

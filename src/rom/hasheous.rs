@@ -10,6 +10,8 @@ use std::time::Duration;
 
 const HASHEOUS_MCP: &str = "https://hasheous.org/api/v1/Mcp";
 const HASHEOUS_BY_HASH: &str = "https://hasheous.org/api/v1/Lookup/ByHash/md5";
+const HASHEOUS_TGDB_IMAGES: &str = "https://hasheous.org/api/v1/MetadataProxy/TheGamesDB/Games/Images";
+const HASHEOUS_TGDB_IMAGE_BASE: &str = "https://hasheous.org/api/v1/MetadataProxy/TheGamesDB/Images/large";
 const LIBRETRO_RAW: &str = "https://raw.githubusercontent.com/libretro-thumbnails";
 
 /// Map Nano's IGDB-style platform id to the Hasheous DAT platform name.
@@ -258,6 +260,7 @@ async fn mcp_search(http: &Client, name: &str, platform: Option<&str>) -> Result
 #[derive(Debug, Default)]
 struct HashDetails {
     igdb_id: Option<i32>,
+    tgdb_id: Option<String>,
     summary: Option<String>,
 }
 
@@ -282,9 +285,8 @@ async fn lookup_by_md5(http: &Client, md5: &str) -> HashDetails {
 }
 
 fn parse_by_hash(val: &Value) -> HashDetails {
-    let igdb_id = val
-        .get("metadata")
-        .and_then(|m| m.as_array())
+    let metadata = val.get("metadata").and_then(|m| m.as_array());
+    let igdb_id = metadata
         .into_iter()
         .flatten()
         .find(|m| {
@@ -293,6 +295,19 @@ fn parse_by_hash(val: &Value) -> HashDetails {
         })
         .and_then(|m| m.get("id").and_then(|i| i.as_str()))
         .and_then(|s| s.parse::<i32>().ok());
+    let tgdb_id = metadata
+        .into_iter()
+        .flatten()
+        .find(|m| {
+            m.get("source")
+                .and_then(|s| s.as_str())
+                .is_some_and(|s| s.eq_ignore_ascii_case("TheGamesDb"))
+                && m.get("status").and_then(|s| s.as_str()) == Some("Mapped")
+        })
+        .and_then(|m| m.get("id").and_then(|i| i.as_str()))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
     let summary = val
         .get("attributes")
         .and_then(|a| a.as_array())
@@ -301,11 +316,86 @@ fn parse_by_hash(val: &Value) -> HashDetails {
         .find(|a| a.get("attributeName").and_then(|n| n.as_str()) == Some("AIDescription"))
         .and_then(|a| a.get("value").and_then(|v| v.as_str()))
         .and_then(clean_ai_description);
-    HashDetails { igdb_id, summary }
+    HashDetails {
+        igdb_id,
+        tgdb_id,
+        summary,
+    }
 }
-/// Search Hasheous by name (and optional IGDB-style platform id), enrich the top hit
-/// with IGDB id and synopsis via `ByHash`, and fetch matching boxart/snaps from
-/// `libretro-thumbnails`.
+
+fn parse_tgdb_proxy_images(val: &Value, tgdb_id: &str) -> (Option<String>, Option<String>) {
+    let Some(list) = val
+        .get("data")
+        .and_then(|d| d.get("images"))
+        .and_then(|imgs| imgs.get(tgdb_id))
+        .and_then(|arr| arr.as_array())
+    else {
+        return (None, None);
+    };
+
+    let full_url = |entry: &Value| -> Option<String> {
+        let name = entry
+            .get("filename")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().trim_start_matches('/'))
+            .filter(|s| !s.is_empty())?;
+        Some(format!("{HASHEOUS_TGDB_IMAGE_BASE}/{name}"))
+    };
+
+    let cover = list
+        .iter()
+        .find(|e| {
+            e.get("type").and_then(|t| t.as_str()) == Some("boxart")
+                && e.get("side")
+                    .and_then(|s| s.as_str())
+                    .is_some_and(|s| s.eq_ignore_ascii_case("front"))
+        })
+        .or_else(|| list.iter().find(|e| e.get("type").and_then(|t| t.as_str()) == Some("boxart")))
+        .and_then(full_url);
+
+    let banner = list
+        .iter()
+        .find(|e| e.get("type").and_then(|t| t.as_str()) == Some("fanart"))
+        .or_else(|| {
+            list.iter()
+                .find(|e| e.get("type").and_then(|t| t.as_str()) == Some("screenshot"))
+        })
+        .or_else(|| {
+            list.iter()
+                .find(|e| e.get("type").and_then(|t| t.as_str()) == Some("banner"))
+        })
+        .and_then(full_url);
+
+    (cover, banner)
+}
+
+async fn fetch_tgdb_proxy_art(http: &Client, tgdb_id: &str) -> (Option<RawgImage>, Option<RawgImage>) {
+    let url = format!("{HASHEOUS_TGDB_IMAGES}?id={tgdb_id}");
+    let Ok(resp) = http
+        .get(&url)
+        .timeout(Duration::from_secs(6))
+        .header("User-Agent", "Nano-Launcher")
+        .send()
+        .await
+    else {
+        return (None, None);
+    };
+    if !resp.status().is_success() {
+        return (None, None);
+    }
+    let Ok(val) = resp.json::<Value>().await else {
+        return (None, None);
+    };
+    let (cover, banner) = parse_tgdb_proxy_images(&val, tgdb_id);
+    (
+        cover.map(|url| RawgImage { url }),
+        banner.map(|url| RawgImage { url }),
+    )
+}
+
+/// Search Hasheous by name (and optional IGDB-style platform id), enrich hits via
+/// `ByHash` + Hasheous's keyless TheGamesDB image proxy, and fall back to
+/// `libretro-thumbnails` when Hasheous has no mapped artwork.
 pub async fn search_games(
     http: &Client,
     query: &str,
@@ -346,53 +436,69 @@ pub async fn search_games(
     }
 
     let download_art = crate::rom::rawg::download_covers();
-    let mut out = Vec::with_capacity(unique.len());
+    let mut join_set = tokio::task::JoinSet::new();
     for (idx, hit) in unique.into_iter().enumerate() {
-        let mut details = HashDetails::default();
-        if idx == 0 {
-            if let Some(md5) = hit.md5.as_deref() {
-                details = lookup_by_md5(http, md5).await;
-            }
-        }
-        let repo = libretro_repo_for_platform(platform_id, &hit.platform_name);
-        let (cover, banner) = if download_art {
-            if let Some(repo) = repo {
-                let boxart = first_existing_url(
-                    http,
-                    libretro_candidates(repo, "Named_Boxarts", hit.rom_stem.as_deref(), &hit.name),
-                )
-                .await
-                .map(|url| RawgImage { url });
-                let snap = if idx == 0 {
-                    first_existing_url(
-                        http,
-                        libretro_candidates(repo, "Named_Snaps", hit.rom_stem.as_deref(), &hit.name),
-                    )
-                    .await
-                    .map(|url| RawgImage { url })
+        let http = http.clone();
+        join_set.spawn(async move {
+            let details = match hit.md5.as_deref() {
+                Some(md5) => lookup_by_md5(&http, md5).await,
+                None => HashDetails::default(),
+            };
+            let (mut cover, mut banner) = if download_art {
+                if let Some(tgdb_id) = details.tgdb_id.as_deref() {
+                    fetch_tgdb_proxy_art(&http, tgdb_id).await
                 } else {
-                    None
-                };
-                (boxart, snap)
+                    (None, None)
+                }
             } else {
                 (None, None)
-            }
-        } else {
-            (None, None)
-        };
+            };
 
-        out.push(RawgGame {
-            id: details.igdb_id.unwrap_or_else(|| hit.id.min(i32::MAX as i64) as i32),
-            title: hit.name,
-            summary: details.summary.or(hit.description),
-            genres: None,
-            rating: None,
-            cover,
-            banner,
-            released: hit.year.map(|y| format!("{y}-01-01")),
+            if download_art && (cover.is_none() || (idx == 0 && banner.is_none())) {
+                if let Some(repo) = libretro_repo_for_platform(platform_id, &hit.platform_name) {
+                    if cover.is_none() {
+                        cover = first_existing_url(
+                            &http,
+                            libretro_candidates(repo, "Named_Boxarts", hit.rom_stem.as_deref(), &hit.name),
+                        )
+                        .await
+                        .map(|url| RawgImage { url });
+                    }
+                    if idx == 0 && banner.is_none() {
+                        banner = first_existing_url(
+                            &http,
+                            libretro_candidates(repo, "Named_Snaps", hit.rom_stem.as_deref(), &hit.name),
+                        )
+                        .await
+                        .map(|url| RawgImage { url });
+                    }
+                }
+            }
+
+            (
+                idx,
+                RawgGame {
+                    id: details.igdb_id.unwrap_or_else(|| hit.id.min(i32::MAX as i64) as i32),
+                    title: hit.name,
+                    summary: details.summary.or(hit.description),
+                    genres: None,
+                    rating: None,
+                    cover,
+                    banner,
+                    released: hit.year.map(|y| format!("{y}-01-01")),
+                },
+            )
         });
     }
-    Ok(out)
+
+    let mut indexed = Vec::new();
+    while let Some(res) = join_set.join_next().await {
+        if let Ok(item) = res {
+            indexed.push(item);
+        }
+    }
+    indexed.sort_by_key(|(idx, _)| *idx);
+    Ok(indexed.into_iter().map(|(_, g)| g).collect())
 }
 #[cfg(test)]
 mod tests {
@@ -445,11 +551,36 @@ mod tests {
         assert_eq!(hits[0].md5.as_deref(), Some("7dd68e0f5964abcf8282fc4e1ad41400"));
 
         let by_hash = json!({
-            "metadata": [{"source": "IGDB", "id": "549", "status": "Mapped"}],
+            "metadata": [
+                {"source": "IGDB", "id": "549", "status": "Mapped"},
+                {"source": "TheGamesDb", "id": "26", "status": "Mapped"}
+            ],
             "attributes": [{"attributeName": "AIDescription", "value": "## Synopsis\n\nEmbark as Kratos."}]
         });
         let details = parse_by_hash(&by_hash);
         assert_eq!(details.igdb_id, Some(549));
+        assert_eq!(details.tgdb_id.as_deref(), Some("26"));
         assert_eq!(details.summary.as_deref(), Some("Embark as Kratos."));
+
+        let proxy_images = json!({
+            "data": {
+                "images": {
+                    "26": [
+                        {"type": "boxart", "side": "back", "filename": "boxart/back/26-2.jpg"},
+                        {"type": "boxart", "side": "front", "filename": "boxart/front/26-2.jpg"},
+                        {"type": "fanart", "side": "", "filename": "fanart/26-1.jpg"}
+                    ]
+                }
+            }
+        });
+        let (cover, banner) = parse_tgdb_proxy_images(&proxy_images, "26");
+        assert_eq!(
+            cover.as_deref(),
+            Some("https://hasheous.org/api/v1/MetadataProxy/TheGamesDB/Images/large/boxart/front/26-2.jpg")
+        );
+        assert_eq!(
+            banner.as_deref(),
+            Some("https://hasheous.org/api/v1/MetadataProxy/TheGamesDB/Images/large/fanart/26-1.jpg")
+        );
     }
 }

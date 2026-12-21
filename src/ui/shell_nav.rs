@@ -271,12 +271,6 @@ impl NanoShell {
                     p.query_dirty = true;
                 }
             }
-            KeyboardTarget::RawgKey => {
-                self.rawg_key_draft.extend(text.chars().filter(|c| !c.is_whitespace() && !c.is_control()));
-            }
-            KeyboardTarget::GamesDbKey => {
-                self.tgdb_key_draft.extend(text.chars().filter(|c| !c.is_whitespace() && !c.is_control()));
-            }
             KeyboardTarget::RaUsername => {
                 self.ra_username_draft.extend(text.chars().filter(|c| !c.is_whitespace() && !c.is_control()));
             }
@@ -305,12 +299,6 @@ impl NanoShell {
                     p.query.pop();
                     p.query_dirty = true;
                 }
-            }
-            KeyboardTarget::RawgKey => {
-                self.rawg_key_draft.pop();
-            }
-            KeyboardTarget::GamesDbKey => {
-                self.tgdb_key_draft.pop();
             }
             KeyboardTarget::RaUsername => {
                 self.ra_username_draft.pop();

@@ -108,16 +108,6 @@ impl NanoShell {
                         cx.notify();
                         return;
                     }
-                    "delete" if edit.target == KeyboardTarget::RawgKey => {
-                        self.rawg_key_draft.clear();
-                        cx.notify();
-                        return;
-                    }
-                    "delete" if edit.target == KeyboardTarget::GamesDbKey => {
-                        self.tgdb_key_draft.clear();
-                        cx.notify();
-                        return;
-                    }
                     "delete" if edit.target == KeyboardTarget::RaUsername => {
                         self.ra_username_draft.clear();
                         cx.notify();

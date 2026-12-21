@@ -78,10 +78,6 @@ pub enum SettingsAction {
     ToggleVibration,
     ToggleAutoScan,
     ToggleDownloadCovers,
-    /// Type the RAWG API key (opens the on-screen keyboard).
-    EditRawgKey,
-    /// Type the TheGamesDB API key.
-    EditGamesDbKey,
     /// Toggle RetroAchievements progress lookup on or off.
     ToggleRetroAchievements,
     /// Type the RetroAchievements username.
@@ -143,9 +139,6 @@ pub struct SettingsState {
     pub discord_enabled: bool,
     /// Custom Discord Application ID (empty = Nano's own).
     pub discord_custom_id: String,
-    /// The saved RAWG key (shown masked).
-    pub rawg_key: String,
-    pub tgdb_key: String,
     pub ra_enabled: bool,
     pub ra_username: String,
     pub ra_api_key: String,
@@ -185,8 +178,6 @@ impl SettingsState {
                 && !config.cloud.token.trim().is_empty(),
             discord_enabled: config.discord.is_on(),
             discord_custom_id: config.discord.client_id.trim().to_string(),
-            rawg_key: config.rawg.api_key.trim().to_string(),
-            tgdb_key: config.thegamesdb.api_key.trim().to_string(),
             ra_enabled: config.retroachievements.enabled,
             ra_username: config.retroachievements.username.trim().to_string(),
             ra_api_key: config.retroachievements.api_key.trim().to_string(),
@@ -298,8 +289,6 @@ impl SettingsState {
                 },
             ],
             SettingsCategory::Library => vec![
-                SettingsOption { label: "TheGamesDB fallback key".into(), value: mask_key(&self.tgdb_key) },
-                SettingsOption { label: "RAWG fallback key".into(), value: mask_key(&self.rawg_key) },
                 SettingsOption { label: "Auto-scan on start".into(), value: if self.auto_scan { "On" } else { "Off" }.into() },
                 SettingsOption { label: "Download covers".into(), value: if self.download_covers { "On" } else { "Off" }.into() },
             ],
@@ -352,8 +341,6 @@ impl SettingsState {
             | "Dolphin path" => Some(SettingsAction::OpenEmulators),
             "Rich presence" => Some(SettingsAction::ToggleDiscord),
             "Custom application" => Some(SettingsAction::OpenDiscord),
-            "RAWG fallback key" => Some(SettingsAction::EditRawgKey),
-            "TheGamesDB fallback key" => Some(SettingsAction::EditGamesDbKey),
             "RetroAchievements" => Some(SettingsAction::ToggleRetroAchievements),
             "RA username" => Some(SettingsAction::EditRaUsername),
             "RA API key" => Some(SettingsAction::EditRaApiKey),

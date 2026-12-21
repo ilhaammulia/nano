@@ -329,8 +329,6 @@ impl Render for NanoShell {
                 Some(KeyboardTarget::CloudUsername) => ("Username", kb.text.clone()),
                 Some(KeyboardTarget::CloudPassword) => ("Password", kb.text.clone()),
                 Some(KeyboardTarget::DiscordId) => ("Discord Application ID", self.discord_state.id.clone()),
-                Some(KeyboardTarget::RawgKey) => ("RAWG fallback key", self.rawg_key_draft.clone()),
-                Some(KeyboardTarget::GamesDbKey) => ("TheGamesDB fallback key", self.tgdb_key_draft.clone()),
                 Some(KeyboardTarget::RaUsername) => ("RetroAchievements username", self.ra_username_draft.clone()),
                 Some(KeyboardTarget::RaApiKey) => ("RetroAchievements Web API key", self.ra_key_draft.clone()),
                 None => ("Type", kb.text.clone()),

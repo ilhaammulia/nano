@@ -180,8 +180,6 @@ impl NanoShell {
                             self.keyboard_state = None;
                             self.keyboard_edit = None;
                             match target {
-                                Some(KeyboardTarget::RawgKey) => self.save_rawg_key(cx),
-                                Some(KeyboardTarget::GamesDbKey) => self.save_tgdb_key(cx),
                                 Some(KeyboardTarget::RaUsername) => self.save_ra_username(cx),
                                 Some(KeyboardTarget::RaApiKey) => self.save_ra_key(cx),
                                 Some(KeyboardTarget::RawgQuery) => {

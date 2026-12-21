@@ -139,8 +139,6 @@ impl NanoShell {
             context_menu: None,
             context_menu_focus: 0,
             rawg_picker: None,
-            rawg_key_draft: String::new(),
-            tgdb_key_draft: String::new(),
             ra_username_draft: String::new(),
             ra_key_draft: String::new(),
             ra_progress: std::collections::HashMap::new(),

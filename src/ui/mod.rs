@@ -114,10 +114,6 @@ pub(crate) enum KeyboardTarget {
     DiscordId,
     LibrarySearch,
     RawgQuery,
-    /// The RAWG API key typed from Settings → Library.
-    RawgKey,
-    /// The TheGamesDB API key typed from Settings → Library.
-    GamesDbKey,
     /// RetroAchievements username typed from Settings → RetroAchievements.
     RaUsername,
     /// RetroAchievements Web API key typed from Settings → RetroAchievements.
@@ -212,9 +208,6 @@ pub struct NanoShell {
     context_menu_focus: usize,
     /// Active RAWG metadata picker modal, if open.
     rawg_picker: Option<RawgPickerState>,
-    /// Text typed for the RAWG API key while its keyboard is open.
-    rawg_key_draft: String,
-    tgdb_key_draft: String,
     ra_username_draft: String,
     ra_key_draft: String,
     /// Cached RetroAchievements summary labels keyed by `game.id`.

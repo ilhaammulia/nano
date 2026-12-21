@@ -288,13 +288,6 @@ impl NanoShell {
                 self.settings_state.status = format!("News region: {}", next.label());
                 cx.notify();
             }
-            SettingsAction::EditGamesDbKey => {
-                self.tgdb_key_draft = self.cfg().thegamesdb.api_key;
-                self.keyboard_state = Some(KeyboardState::default());
-                self.keyboard_edit = Some(KeyboardEdit { target: KeyboardTarget::GamesDbKey, field: 0 });
-                cx.global::<AudioPlayer>().play_modal(true);
-                cx.notify();
-            }
             SettingsAction::ToggleRetroAchievements => {
                 let on = !self.cfg().retroachievements.enabled;
                 let path = self.data_dir.join("nano.toml");
@@ -322,13 +315,6 @@ impl NanoShell {
                 self.ra_key_draft = self.cfg().retroachievements.api_key;
                 self.keyboard_state = Some(KeyboardState::default());
                 self.keyboard_edit = Some(KeyboardEdit { target: KeyboardTarget::RaApiKey, field: 0 });
-                cx.global::<AudioPlayer>().play_modal(true);
-                cx.notify();
-            }
-            SettingsAction::EditRawgKey => {
-                self.rawg_key_draft = self.cfg().rawg.api_key;
-                self.keyboard_state = Some(KeyboardState::default());
-                self.keyboard_edit = Some(KeyboardEdit { target: KeyboardTarget::RawgKey, field: 0 });
                 cx.global::<AudioPlayer>().play_modal(true);
                 cx.notify();
             }
