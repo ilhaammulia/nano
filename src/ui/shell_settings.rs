@@ -383,6 +383,16 @@ impl NanoShell {
                 }
                 cx.notify();
             }
+            SettingsAction::OpenGitHub => {
+                shell_news::open_url("https://github.com/ilhaammulia/nano");
+                self.settings_state.status = "Opening GitHub…".into();
+                cx.notify();
+            }
+            SettingsAction::OpenDonate => {
+                shell_news::open_url("https://tako.id/itoscience");
+                self.settings_state.status = "Opening donation page…".into();
+                cx.notify();
+            }
             SettingsAction::OpenEmulators => { self.nav.push(View::Emulators); }
             SettingsAction::OpenDiscord => self.open_discord_setup(),
         }

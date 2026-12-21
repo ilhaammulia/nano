@@ -96,6 +96,10 @@ pub enum SettingsAction {
     CycleNewsRegion,
     /// Check GitHub Releases for a newer Nano and install it if there is one.
     CheckForUpdates,
+    /// Open the Nano GitHub repository in the default browser.
+    OpenGitHub,
+    /// Open the donation page in the default browser.
+    OpenDonate,
     /// Open the Nano server sign-in screen, optionally focusing a field (0 host, 1 user, 2 password).
     OpenCloudLogin(Option<usize>),
     SignOutCloud,
@@ -302,6 +306,8 @@ impl SettingsState {
             SettingsCategory::About => vec![
                 SettingsOption { label: "Version".into(), value: format!("v{}", env!("CARGO_PKG_VERSION")) },
                 SettingsOption { label: "Check for updates".into(), value: crate::updater::state().short_value() },
+                SettingsOption { label: "GitHub".into(), value: "github.com/ilhaammulia/nano".into() },
+                SettingsOption { label: "Donate".into(), value: "tako.id/itoscience".into() },
                 SettingsOption { label: "License".into(), value: "MIT".into() },
             ],
         }
@@ -352,6 +358,8 @@ impl SettingsState {
             "RA username" => Some(SettingsAction::EditRaUsername),
             "RA API key" => Some(SettingsAction::EditRaApiKey),
             "Check for updates" => Some(SettingsAction::CheckForUpdates),
+            "GitHub" => Some(SettingsAction::OpenGitHub),
+            "Donate" => Some(SettingsAction::OpenDonate),
             _ => None,
         }
     }
