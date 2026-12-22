@@ -170,6 +170,7 @@ impl Render for NanoShell {
                 &self.clock_label,
                 &sync_label,
                 self.syncing.load(std::sync::atomic::Ordering::Relaxed),
+                self.launching.as_ref().map(|g| g.title.as_str()),
                 &c,
                 cx,
             ))
@@ -228,17 +229,14 @@ impl Render for NanoShell {
             root = root.child(components::progress_panel(&job, &c));
         }
         if let Some(title) = self.launching.as_ref().map(|g| g.title.clone()) {
-            match self.launch_started.filter(|_| self.launch_zoom_running()) {
-                Some(started) => {
-                    let cover = self
-                        .launching
-                        .as_ref()
-                        .and_then(|g| g.cover_path.clone())
-                        .filter(|p| crate::rom::thumbs::media_exists(p))
-                        .map(|p| crate::rom::thumbs::card_image(&p));
-                    root = root.child(components::launch_zoom(&title, started, cover, &c));
-                }
-                None => root = root.child(components::launch_veil(&title, &c, cx)),
+            if let Some(started) = self.launch_started.filter(|_| self.launch_zoom_running()) {
+                let cover = self
+                    .launching
+                    .as_ref()
+                    .and_then(|g| g.cover_path.clone())
+                    .filter(|p| crate::rom::thumbs::media_exists(p))
+                    .map(|p| crate::rom::thumbs::card_image(&p));
+                root = root.child(components::launch_zoom(&title, started, cover, &c));
             }
         }
         if let Some(index) = self.in_game_menu {
@@ -247,7 +245,19 @@ impl Render for NanoShell {
         }
         if self.show_guide {
             let controller = components::glyphs::current_type(cx.global::<Gamepad>().state());
-            root = root.child(components::guide_overlay(controller, &c));
+            root = root.child(
+                div()
+                    .id("guide-dismiss-wrap")
+                    .size_full()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .child(components::guide_overlay(controller, &c))
+                    .on_mouse_down(gpui_kit::MouseButton::Left, cx.listener(|this, _, _, cx| {
+                        this.show_guide = false;
+                        cx.notify();
+                    })),
+            );
         }
 
         // Boot splash: centered logo that fades in over the first second, skippable by any button.

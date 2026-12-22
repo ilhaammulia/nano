@@ -70,9 +70,9 @@ pub fn conflict_modal(
         .justify_center()
         .child(
             div()
-                .w(px(500.))
+                .w(px(520.))
                 .bg(hex(&c.bg_elevated))
-                .rounded(px(10.))
+                .rounded(px(12.))
                 .border_2()
                 .border_color(hex("#E5A93C"))
                 .flex()
@@ -124,7 +124,23 @@ pub fn conflict_modal(
                                     this.resolve_active_conflict(ConflictResolution::UseLocal, cx);
                                 })),
                         ),
-                ),
+                )
+                .child({
+                    let pad = crate::ui::components::glyphs::current_type(
+                        cx.global::<crate::ui::Gamepad>().state(),
+                    );
+                    let a_glyph = crate::ui::components::glyphs::hint_key_glyph("A", pad);
+                    let b_glyph = crate::ui::components::glyphs::hint_key_glyph("B", pad);
+                    div()
+                        .pt_1()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .child(crate::ui::components::steam::hint_row_tight(
+                            &[("← →", "Move"), (&a_glyph, "Confirm"), (&b_glyph, "Later")],
+                            c,
+                        ))
+                }),
         )
 }
 

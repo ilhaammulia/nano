@@ -3,9 +3,9 @@
 use super::*;
 
 impl NanoShell {
-    pub(crate) fn load_games(db: &Arc<Mutex<rusqlite::Connection>>, ribbon: usize) -> Vec<Game> {
-        let mut games = db
-            .lock()
+    /// Load every game from SQLite once.
+    pub(crate) fn load_all_games(db: &Arc<Mutex<rusqlite::Connection>>) -> Vec<Game> {
+        db.lock()
             .ok()
             .and_then(|conn| {
                 let repo = crate::infrastructure::database::SqliteGameRepository(&conn);
@@ -13,14 +13,18 @@ impl NanoShell {
                     .load_games(None)
                     .ok()
             })
-            .unwrap_or_default();
-        match ribbon {
-            1 => {
-                games.retain(|g| g.last_played_at.is_some());
-                games.sort_by(|a, b| b.last_played_at.cmp(&a.last_played_at));
-            }
-            2 => games.retain(|g| g.is_favorite),
-            _ => {}
+            .unwrap_or_default()
+    }
+
+    /// Derive the Home ribbon slice from the already-loaded `all_games` cache.
+    pub(crate) fn ribbon_games(all: &[Game], ribbon: usize) -> Vec<Game> {
+        let mut games: Vec<Game> = match ribbon {
+            1 => all.iter().filter(|g| g.last_played_at.is_some()).cloned().collect(),
+            2 => all.iter().filter(|g| g.is_favorite).cloned().collect(),
+            _ => all.to_vec(),
+        };
+        if ribbon == 1 {
+            games.sort_by(|a, b| b.last_played_at.cmp(&a.last_played_at));
         }
         games
     }
@@ -55,47 +59,41 @@ impl NanoShell {
     }
 
     pub(crate) fn reload_games(&mut self) {
-        self.games = Self::load_games(&self.db, self.ribbon);
+        self.all_games = Self::load_all_games(&self.db);
+        self.library_generation = self.library_generation.wrapping_add(1);
+        if let Some(cur_id) = self.current_game.as_ref().map(|g| g.id.as_str()) {
+            if let Some(updated) = self.all_games.iter().find(|g| g.id == cur_id) {
+                self.current_game = Some(updated.clone());
+            }
+        }
+        self.games = Self::ribbon_games(&self.all_games, self.ribbon);
         if self.focused >= self.games.len() {
             self.focused = self.games.len().saturating_sub(1);
         }
         self.hero_pending_since = Some(crate::ui::components::busy::anim_ms());
-        // Library view shows all games with its own filter/sort.
         self.refresh_library();
     }
 
-    /// Re-load the full game list and re-apply the library filter/sort.
+    /// Re-apply the library filter/sort over the cached `all_games` slice (zero SQLite queries).
     pub(crate) fn refresh_library(&mut self) {
         self.library_scrolled_to = None;
-        if let Ok(conn) = self.db.lock() {
-            let repo = crate::infrastructure::database::SqliteGameRepository(&conn);
-            if let Ok(all) = crate::application::LibraryUseCase::new(&repo).load_games(None) {
-                if let Some(cur_id) = self.current_game.as_ref().map(|g| g.id.as_str()) {
-                    if let Some(updated) = all.iter().find(|g| g.id == cur_id) {
-                        self.current_game = Some(updated.clone());
-                    }
-                }
-                self.library_state.refresh(&all);
-            }
-        }
+        self.library_state
+            .ensure_cached(&self.all_games, self.library_generation);
     }
 
-    /// Refresh every list that shows the library after the database changed.
+    /// Refresh every list that shows the library after the database changed, loading SQLite once.
     pub(crate) fn after_library_change(&mut self) {
         self.reload_games();
-        if let Ok(conn) = self.db.lock() {
-            self.rom_manager_state.refresh_games(&conn);
-        }
+        self.rom_manager_state.set_games(self.all_games.clone());
     }
 
     pub(crate) fn set_ribbon(&mut self, index: usize) {
         self.ribbon = index % RIBBONS.len();
         self.focused = 0;
         self.notice.clear();
-        self.games = Self::load_games(&self.db, self.ribbon);
+        self.games = Self::ribbon_games(&self.all_games, self.ribbon);
         self.home_focus.set_items(Vec::new());
         self.hero_pending_since = Some(crate::ui::components::busy::anim_ms());
-        self.refresh_library();
     }
 
     /// Move home focus in a direction and debounce the hero backdrop swap so rapid

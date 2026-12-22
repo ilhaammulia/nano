@@ -21,7 +21,6 @@ pub mod title_strip;
 pub mod image_lru;
 
 pub use game_card::cover_tile;
-pub use launch_veil::launch_veil;
 pub use launch_zoom::launch_zoom;
 pub use guide_overlay::guide_overlay;
 pub use game_menu::in_game_menu;

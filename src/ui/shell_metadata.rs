@@ -175,7 +175,7 @@ impl NanoShell {
                     .await;
                 let _ = this.update(&mut app, |this, cx| {
                     this.after_library_change();
-                    this.fetch_metadata(ids, cx);
+                    this.fetch_metadata_mode(ids, true, cx);
                     cx.notify();
                 });
             }
@@ -191,7 +191,11 @@ impl NanoShell {
         cx.spawn(move |this: WeakEntity<NanoShell>, cx: &mut AsyncApp| {
             let mut app = (&*cx).clone();
             async move {
-                let title = game.title.clone();
+                let search_title = if !game.rom_path.trim().is_empty() {
+                    crate::rom::library::title_from_path(std::path::Path::new(&game.rom_path))
+                } else {
+                    game.title.clone()
+                };
                 let original_id = game.id.clone();
                 // Reading the disc can take a moment: do it off the UI thread.
                 let worker_db = db.clone();
@@ -205,23 +209,28 @@ impl NanoShell {
                         }
                     })
                     .await;
-                // Even when the disc has no readable serial, still refresh from RAWG by title.
+                // Even when the disc has no readable serial, still refresh from the initial ROM name.
                 let (id, serial_note) = match &result {
                     Ok(serial) => (serial.clone(), format!("Serial {serial}")),
                     Err(e) => (original_id, format!("Serial not re-read ({e})")),
                 };
                 let _ = this.update(&mut app, |this, cx| {
-                    this.rom_manager_state.status = format!("{serial_note}. Looking up \"{title}\" online...");
+                    this.rom_manager_state.status =
+                        format!("{serial_note}. Looking up \"{search_title}\" online...");
                     this.after_library_change();
                     cx.notify();
                 });
                 let mut igdb = igdb;
-                let message = match crate::application::RomUseCase::enrich_with_rawg(&id, db, &mut igdb).await {
+                let message = match crate::application::RomUseCase::enrich_with_rawg_from_rom(
+                    &id, db, &mut igdb,
+                )
+                .await
+                {
                     Ok(Some(m)) => match m.cover_note {
                         None => format!("{serial_note}. Matched \"{}\", info and cover updated", m.title),
                         Some(n) => format!("{serial_note}. Matched \"{}\", info updated but {n}", m.title),
                     },
-                    Ok(None) => format!("{serial_note}. No match found for \"{title}\""),
+                    Ok(None) => format!("{serial_note}. No match found for \"{search_title}\""),
                     Err(e) => format!("{serial_note}. {e}"),
                 };
                 let _ = this.update(&mut app, |this, cx| {
@@ -258,6 +267,15 @@ impl NanoShell {
     /// Look the given games up on RAWG (title, cover, summary) in the background and
     /// report progress on every screen that has a status line.
     pub(crate) fn fetch_metadata(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
+        self.fetch_metadata_mode(ids, false, cx);
+    }
+
+    pub(crate) fn fetch_metadata_mode(
+        &mut self,
+        ids: Vec<String>,
+        from_rom_path: bool,
+        cx: &mut Context<Self>,
+    ) {
         if self.progress_busy() {
             let msg = "Another task is still running. Try again when it finishes.";
             self.notice = msg.into();
@@ -280,24 +298,35 @@ impl NanoShell {
                 let mut updated = 0;
                 let mut first_error: Option<String> = None;
                 let mut first_cover_note: Option<String> = None;
+                // Pre-load all titles in a single query to avoid N+1 DB lookups inside the JoinSet.
+                let titles = std::sync::Arc::new(
+                    db.lock()
+                        .ok()
+                        .and_then(|c| database::load_titles_by_ids(&c, &ids).ok())
+                        .unwrap_or_default(),
+                );
                 // Several games at once: each one is a few small web requests, so waiting
                 // for them one by one wastes almost all of the time.
                 let gate = std::sync::Arc::new(tokio::sync::Semaphore::new(6));
                 let finished = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
                 let mut jobs = tokio::task::JoinSet::new();
                 for id in ids.iter().cloned() {
-                    let (db, progress, gate, finished, mut igdb) =
-                        (db.clone(), progress.clone(), gate.clone(), finished.clone(), igdb.clone());
+                    let (db, progress, gate, finished, titles, mut igdb) = (
+                        db.clone(),
+                        progress.clone(),
+                        gate.clone(),
+                        finished.clone(),
+                        titles.clone(),
+                        igdb.clone(),
+                    );
                     jobs.spawn(async move {
                         let _slot = gate.acquire_owned().await.ok();
-                        let title = db
-                            .lock()
-                            .ok()
-                            .and_then(|c| {
-                                c.query_row("SELECT title FROM games WHERE id = ?1", [&id], |r| r.get::<_, String>(0)).ok()
-                            })
-                            .unwrap_or_else(|| id.clone());
-                        let out = crate::application::RomUseCase::enrich_with_rawg(&id, db, &mut igdb).await;
+                        let title = titles.get(&id).cloned().unwrap_or_else(|| id.clone());
+                        let out = if from_rom_path {
+                            crate::application::RomUseCase::enrich_with_rawg_from_rom(&id, db, &mut igdb).await
+                        } else {
+                            crate::application::RomUseCase::enrich_with_rawg(&id, db, &mut igdb).await
+                        };
                         let n = finished.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
                         set_progress(&progress, "Fetching covers and info", n, total, &title);
                         out.map(|o| o.map(|m| (m.title, m.cover_note))).map_err(|e| e.to_string())

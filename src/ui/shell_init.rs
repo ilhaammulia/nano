@@ -11,10 +11,11 @@ impl NanoShell {
         cx: &mut Context<Self>,
     ) -> Self {
         let config_ref = config.lock().map(|c| c.clone()).unwrap_or_default();
-        let games = Self::load_games(&db, 0);
+        let all_games = Self::load_all_games(&db);
+        let games = Self::ribbon_games(&all_games, 0);
         let settings_state = SettingsState::new(&config_ref);
         let quick_menu_state = QuickMenuState::new(&config_ref);
-        let rom_manager_state = RomManagerState::new(&db.lock().unwrap());
+        let rom_manager_state = RomManagerState::from_games(all_games.clone());
         let theme = theme_engine.active().cloned().expect("no built-in theme loaded");
 
         // Controller input is translated into the same key names the keyboard uses,
@@ -98,7 +99,9 @@ impl NanoShell {
             db,
             data_dir,
             focus: cx.focus_handle(),
-            games: games.clone(),
+            all_games: all_games.clone(),
+            library_generation: 1,
+            games,
             focused: 0,
             home_focus: FocusNav::new(Vec::new()),
             ribbon: 0,
@@ -207,7 +210,7 @@ impl NanoShell {
         let audio = cx.global::<AudioPlayer>();
         audio.play_boot();
         // Seed the library view with all games (its own filter/sort applies on top).
-        shell.library_state.refresh(&games);
+        shell.library_state.ensure_cached(&shell.all_games, shell.library_generation);
         // Covers and banners saved by older versions get small copies, off the UI thread.
         let covers: Vec<String> = shell.games.iter().filter_map(|g| g.cover_path.clone()).collect();
         let banners: Vec<String> = shell.games.iter().filter_map(|g| g.backdrop_path.clone()).collect();

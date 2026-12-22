@@ -219,6 +219,11 @@ impl NanoShell {
             "up" => self.rawg_picker_step(-1),
             "down" => self.rawg_picker_step(1),
             "x" => self.open_rawg_query_keyboard(cx),
+            "y" | "start" => {
+                if let Some(q) = self.rawg_picker.as_ref().map(|p| p.query.clone()) {
+                    self.run_rawg_search(q, cx);
+                }
+            }
             "enter" => self.rawg_picker_confirm(cx),
             "escape" | "menu" => self.rawg_picker = None,
             _ => return false,
@@ -351,7 +356,11 @@ impl NanoShell {
             }
             "x" | "f" => self.open_search(cx),
             "enter" => {
-                if let Some(game) = self.library_state.games.get(self.library_state.focused).cloned() {
+                if let Some(game) = self
+                    .library_state
+                    .game_at(&self.all_games, self.library_state.focused)
+                    .cloned()
+                {
                     self.launch_game_hub(game, cx);
                 }
             }

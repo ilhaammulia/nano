@@ -198,6 +198,14 @@ impl RomUseCase {
     ) -> io::Result<Option<crate::rom::bundler::Enriched>> {
         crate::rom::bundler::NanopackBundle::enrich_with_rawg(game_id, db, rawg).await
     }
+
+    pub async fn enrich_with_rawg_from_rom(
+        game_id: &str,
+        db: Arc<Mutex<rusqlite::Connection>>,
+        rawg: &mut crate::rom::rawg::RawgClient,
+    ) -> io::Result<Option<crate::rom::bundler::Enriched>> {
+        crate::rom::bundler::NanopackBundle::enrich_with_rawg_from_rom(game_id, db, rawg).await
+    }
 }
 
 /// Orchestrates configuration loading, updates, and persistence.

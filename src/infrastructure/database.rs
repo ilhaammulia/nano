@@ -3,6 +3,8 @@
 use crate::domain::models::{EmulatorEngine, Game};
 use crate::domain::ports::{GameRepository, MetadataUpdate};
 use rusqlite::{params, Connection};
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 pub const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS emulators (
@@ -32,6 +34,7 @@ CREATE TABLE IF NOT EXISTS games (
     is_favorite INTEGER DEFAULT 0,
     playtime_seconds INTEGER DEFAULT 0,
     last_played_at INTEGER,
+    rom_md5 TEXT,
     FOREIGN KEY(emulator_id) REFERENCES emulators(id)
 );
 CREATE TABLE IF NOT EXISTS sync_records (
@@ -44,6 +47,28 @@ CREATE TABLE IF NOT EXISTS sync_records (
     FOREIGN KEY(game_id) REFERENCES games(id)
 );
 "#;
+
+pub const INDEXES: &str = r#"
+CREATE INDEX IF NOT EXISTS idx_games_platform ON games(platform);
+CREATE INDEX IF NOT EXISTS idx_games_title ON games(title COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_games_rom_path ON games(rom_path);
+CREATE INDEX IF NOT EXISTS idx_games_last_played ON games(last_played_at DESC);
+CREATE INDEX IF NOT EXISTS idx_games_favorite ON games(is_favorite);
+CREATE INDEX IF NOT EXISTS idx_games_rom_md5 ON games(rom_md5);
+"#;
+
+fn ensure_rom_md5_column(conn: &Connection) -> rusqlite::Result<()> {
+    let mut stmt = conn.prepare("PRAGMA table_info(games)")?;
+    let has_col = stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .filter_map(Result::ok)
+        .any(|name| name == "rom_md5");
+    drop(stmt);
+    if !has_col {
+        conn.execute("ALTER TABLE games ADD COLUMN rom_md5 TEXT", [])?;
+    }
+    Ok(())
+}
 
 pub fn open(path: &str) -> rusqlite::Result<Connection> {
     let conn = Connection::open(path)?;
@@ -58,6 +83,8 @@ pub fn open(path: &str) -> rusqlite::Result<Connection> {
          PRAGMA cache_size = -8000;",
     )?;
     conn.execute_batch(SCHEMA)?;
+    ensure_rom_md5_column(&conn)?;
+    conn.execute_batch(INDEXES)?;
     Ok(conn)
 }
 
@@ -131,29 +158,173 @@ pub fn ensure_emulators(conn: &Connection, profiles: &[EmulatorEngine]) -> rusql
 }
 
 /// Insert a new game row.
+#[allow(dead_code)]
 pub fn insert_game(conn: &Connection, g: &Game) -> rusqlite::Result<()> {
-    conn.execute(
-        "INSERT INTO games (id, igdb_id, title, summary, genres, release_year, rating, platform, rom_path, emulator_id, cover_path, backdrop_path, is_favorite, playtime_seconds, last_played_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
-        params![
-            g.id,
-            g.igdb_id,
-            g.title,
-            g.summary,
-            serde_json::to_string(&g.genres).unwrap_or_else(|_| "[]".into()),
-            g.release_year,
-            g.rating,
-            g.platform,
-            g.rom_path,
-            g.emulator_id,
-            g.cover_path,
-            g.backdrop_path,
-            g.is_favorite as i64,
-            g.playtime_seconds as i64,
-            g.last_played_at,
-        ],
+    insert_game_with_md5(conn, g, None)
+}
+
+/// Insert a new game row along with its optional lowercase hex MD5 hash.
+pub fn insert_game_with_md5(conn: &Connection, g: &Game, rom_md5: Option<&str>) -> rusqlite::Result<()> {
+    let md5_norm = rom_md5.map(|h| h.trim().to_ascii_lowercase()).filter(|h| !h.is_empty());
+    let mut stmt = conn.prepare_cached(
+        "INSERT INTO games (id, igdb_id, title, summary, genres, release_year, rating, platform, rom_path, emulator_id, cover_path, backdrop_path, is_favorite, playtime_seconds, last_played_at, rom_md5)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
     )?;
+    stmt.execute(params![
+        g.id,
+        g.igdb_id,
+        g.title,
+        g.summary,
+        serde_json::to_string(&g.genres).unwrap_or_else(|_| "[]".into()),
+        g.release_year,
+        g.rating,
+        g.platform,
+        g.rom_path,
+        g.emulator_id,
+        g.cover_path,
+        g.backdrop_path,
+        g.is_favorite as i64,
+        g.playtime_seconds as i64,
+        g.last_played_at,
+        md5_norm,
+    ])?;
     Ok(())
+}
+
+/// Insert multiple games inside a single SQLite transaction.
+/// Returns the ids of successfully inserted games and `(title, error)` pairs for any failures.
+pub fn insert_games_batch(
+    conn: &Connection,
+    items: &[(Game, Option<String>)],
+) -> rusqlite::Result<(Vec<String>, Vec<(String, String)>)> {
+    if items.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let tx = conn.unchecked_transaction()?;
+    let mut added_ids = Vec::with_capacity(items.len());
+    let mut failed = Vec::new();
+    for (g, md5) in items {
+        match insert_game_with_md5(&tx, g, md5.as_deref()) {
+            Ok(()) => added_ids.push(g.id.clone()),
+            Err(e) => failed.push((g.title.clone(), e.to_string())),
+        }
+    }
+    tx.commit()?;
+    Ok((added_ids, failed))
+}
+
+/// Load `(id -> title)` for the requested game IDs in a single query to avoid N+1 lookups.
+pub fn load_titles_by_ids(conn: &Connection, ids: &[String]) -> rusqlite::Result<HashMap<String, String>> {
+    let mut out = HashMap::with_capacity(ids.len());
+    if ids.is_empty() {
+        return Ok(out);
+    }
+    let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
+    let mut stmt = conn.prepare_cached("SELECT id, title FROM games")?;
+    let rows = stmt.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    for row in rows {
+        let (id, title) = row?;
+        if wanted.contains(id.as_str()) {
+            out.insert(id, title);
+        }
+    }
+    Ok(out)
+}
+
+/// Normalize a ROM path for fast case- and slash-insensitive duplicate matching.
+pub fn normalize_rom_path(path: &str) -> String {
+    path.trim().replace('\\', "/").to_ascii_lowercase()
+}
+
+/// Normalize a filename (basename only) for fast case- and separator-insensitive duplicate matching.
+pub fn normalize_filename(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    raw.rsplit(['/', '\\'])
+        .next()
+        .map(|f| f.trim().to_ascii_lowercase())
+        .unwrap_or_default()
+}
+
+/// In-memory lookup sets loaded once from SQLite before single or batch imports.
+#[derive(Debug, Clone, Default)]
+pub struct ImportLookup {
+    pub ids: HashSet<String>,
+    pub rom_paths: HashSet<String>,
+    pub filenames: HashSet<String>,
+    pub md5s: HashSet<String>,
+}
+
+impl ImportLookup {
+    /// Load all existing game identifiers, normalized paths, filenames, and MD5 hashes in one query.
+    pub fn load(conn: &Connection) -> rusqlite::Result<Self> {
+        let mut lookup = Self::default();
+        let mut stmt = conn.prepare_cached("SELECT id, rom_path, rom_md5 FROM games")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        })?;
+        for row in rows {
+            let (id, rom_path, rom_md5) = row?;
+            lookup.ids.insert(id);
+            let norm_path = normalize_rom_path(&rom_path);
+            if !norm_path.is_empty() {
+                lookup.rom_paths.insert(norm_path);
+            }
+            let fname = normalize_filename(Path::new(&rom_path));
+            if !fname.is_empty() {
+                lookup.filenames.insert(fname);
+            }
+            if let Some(h) = rom_md5 {
+                let norm_h = h.trim().to_ascii_lowercase();
+                if !norm_h.is_empty() {
+                    lookup.md5s.insert(norm_h);
+                }
+            }
+        }
+        Ok(lookup)
+    }
+
+    pub fn has_path_or_filename(&self, path: &Path) -> bool {
+        let norm_path = normalize_rom_path(&path.to_string_lossy());
+        if !norm_path.is_empty() && self.rom_paths.contains(&norm_path) {
+            return true;
+        }
+        let fname = normalize_filename(path);
+        !fname.is_empty() && self.filenames.contains(&fname)
+    }
+
+    pub fn has_filename(&self, name: &str) -> bool {
+        let norm = name.trim().to_ascii_lowercase();
+        !norm.is_empty() && self.filenames.contains(&norm)
+    }
+
+    pub fn has_md5(&self, md5_hex: &str) -> bool {
+        let norm = md5_hex.trim().to_ascii_lowercase();
+        !norm.is_empty() && self.md5s.contains(&norm)
+    }
+
+    pub fn record(&mut self, id: &str, rom_path: &str, md5_hex: Option<&str>) {
+        self.ids.insert(id.to_string());
+        let norm_path = normalize_rom_path(rom_path);
+        if !norm_path.is_empty() {
+            self.rom_paths.insert(norm_path);
+        }
+        let fname = normalize_filename(Path::new(rom_path));
+        if !fname.is_empty() {
+            self.filenames.insert(fname);
+        }
+        if let Some(h) = md5_hex {
+            let norm_h = h.trim().to_ascii_lowercase();
+            if !norm_h.is_empty() {
+                self.md5s.insert(norm_h);
+            }
+        }
+    }
 }
 
 /// Remove a game from the library. Its ROM file, saves and cached art stay on disk.
@@ -285,5 +456,70 @@ impl GameRepository for SqliteGameRepository<'_> {
         update_metadata(self.0, id, meta)
             .map(|_| ())
             .map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_game(id: &str, title: &str, rom_path: &str) -> Game {
+        Game {
+            id: id.to_string(),
+            igdb_id: None,
+            title: title.to_string(),
+            summary: None,
+            genres: Vec::new(),
+            release_year: None,
+            rating: None,
+            platform: "PS2".to_string(),
+            rom_path: rom_path.to_string(),
+            emulator_id: "pcsx2".to_string(),
+            cover_path: None,
+            backdrop_path: None,
+            is_favorite: false,
+            playtime_seconds: 0,
+            last_played_at: None,
+        }
+    }
+
+    #[test]
+    fn creates_hot_column_indexes_and_md5_lookup() {
+        let conn = open(":memory:").unwrap();
+        ensure_emulators(&conn, &crate::emulator::registry::default_profiles()).unwrap();
+        let indexes: Vec<String> = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'games'")
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        for expected in [
+            "idx_games_platform",
+            "idx_games_title",
+            "idx_games_rom_path",
+            "idx_games_last_played",
+            "idx_games_favorite",
+            "idx_games_rom_md5",
+        ] {
+            assert!(indexes.iter().any(|i| i == expected), "missing index {expected}: {indexes:?}");
+        }
+
+        let batch = vec![
+            (sample_game("G1", "Alpha", r"C:\ROMs\PS2\Alpha.iso"), Some("AABBCCDD".to_string())),
+            (sample_game("G2", "Beta", "/roms/ps2/Beta.iso"), None),
+        ];
+        let (added, failed) = insert_games_batch(&conn, &batch).unwrap();
+        assert_eq!(added, vec!["G1", "G2"]);
+        assert!(failed.is_empty());
+
+        let lookup = ImportLookup::load(&conn).unwrap();
+        assert!(lookup.has_path_or_filename(Path::new("c:/roms/ps2/alpha.iso")));
+        assert!(lookup.has_path_or_filename(Path::new("/other/folder/ALPHA.ISO")));
+        assert!(lookup.has_md5("aabbccdd"));
+        assert!(!lookup.has_md5("11223344"));
+
+        let titles = load_titles_by_ids(&conn, &["G2".to_string()]).unwrap();
+        assert_eq!(titles.get("G2").map(String::as_str), Some("Beta"));
     }
 }

@@ -139,6 +139,10 @@ pub struct NanoShell {
     db: Arc<Mutex<rusqlite::Connection>>,
     data_dir: PathBuf,
     focus: FocusHandle,
+    /// Full unfiltered library loaded from SQLite once per DB mutation.
+    all_games: Vec<Game>,
+    /// Incremented whenever `all_games` changes so cached filter/sort indices invalidate cleanly.
+    library_generation: u64,
     games: Vec<Game>,
     focused: usize,
     /// Focus model for the home grid (2D D-pad navigation).

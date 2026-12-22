@@ -33,6 +33,7 @@ pub fn title_strip(
     clock: &str,
     sync: &str,
     syncing: bool,
+    playing: Option<&str>,
     c: &crate::ui::theme::SemanticColorTokens,
     _cx: &mut Context<NanoShell>,
 ) -> impl IntoElement {
@@ -138,8 +139,49 @@ pub fn title_strip(
                 .h_full()
                 .flex()
                 .items_center()
-                .gap_5()
+                .gap_4()
                 .pr_4()
+                .when_some(playing, |d, game_title| {
+                    let pill_bg = alpha(&c.status_success, "22");
+                    let pill_border = alpha(&c.status_success, "66");
+                    let pill_hover = alpha(&c.status_success, "36");
+                    let label = if narrow {
+                        "Playing".to_string()
+                    } else {
+                        format!("Playing · {game_title}")
+                    };
+                    d.child(
+                        div()
+                            .id("header-playing-pill")
+                            .h(px(30.))
+                            .px_3()
+                            .max_w(px(if narrow { 110. } else { 240. }))
+                            .rounded(px(15.))
+                            .bg(hex(&pill_bg))
+                            .border_1()
+                            .border_color(hex(&pill_border))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hex(&pill_hover)))
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().size(px(7.)).flex_none().rounded(px(4.)).bg(hex(&c.status_success)))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .text_size(gpui_kit::rems(13. / 16.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(hex(&c.text_primary))
+                                    .child(SharedString::from(label)),
+                            )
+                            .on_click(_cx.listener(|this, _, _, cx| {
+                                this.open_game_menu(cx);
+                            })),
+                    )
+                })
                 .when(!narrow, |d| d.child(
                     div()
                         .flex()

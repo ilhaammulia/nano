@@ -248,15 +248,12 @@ impl NanoShell {
         .detach();
     }
 
-    /// Move focus inside the RAWG picker result list.
+    /// Move focus inside the RAWG picker result list (wrapping around at both ends).
     pub(crate) fn rawg_picker_step(&mut self, delta: isize) {
         if let Some(p) = self.rawg_picker.as_mut() {
-            if !p.results.is_empty() {
-                if delta < 0 {
-                    p.focused = p.focused.saturating_sub(delta.unsigned_abs());
-                } else {
-                    p.focused = (p.focused + delta as usize).min(p.results.len() - 1);
-                }
+            let n = p.results.len();
+            if n > 0 {
+                p.focused = (p.focused as isize + delta).rem_euclid(n as isize) as usize;
             }
         }
     }

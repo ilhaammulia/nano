@@ -190,25 +190,41 @@ impl NanoShell {
                     Err(e) => format!("Import failed: {e}"),
                     Ok(conn) => {
                         let total = picked.len();
+                        let mut lookup = database::ImportLookup::load(&conn).unwrap_or_default();
                         let mut imported = 0;
+                        let mut skipped = 0;
                         let mut failures: Vec<String> = Vec::new();
                         for (n, file) in picked.iter().enumerate() {
                             let name = file.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
                             set_progress(&progress, "Importing", n, total, &name);
+                            if let Ok((manifest, rom_filename)) = crate::rom::bundler::NanopackBundle::peek_manifest(file) {
+                                let dup_name = rom_filename.as_deref().map(|f| lookup.has_filename(f)).unwrap_or(false);
+                                if dup_name || lookup.ids.contains(&manifest.game_id) {
+                                    skipped += 1;
+                                    continue;
+                                }
+                            }
                             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                                 crate::application::RomUseCase::import_nanopack(file, &conn, &data_dir)
                             }))
                             .unwrap_or_else(|_| Err("unexpected error while importing".into()));
                             match result {
-                                Ok(_) => imported += 1,
+                                Ok(game) => {
+                                    let md5_hex = crate::rom::md5::md5_file(std::path::Path::new(&game.rom_path)).ok();
+                                    lookup.record(&game.id, &game.rom_path, md5_hex.as_deref());
+                                    imported += 1;
+                                }
                                 Err(e) => failures.push(format!("{name}: {e}")),
                             }
                         }
-                        if failures.is_empty() {
-                            format!("Imported {imported} game(s)")
-                        } else {
-                            format!("Imported {imported}, failed {}: {}", failures.len(), failures[0])
+                        let mut msg = format!("Imported {imported} game(s)");
+                        if skipped > 0 {
+                            msg.push_str(&format!(", {skipped} duplicate(s) skipped"));
                         }
+                        if !failures.is_empty() {
+                            msg.push_str(&format!(", failed {}: {}", failures.len(), failures[0]));
+                        }
+                        msg
                     }
                 };
                 if let Ok(mut p) = progress.lock() {

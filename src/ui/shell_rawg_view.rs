@@ -181,6 +181,8 @@ impl NanoShell {
                     if selected { &on_fill } else { &c.text_primary },
                     "18",
                 );
+                let row_hover = crate::ui::mix(&c.bg_surface, &c.text_primary, 0.08);
+                let row_hover_border = c.accent_secondary.clone();
                 rows = rows.child(
                     div()
                         .id(("rawg-hit", i))
@@ -191,6 +193,11 @@ impl NanoShell {
                         .bg(row_bg)
                         .border_1()
                         .border_color(if selected { hex(&c.focus_ring) } else { hex(&c.line()) })
+                        .when(!selected, |d| {
+                            d.hover(move |st| {
+                                st.bg(hex(&row_hover)).border_color(hex(&row_hover_border))
+                            })
+                        })
                         .flex()
                         .items_center()
                         .justify_between()
@@ -284,7 +291,9 @@ impl NanoShell {
                                         c,
                                     )),
                             )
-                            .child(
+                            .child({
+                                let close_hover = crate::ui::mix(&c.bg_surface, &c.text_primary, 0.10);
+                                let close_fg = c.text_primary.clone();
                                 div()
                                     .id("rawg-picker-close")
                                     .px_3()
@@ -296,14 +305,23 @@ impl NanoShell {
                                     .border_color(hex(&c.line()))
                                     .text_xs()
                                     .text_color(hex(&c.text_secondary))
+                                    .hover(move |st| {
+                                        st.bg(hex(&close_hover)).text_color(hex(&close_fg))
+                                    })
                                     .child("Close")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.rawg_picker = None;
                                         cx.notify();
-                                    })),
-                            ),
+                                    }))
+                            }),
                     )
-                    .child(
+                    .child({
+                        let pad = components::glyphs::current_type(cx.global::<Gamepad>().state());
+                        let x_glyph = components::glyphs::hint_key_glyph("X", pad);
+                        let query_focused = picker.query_dirty || picker.results.is_empty();
+                        let q_hover = crate::ui::mix(&c.bg_surface, &c.text_primary, 0.08);
+                        let q_ring = c.accent_secondary.clone();
+                        let search_hover = crate::ui::mix(&c.accent_primary, &c.text_primary, 0.14);
                         div()
                             .flex()
                             .items_center()
@@ -318,32 +336,52 @@ impl NanoShell {
                                     .cursor_pointer()
                                     .bg(hex(&c.bg_surface))
                                     .border_1()
-                                    .border_color(hex(&c.focus_ring))
+                                    .border_color(if query_focused {
+                                        hex(&c.focus_ring)
+                                    } else {
+                                        hex(&c.line())
+                                    })
+                                    .hover(move |st| {
+                                        st.bg(hex(&q_hover)).border_color(hex(&q_ring))
+                                    })
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
                                     .text_sm()
                                     .text_color(hex(&c.text_primary))
-                                    .child(gpui_kit::SharedString::from(if picker.query.is_empty() {
-                                        "Type or click to enter search query...".to_string()
-                                    } else {
-                                        picker.query.clone()
-                                    }))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.open_rawg_query_keyboard(cx);
-                                    })),
-                            )
-                            .child(
-                                div()
-                                    .id("rawg-query-edit")
-                                    .px_3()
-                                    .py_2()
-                                    .rounded(px(10.))
-                                    .cursor_pointer()
-                                    .bg(hex(&c.bg_surface))
-                                    .border_1()
-                                    .border_color(hex(&c.line()))
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(hex(&c.text_primary))
-                                    .child("Edit Query")
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_ellipsis()
+                                            .child(gpui_kit::SharedString::from(
+                                                if picker.query.is_empty() {
+                                                    "Type or click to enter search query...".to_string()
+                                                } else {
+                                                    picker.query.clone()
+                                                },
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .px_2()
+                                            .py_0p5()
+                                            .rounded(px(6.))
+                                            .bg(hex(&crate::ui::components::buttons::alpha(
+                                                &c.text_primary,
+                                                "14",
+                                            )))
+                                            .text_xs()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(hex(&c.text_secondary))
+                                            .child(gpui_kit::SharedString::from(format!(
+                                                "{x_glyph} Edit"
+                                            ))),
+                                    )
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.open_rawg_query_keyboard(cx);
                                     })),
@@ -357,6 +395,7 @@ impl NanoShell {
                                     .rounded(px(10.))
                                     .cursor_pointer()
                                     .bg(hex(&c.accent_primary))
+                                    .hover(move |st| st.bg(hex(&search_hover)))
                                     .text_xs()
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(hex(&c.on_fill(&c.accent_primary)))
@@ -364,8 +403,8 @@ impl NanoShell {
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.run_rawg_search(q.clone(), cx);
                                     }))
-                            }),
-                    )
+                            })
+                    })
                     .child(
                         div()
                             .text_xs()
@@ -373,17 +412,33 @@ impl NanoShell {
                             .child(gpui_kit::SharedString::from(picker.status.clone())),
                     )
                     .child(rows)
-                    .child(
+                    .child({
+                        let pad = components::glyphs::current_type(cx.global::<Gamepad>().state());
+                        let a_glyph = components::glyphs::hint_key_glyph("A", pad);
+                        let x_glyph = components::glyphs::hint_key_glyph("X", pad);
+                        let y_glyph = components::glyphs::hint_key_glyph("Y", pad);
+                        let b_glyph = components::glyphs::hint_key_glyph("B", pad);
+                        let a_label = if picker.query_dirty || picker.results.is_empty() {
+                            "Search"
+                        } else {
+                            "Apply"
+                        };
                         div()
                             .pt_1()
                             .flex()
                             .items_center()
                             .justify_end()
                             .child(components::steam::hint_row_tight(
-                                &[("↑ ↓", "Move"), ("A", "Apply"), ("X", "Query"), ("B", "Cancel")],
+                                &[
+                                    ("↑ ↓", "Move"),
+                                    (&a_glyph, a_label),
+                                    (&x_glyph, "Edit"),
+                                    (&y_glyph, "Search"),
+                                    (&b_glyph, "Cancel"),
+                                ],
                                 c,
-                            )),
-                    ),
+                            ))
+                    }),
             )
             .into_any_element()
     }

@@ -13,7 +13,7 @@ impl NanoShell {
         let s = self.ui_scale;
         let state = &self.library_state;
         let focused = state.focused;
-        let n = state.games.len();
+        let n = state.len();
         let active = state.filter_index();
         let counts = state.counts;
         let sort_label = match state.sort {
@@ -85,10 +85,36 @@ impl NanoShell {
             );
         }
 
+        let show_label = self.win_w >= 1000.0;
+
+        // Add Games pill on the right of the title row alongside Search.
+        let add_fg = c.on_fill(&c.accent_primary);
+        let add_hover = crate::ui::mix(&c.accent_primary, &c.text_primary, 0.14);
+        let add_button = div()
+            .id("lib-add-games")
+            .h(px(44.))
+            .px_4()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_2()
+            .rounded(px(22.))
+            .bg(hex(&c.accent_primary))
+            .text_color(hex(&add_fg))
+            .text_size(gpui_kit::rems(17. / 16.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .cursor_pointer()
+            .hover(move |st| st.bg(hex(&add_hover)))
+            .child(components::icons::icon(components::icons::Icon::Plus, 18., &add_fg))
+            .when(show_label, |d| d.child("Add Games"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.pick_games(false);
+                cx.notify();
+            }));
+
         // Search pill on the right of the title row.
         let search_hover = crate::ui::mix(&c.bg_elevated, &c.text_primary, 0.10);
         let search_border = c.accent_secondary.clone();
-        let show_label = self.win_w >= 1000.0;
         let search_button = div()
             .id("lib-search")
             .h(px(44.))
@@ -176,7 +202,14 @@ impl NanoShell {
                                     ),
                             ),
                     )
-                    .child(search_button),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(add_button)
+                            .child(search_button),
+                    ),
             )
             .child(
                 div()
@@ -220,7 +253,8 @@ impl NanoShell {
             cx.processor(move |this: &mut NanoShell, range: std::ops::Range<usize>, _window, cx| {
                 let focused = this.library_state.focused;
                 let colors = &this.theme.colors;
-                let games = &this.library_state.games;
+                let indices = &this.library_state.filtered_indices;
+                let all = &this.all_games;
                 range
                     .map(|r| {
                         let mut row = div()
@@ -229,13 +263,14 @@ impl NanoShell {
                             .px(px(pad))
                             .flex()
                             .gap(px(gap));
-                        for i in (r * cols)..((r + 1) * cols).min(games.len()) {
+                        for i in (r * cols)..((r + 1) * cols).min(indices.len()) {
+                            let game = &all[indices[i]];
                             row = row.child(
                                 components::console::library_tile(
                                     "library",
                                     i,
                                     format!("lib-tile-{i}"),
-                                    &games[i],
+                                    game,
                                     tile_w,
                                     tile_h,
                                     i == focused,
@@ -246,7 +281,11 @@ impl NanoShell {
                                         return;
                                     }
                                     // A click opens the game right away (no select-first step).
-                                    if let Some(game) = this.library_state.games.get(i).cloned() {
+                                    if let Some(game) = this
+                                        .library_state
+                                        .game_at(&this.all_games, i)
+                                        .cloned()
+                                    {
                                         cx.global::<AudioPlayer>().play_select();
                                         this.library_state.focused = i;
                                         this.launch_game_hub(game, cx);
@@ -305,6 +344,14 @@ impl NanoShell {
                         },
                     )))
                 })
+                .when(!searching, |d| {
+                    d.child(primary_button("lib-empty-add", "Add Games", c, cx).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.pick_games(false);
+                            cx.notify();
+                        },
+                    )))
+                })
                 .into_any_element()
         } else {
             list.into_any_element()
@@ -312,7 +359,7 @@ impl NanoShell {
 
         // Dimmed wash of the focused game's art behind the grid, debounced so rapid
         // navigation never swaps or flickers skipped games' backdrops.
-        let focused_game = self.library_state.games.get(focused);
+        let focused_game = self.library_state.game_at(&self.all_games, focused);
         let focused_id = focused_game.map(|g| g.id.clone());
         if self.library_art_game_id.is_none() && focused_game.is_some() {
             self.library_art = focused_game.and_then(components::console::game_art);

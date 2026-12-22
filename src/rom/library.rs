@@ -54,7 +54,7 @@ impl AddReport {
     pub fn summary(&self) -> String {
         let mut s = format!("Added {} game(s)", self.added);
         if self.already_present > 0 {
-            s.push_str(&format!(", {} already in library", self.already_present));
+            s.push_str(&format!(", {} duplicate(s) skipped", self.already_present));
         }
         if !self.failed.is_empty() {
             s.push_str(&format!(", {} failed ({})", self.failed.len(), self.failed[0]));
@@ -190,7 +190,7 @@ fn short_hash(s: &str) -> String {
 }
 
 /// Make a readable title from a file name: "God_of_War_(USA).iso" -> "God of War (USA)".
-fn title_from_path(path: &Path) -> String {
+pub(crate) fn title_from_path(path: &Path) -> String {
     let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     let cleaned = stem.replace('_', " ").replace('.', " ");
     let cleaned = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -290,20 +290,58 @@ fn extract_archive(archive: &Path, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Peek disc filenames inside a `.zip` archive without extracting anything.
+/// Returns `Ok(disc_names)` for valid zips, or `Err(())` if the archive cannot be opened/parsed.
+fn zip_disc_filenames(archive: &Path) -> Result<Vec<String>, ()> {
+    let file = std::fs::File::open(archive).map_err(|_| ())?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|_| ())?;
+    let mut names = Vec::new();
+    for i in 0..zip.len() {
+        let Ok(entry) = zip.by_index(i) else { continue };
+        if entry.is_dir() {
+            continue;
+        }
+        let Some(rel) = entry.enclosed_name() else { continue };
+        if is_disc(&rel) {
+            names.push(file_name_of(&rel));
+        }
+    }
+    Ok(names)
+}
+
 /// Register every game file in `paths` (files or folders). Safe to call with one file.
 #[allow(dead_code)]
 pub fn add_games(paths: &[PathBuf], conn: &rusqlite::Connection, data_dir: &Path) -> AddReport {
     add_games_with(paths, conn, data_dir, |_, _, _| {})
 }
 
-/// Copy one disc image (or cue sheet with its tracks) into the library and register it.
-fn import_disc(file: &Path, conn: &rusqlite::Connection, data_dir: &Path, report: &mut AddReport) {
+/// Copy one disc image (or cue sheet with its tracks) into the library and queue it for
+/// batch DB insertion. Duplicate detection runs in two fast stages:
+/// 1. Normalized `rom_path` / filename check against `lookup` (before hashing or copying).
+/// 2. Streamed `md5` hash check against `lookup.md5s` (before copying or network lookups).
+fn import_disc(
+    file: &Path,
+    lookup: &mut database::ImportLookup,
+    pending: &mut Vec<(Game, Option<String>)>,
+    data_dir: &Path,
+    report: &mut AddReport,
+) {
     let name = file_name_of(file);
-    let source_path = file.to_string_lossy().to_string();
-    if database::rom_exists(conn, &source_path) {
+    // Stage 1: instant normalized path / filename check before any hashing or copying.
+    if lookup.has_path_or_filename(file) {
         report.already_present += 1;
         return;
     }
+
+    // Stage 2: streamed MD5 hash check before copying, bundling, or metadata fetches.
+    let rom_md5 = crate::rom::md5::md5_file(file).ok();
+    if let Some(ref md5_hex) = rom_md5 {
+        if lookup.has_md5(md5_hex) {
+            report.already_present += 1;
+            return;
+        }
+    }
+
     let is_3ds = has_ext(file, &N3DS_EXTENSIONS);
     let is_gc = has_ext(file, &GC_EXTENSIONS);
     let identified = if is_3ds || is_gc { None } else { identify_disc(file) };
@@ -323,8 +361,8 @@ fn import_disc(file: &Path, conn: &rusqlite::Connection, data_dir: &Path, report
     };
     // Copy the game into data/roms/<platform>/ so the library folder holds it.
     let dest_dir = data_dir.join("roms").join(platform);
-    let planned = dest_dir.join(&name).to_string_lossy().to_string();
-    if database::rom_exists(conn, &planned) {
+    let planned = dest_dir.join(&name);
+    if lookup.has_path_or_filename(&planned) {
         report.already_present += 1;
         return;
     }
@@ -348,7 +386,7 @@ fn import_disc(file: &Path, conn: &rusqlite::Connection, data_dir: &Path, report
         }
     }
     let mut id = serial.unwrap_or_else(|| format!("FILE-{}", short_hash(&rom_path)));
-    if database::id_exists(conn, &id) {
+    if lookup.ids.contains(&id) {
         // Same serial from a second copy (other region or dump): keep both.
         id = format!("{id}-{}", short_hash(&rom_path));
     }
@@ -360,7 +398,7 @@ fn import_disc(file: &Path, conn: &rusqlite::Connection, data_dir: &Path, report
         _ => "pcsx2",
     };
     let game = Game {
-        id,
+        id: id.clone(),
         igdb_id: None,
         title: title_from_path(file),
         summary: None,
@@ -368,7 +406,7 @@ fn import_disc(file: &Path, conn: &rusqlite::Connection, data_dir: &Path, report
         release_year: None,
         rating: None,
         platform: platform.to_string(),
-        rom_path,
+        rom_path: rom_path.clone(),
         emulator_id: emulator_id.to_string(),
         cover_path: None,
         backdrop_path: None,
@@ -376,18 +414,29 @@ fn import_disc(file: &Path, conn: &rusqlite::Connection, data_dir: &Path, report
         playtime_seconds: 0,
         last_played_at: None,
     };
-    match database::insert_game(conn, &game) {
-        Ok(()) => {
-            report.added += 1;
-            report.added_ids.push(game.id.clone());
-        }
-        Err(e) => report.failed.push(format!("{}: {e}", game.title)),
-    }
+    // Update the in-memory lookup sets right away so duplicates within the same batch are skipped.
+    lookup.record(&id, &rom_path, rom_md5.as_deref());
+    pending.push((game, rom_md5));
 }
 
 /// Unpack an archive into a temp folder under data/, import the discs inside, then remove it.
-fn import_archive(archive: &Path, conn: &rusqlite::Connection, data_dir: &Path, report: &mut AddReport) {
+/// For `.zip` archives, entry filenames are checked before extraction to skip already-imported archives.
+fn import_archive(
+    archive: &Path,
+    lookup: &mut database::ImportLookup,
+    pending: &mut Vec<(Game, Option<String>)>,
+    data_dir: &Path,
+    report: &mut AddReport,
+) {
     let name = file_name_of(archive);
+    if has_ext(archive, &["zip"]) {
+        if let Ok(entries) = zip_disc_filenames(archive) {
+            if !entries.is_empty() && entries.iter().all(|f| lookup.has_filename(f)) {
+                report.already_present += entries.len();
+                return;
+            }
+        }
+    }
     let import_root = data_dir.join("import-tmp");
     // Named by the archive path, so a repeat import reuses the same temp folder name.
     let work = import_root.join(short_hash(&archive.to_string_lossy()));
@@ -400,17 +449,33 @@ fn import_archive(archive: &Path, conn: &rusqlite::Connection, data_dir: &Path, 
             report.failed.push(format!("{name}: no game images inside"));
         }
         for disc in &discs {
-            import_disc(disc, conn, data_dir, report);
+            import_disc(disc, lookup, pending, data_dir, report);
         }
     }
     let _ = std::fs::remove_dir_all(&work);
     let _ = std::fs::remove_dir(&import_root);
 }
 
-/// Import a .nanopack bundle through the bundle reader, which registers the game itself.
-fn import_bundle(bundle_path: &Path, conn: &rusqlite::Connection, data_dir: &Path, report: &mut AddReport) {
+/// Import a .nanopack bundle through the bundle reader, checking duplicates before extracting.
+fn import_bundle(
+    bundle_path: &Path,
+    conn: &rusqlite::Connection,
+    lookup: &mut database::ImportLookup,
+    data_dir: &Path,
+    report: &mut AddReport,
+) {
+    if let Ok((manifest, rom_filename)) = NanopackBundle::peek_manifest(bundle_path) {
+        let dup_name = rom_filename.as_deref().map(|f| lookup.has_filename(f)).unwrap_or(false);
+        if dup_name || lookup.ids.contains(&manifest.game_id) {
+            report.already_present += 1;
+            return;
+        }
+    }
     match NanopackBundle::import(bundle_path, conn, data_dir) {
         Ok(bundle) => {
+            let rom_str = bundle.rom_path.to_string_lossy().into_owned();
+            let md5_hex = crate::rom::md5::md5_file(&bundle.rom_path).ok();
+            lookup.record(&bundle.manifest.game_id, &rom_str, md5_hex.as_deref());
             report.added += 1;
             report.added_ids.push(bundle.manifest.game_id.clone());
         }
@@ -428,7 +493,8 @@ fn import_step(report: &mut AddReport, label: &str, op: impl FnOnce(&mut AddRepo
 }
 
 /// Like [`add_games`], and calls `progress(done, total, current_file)` as it goes.
-/// Every file the user picked is either imported or listed in `failed`; none are skipped silently.
+/// Loads existing path, filename, and MD5 lookup sets up front for early duplicate detection,
+/// and commits all newly imported rows in a single SQLite transaction.
 pub fn add_games_with(
     paths: &[PathBuf],
     conn: &rusqlite::Connection,
@@ -453,25 +519,51 @@ pub fn add_games_with(
         report.failed.push(format!("database: {e}"));
         return report;
     }
+    let mut lookup = match database::ImportLookup::load(conn) {
+        Ok(l) => l,
+        Err(e) => {
+            report.failed.push(format!("database: {e}"));
+            return report;
+        }
+    };
+    let mut pending_inserts: Vec<(Game, Option<String>)> = Vec::new();
     progress(0, total, "");
     let mut done = 0;
     for disc in &discs {
         let name = file_name_of(disc);
         progress(done, total, &name);
-        import_step(&mut report, &name, |report| import_disc(disc, conn, data_dir, report));
+        import_step(&mut report, &name, |report| {
+            import_disc(disc, &mut lookup, &mut pending_inserts, data_dir, report);
+        });
         done += 1;
     }
     for archive in &archives {
         let name = file_name_of(archive);
         progress(done, total, &name);
-        import_step(&mut report, &name, |report| import_archive(archive, conn, data_dir, report));
+        import_step(&mut report, &name, |report| {
+            import_archive(archive, &mut lookup, &mut pending_inserts, data_dir, report);
+        });
         done += 1;
     }
     for bundle in &bundles {
         let name = file_name_of(bundle);
         progress(done, total, &name);
-        import_step(&mut report, &name, |report| import_bundle(bundle, conn, data_dir, report));
+        import_step(&mut report, &name, |report| {
+            import_bundle(bundle, conn, &mut lookup, data_dir, report);
+        });
         done += 1;
+    }
+    if !pending_inserts.is_empty() {
+        match database::insert_games_batch(conn, &pending_inserts) {
+            Ok((added_ids, failed)) => {
+                report.added += added_ids.len();
+                report.added_ids.extend(added_ids);
+                for (title, err) in failed {
+                    report.failed.push(format!("{title}: {err}"));
+                }
+            }
+            Err(e) => report.failed.push(format!("database transaction: {e}")),
+        }
     }
     let _ = std::fs::remove_dir(data_dir.join("import-tmp"));
     report
@@ -622,8 +714,8 @@ mod import_tests {
         let _ = std::fs::remove_dir_all(&root);
         let picks = root.join("picks");
         std::fs::create_dir_all(&picks).unwrap();
-        std::fs::write(picks.join("Zelda.3ds"), b"rom").unwrap();
-        std::fs::write(picks.join("Mario.CIA"), b"rom").unwrap();
+        std::fs::write(picks.join("Zelda.3ds"), b"zelda-rom").unwrap();
+        std::fs::write(picks.join("Mario.CIA"), b"mario-rom").unwrap();
         let conn = database::open(":memory:").unwrap();
         let report = add_games_with(&[picks], &conn, &root.join("data"), |_, _, _| {});
         assert_eq!(report.added, 2, "failed: {:?}", report.failed);
@@ -728,5 +820,53 @@ mod import_tests {
         assert_eq!(report.added, 1);
         assert_eq!(report.failed.len(), 1);
         assert!(report.failed[0].contains("Bad.iso"));
+    }
+
+    #[test]
+    fn early_duplicate_detection_skips_path_filename_md5_and_zip() {
+        let root = std::env::temp_dir().join(format!("nano-dedup-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let picks1 = root.join("picks1");
+        let picks2 = root.join("picks2");
+        let data = root.join("data");
+        std::fs::create_dir_all(&picks1).unwrap();
+        std::fs::create_dir_all(&picks2).unwrap();
+
+        let conn = database::open(":memory:").unwrap();
+
+        // First import: two distinct games.
+        std::fs::write(picks1.join("Alpha.iso"), b"unique-alpha-bytes").unwrap();
+        std::fs::write(picks1.join("AlphaCopySameBatch.iso"), b"unique-alpha-bytes").unwrap();
+        std::fs::write(picks1.join("Beta.3ds"), b"unique-beta-bytes").unwrap();
+        let r1 = add_games_with(&[picks1.clone()], &conn, &data, |_, _, _| {});
+        assert_eq!(r1.added, 2, "failed: {:?}", r1.failed);
+        assert_eq!(r1.already_present, 1, "same-batch MD5 duplicate should be skipped");
+        assert!(r1.summary().contains("1 duplicate(s) skipped"));
+
+        // Second import: same path, same filename (different bytes), same MD5 (different filename),
+        // and a zip containing an already-imported filename.
+        std::fs::write(picks2.join("ALPHA.ISO"), b"different-bytes-same-name").unwrap();
+        std::fs::write(picks2.join("RenamedBeta.3ds"), b"unique-beta-bytes").unwrap();
+        let dup_zip = picks2.join("dup.zip");
+        {
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(&dup_zip).unwrap());
+            let opts = zip::write::SimpleFileOptions::default();
+            zip.start_file("Alpha.iso", opts).unwrap();
+            zip.write_all(b"zipped-alpha").unwrap();
+            zip.finish().unwrap();
+        }
+        let r2 = add_games_with(
+            &[picks1.join("Alpha.iso"), picks2.join("ALPHA.ISO"), picks2.join("RenamedBeta.3ds"), dup_zip],
+            &conn,
+            &data,
+            |_, _, _| {},
+        );
+        assert_eq!(r2.added, 0);
+        assert!(r2.added_ids.is_empty(), "duplicates must not trigger metadata fetches");
+        assert_eq!(r2.already_present, 4);
+        assert!(r2.summary().contains("4 duplicate(s) skipped"));
+        assert!(!data.join("roms/3DS/RenamedBeta.3ds").exists(), "MD5 duplicate should not be copied");
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

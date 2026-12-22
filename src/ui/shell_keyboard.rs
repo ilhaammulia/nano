@@ -11,13 +11,6 @@ impl NanoShell {
             return;
         }
         let key = ev.keystroke.key.as_str();
-        if self.launching.is_some() {
-            if key == "escape" {
-                self.stop_emulator();
-                cx.notify();
-            }
-            return;
-        }
         // Section shortcuts: Ctrl+Tab / Ctrl+Shift+Tab cycle, Alt+1..5 jump.
         if self.rawg_picker.is_none() && self.keyboard_state.is_none() && self.context_menu.is_none() {
             let m = &ev.keystroke.modifiers;

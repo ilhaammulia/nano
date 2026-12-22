@@ -208,6 +208,35 @@ impl NanopackBundle {
         Ok(())
     }
 
+    /// Read only `manifest.json` from a `.nanopack` archive without extracting files.
+    pub fn peek_manifest(archive_path: &Path) -> io::Result<(NanopackManifest, Option<String>)> {
+        let file = fs::File::open(archive_path)?;
+        let mut archive = ZipArchive::new(file).map_err(io_err)?;
+        let manifest: NanopackManifest = {
+            let mut entry = archive.by_name("manifest.json").map_err(io_err)?;
+            let mut buf = Vec::new();
+            entry.read_to_end(&mut buf)?;
+            serde_json::from_slice(&buf).map_err(io_err)?
+        };
+        let mut rom_filename = None;
+        for i in 0..archive.len() {
+            if let Ok(entry) = archive.by_index(i) {
+                if !entry.is_dir() {
+                    if let Some(name) = entry.enclosed_name() {
+                        let s = name.to_string_lossy().replace('\\', "/");
+                        if let Some(rest) = s.strip_prefix("rom/") {
+                            rom_filename = Path::new(rest)
+                                .file_name()
+                                .map(|f| f.to_string_lossy().into_owned());
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        Ok((manifest, rom_filename))
+    }
+
     /// Import a .nanopack archive: extract files and register the game in nano.db.
     /// ROMs and cover art go under `data_dir` (data/roms/<platform>/, data/cache/media/<id>/),
     /// the same place the other import paths use. Save folders stay where sync and emulators expect them.
@@ -336,16 +365,46 @@ impl NanopackBundle {
         db: Arc<Mutex<rusqlite::Connection>>,
         igdb: &mut RawgClient,
     ) -> io::Result<Option<Enriched>> {
-        let (title, platform) = {
+        Self::enrich_with_rawg_mode(game_id, db, igdb, false).await
+    }
+
+    /// Re-match a game online starting from its initial ROM filename rather than
+    /// the current DB title (so a previously wrong match can be corrected).
+    pub async fn enrich_with_rawg_from_rom(
+        game_id: &str,
+        db: Arc<Mutex<rusqlite::Connection>>,
+        igdb: &mut RawgClient,
+    ) -> io::Result<Option<Enriched>> {
+        Self::enrich_with_rawg_mode(game_id, db, igdb, true).await
+    }
+
+    async fn enrich_with_rawg_mode(
+        game_id: &str,
+        db: Arc<Mutex<rusqlite::Connection>>,
+        igdb: &mut RawgClient,
+        from_rom_path: bool,
+    ) -> io::Result<Option<Enriched>> {
+        let (title, platform, rom_path) = {
             let conn = db.lock().map_err(|e| {
                 io::Error::new(io::ErrorKind::Other, format!("DB lock error: {e}"))
             })?;
             conn.query_row(
-                "SELECT title, platform FROM games WHERE id = ?1",
+                "SELECT title, platform, rom_path FROM games WHERE id = ?1",
                 [game_id],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                },
             )
             .map_err(io_err)?
+        };
+        let search_title = if from_rom_path && !rom_path.trim().is_empty() {
+            crate::rom::library::title_from_path(Path::new(&rom_path))
+        } else {
+            title
         };
 
         let platform_id = match platform.to_ascii_uppercase().as_str() {
@@ -357,7 +416,7 @@ impl NanopackBundle {
             _ => None,
         };
 
-        let results = igdb.search_games(&title, platform_id).await.map_err(|e| {
+        let results = igdb.search_games(&search_title, platform_id).await.map_err(|e| {
             io::Error::new(io::ErrorKind::Other, format!("Metadata error: {e}"))
         })?;
 

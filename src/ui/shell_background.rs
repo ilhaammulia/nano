@@ -260,7 +260,10 @@ impl NanoShell {
         if let Some(since) = self.library_pending_since {
             if crate::ui::components::busy::anim_ms().saturating_sub(since) >= HERO_DEBOUNCE_MS {
                 self.library_pending_since = None;
-                if let Some(game) = self.library_state.games.get(self.library_state.focused) {
+                if let Some(game) = self
+                    .library_state
+                    .game_at(&self.all_games, self.library_state.focused)
+                {
                     let next_art = components::console::game_art(game);
                     let next_id = Some(game.id.clone());
                     if next_art != self.library_art || next_id != self.library_art_game_id {
