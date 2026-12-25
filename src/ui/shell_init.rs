@@ -114,6 +114,7 @@ impl NanoShell {
             watch_flag: None,
             presence: crate::discord::Presence::new(),
             images: components::image_lru::LruImageCache::new(cx),
+            ui_font: system_ui_font(cx),
             discord_state: Default::default(),
             notifications: Vec::new(),
             show_guide: false,
@@ -225,4 +226,16 @@ impl NanoShell {
         shell.schedule_tick(cx);
         shell
     }
+}
+
+/// The installed family GPUI draws its virtual system font with.
+///
+/// When the platform's own UI font is missing, GPUI falls back to another
+/// family but drops the requested weight, so bold text turns regular. Naming
+/// the family it landed on keeps every weight.
+fn system_ui_font(cx: &App) -> SharedString {
+    let system = gpui_kit::font(".SystemUIFont");
+    let text = cx.text_system();
+    text.get_font_for_id(text.resolve_font(&system))
+        .map_or(system.family, |font| font.family)
 }

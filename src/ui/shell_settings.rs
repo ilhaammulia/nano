@@ -21,29 +21,6 @@ impl NanoShell {
         }
         self.settings_state.set_theme(name);
         self.refresh_quick_menu(None);
-        self.sync_component_theme(cx);
-    }
-
-    /// Push the active Nano colors into GPUI Component's global theme so every
-    /// stock component (scrollbars, tooltips, focus rings) follows the Nano theme.
-    pub(crate) fn sync_component_theme(&self, cx: &mut Context<Self>) {
-        let c = &self.theme.colors;
-        let app: &mut App = &mut *cx;
-        let t = gpui_kit::component::Theme::global_mut(app);
-        t.background = hex(&c.bg_base).into();
-        t.foreground = hex(&c.text_primary).into();
-        t.border = hex(&c.line()).into();
-        t.accent = hex(&c.accent_secondary).into();
-        t.accent_foreground = hex(&c.on_fill(&c.accent_secondary)).into();
-        t.primary = hex(&c.accent_primary).into();
-        t.primary_foreground = hex(&c.on_fill(&c.accent_primary)).into();
-        t.secondary = hex(&c.bg_surface).into();
-        t.secondary_foreground = hex(&c.text_primary).into();
-        t.muted = hex(&c.bg_surface).into();
-        t.muted_foreground = hex(&c.text_muted).into();
-        t.ring = hex(&c.focus_ring).into();
-        t.popover = hex(&c.bg_elevated).into();
-        t.popover_foreground = hex(&c.text_primary).into();
         cx.refresh_windows();
     }
 

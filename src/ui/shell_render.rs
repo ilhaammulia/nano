@@ -149,6 +149,7 @@ impl Render for NanoShell {
             .relative()
             .bg(hex(&c.bg_base))
             .text_color(hex(&c.text_primary))
+            .font_family(self.ui_font.clone())
             .flex()
             .flex_col()
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {

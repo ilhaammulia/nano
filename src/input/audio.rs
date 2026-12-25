@@ -1,5 +1,5 @@
 //! Non-blocking rodio UI sound effects player.
-//! The WAV clips are embedded in the binary, so the portable exe needs no loose files.
+//! The clips are lossless FLAC and embedded in the binary, so the portable exe needs no loose files.
 
 use gpui_kit::Global;
 use rodio::{Decoder, OutputStream, OutputStreamHandle, Source};
@@ -10,7 +10,7 @@ use std::sync::Arc;
 /// Current sound: its id (for per-clip rate limiting), bytes, gain and minimum gap (ms, 0 = no limit).
 macro_rules! clip {
     ($id:expr, $name:literal, $gain:expr, $gap:expr) => {
-        ($id, include_bytes!(concat!("../../assets/sounds/", $name, ".wav")) as &'static [u8], $gain, $gap)
+        ($id, include_bytes!(concat!("../../assets/sounds/", $name, ".flac")) as &'static [u8], $gain, $gap)
     };
 }
 
@@ -164,3 +164,23 @@ impl Default for AudioPlayer {
 }
 
 impl Global for AudioPlayer {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_embedded_clip_decodes() {
+        let clips = [
+            NAVIGATE, SELECT, BACK, TOGGLE_ON, TOGGLE_OFF, MODAL_OPEN, MODAL_CLOSE, SIDE_MENU_OPEN,
+            SIDE_MENU_CLOSE, LAUNCH, TAB, TYPING, BOOT,
+        ];
+        for (id, bytes, ..) in clips {
+            let clip = Decoder::new(Cursor::new(bytes)).unwrap_or_else(|e| panic!("clip {id}: {e}"));
+            let (rate, channels) = (clip.sample_rate(), clip.channels());
+            assert_eq!(channels, 2, "clip {id}");
+            let seconds = clip.count() as f32 / (rate * channels as u32) as f32;
+            assert!((0.4..4.0).contains(&seconds), "clip {id} lasts {seconds}s");
+        }
+    }
+}

@@ -2,7 +2,6 @@
 
 use crate::rom::library::ProgressState;
 use crate::ui::components::buttons::hex;
-use gpui_kit::component::progress::Progress;
 use gpui_kit::prelude::*;
 use gpui_kit::{div, px, FontWeight, SharedString};
 
@@ -54,13 +53,18 @@ pub fn progress_panel(
                                 .child(SharedString::from(count)),
                         ),
                 )
-                .child(
-                    Progress::new("nano-progress-bar")
+                .child(if known {
+                    let fill = hex(&c.accent_secondary);
+                    div()
+                        .relative()
                         .w(px(BAR_WIDTH))
-                        .color(hex(&c.accent_secondary))
-                        .loading(!known)
-                        .value(percent),
-                )
+                        .h(px(8.))
+                        .child(div().absolute().size_full().rounded(px(4.)).bg(fill).opacity(0.2))
+                        .child(div().absolute().h_full().w(px(BAR_WIDTH * percent / 100.)).rounded(px(4.)).bg(fill))
+                        .into_any_element()
+                } else {
+                    crate::ui::components::busy::sliding_bar(BAR_WIDTH, 8., c).into_any_element()
+                })
                 .child(
                     div()
                         .h(px(18.))

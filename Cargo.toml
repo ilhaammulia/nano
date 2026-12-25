@@ -5,24 +5,31 @@ edition = "2021"
 description = "Nano - standalone console-grade emulator launcher (Rust + GPUI Kit)"
 
 [dependencies]
-gpui-kit = "1.0.0"
+# Nano draws its own controls, so the kit's component library and icon bundle stay out.
+gpui-kit = { version = "1.0.0", default-features = false, features = ["gpui-pre"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "sync", "macros", "io-util", "net", "time"] }
-reqwest = { version = "0.12", features = ["json"] }
+# No "http2": the system TLS backend never negotiates it, so it was dead code.
+reqwest = { version = "0.12", default-features = false, features = ["default-tls", "charset", "system-proxy", "json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
 gilrs = "0.11"
 serde_urlencoded = "0.7"
-rodio = { version = "0.20", default-features = false, features = ["wav"] }
+rodio = { version = "0.20", default-features = false, features = ["flac"] }
 rusqlite = { version = "0.35", features = ["bundled"] }
-zip = "3.0"
-sevenz-rust = "0.6"
+# Every format a game zip may use can still be read; only encryption and the slow zopfli packer are left out.
+zip = { version = "3.0", default-features = false, features = ["deflate-flate2-zlib-rs", "deflate64", "bzip2", "lzma", "xz", "zstd", "time"] }
+sevenz-rust = { version = "0.6", default-features = false }
 sha2 = "0.10"
 rfd = "0.15"
 discord-rich-presence = "1.1.0"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 notify = "9.0.1"
+
+# Linux needs the component layer for its window frame: it draws the resize border on Wayland.
+[target.'cfg(not(windows))'.dependencies]
+gpui-kit = { version = "1.0.0", default-features = false, features = ["component", "x11"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = ["Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_System_SystemServices", "Win32_Storage_FileSystem", "Win32_Foundation", "Win32_UI_Input_KeyboardAndMouse"] }

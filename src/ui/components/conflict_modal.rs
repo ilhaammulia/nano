@@ -4,10 +4,8 @@
 use crate::core::models::SyncStatus;
 use crate::ui::components::buttons::{hex, nano_button};
 use crate::ui::NanoShell;
-use gpui_kit::component::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
-use gpui_kit::component::label::Label;
 use gpui_kit::prelude::*;
-use gpui_kit::{div, px, Context, SharedString};
+use gpui_kit::{div, px, relative, rems, Context, FontWeight, SharedString};
 
 /// Outcome of the conflict modal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,14 +78,24 @@ pub fn conflict_modal(
                 .gap_4()
                 .p_6()
                 .child(
-                    DialogHeader::new()
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
                         .child(
-                            DialogTitle::new()
+                            div()
                                 .text_xl()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .line_height(relative(1.25))
                                 .text_color(hex(&c.text_primary))
                                 .child("Save conflict detected"),
                         )
-                        .child(DialogDescription::new().child(subtitle)),
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(hex(&c.text_muted))
+                                .child(SharedString::from(subtitle)),
+                        ),
                 )
                 .child(
                     div()
@@ -97,14 +105,18 @@ pub fn conflict_modal(
                         .child(side_panel("Cloud", &cloud_label, &cloud_time, c)),
                 )
                 .child(
-                    Label::new(
-                        "Both copies changed since the last sync. Using Cloud backs up your local copy first.",
-                    )
-                    .text_xs()
-                    .text_color(hex(&c.text_muted)),
+                    div()
+                        .text_xs()
+                        .line_height(rems(1.25))
+                        .text_color(hex(&c.text_muted))
+                        .child("Both copies changed since the last sync. Using Cloud backs up your local copy first."),
                 )
                 .child(
-                    DialogFooter::new()
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .line_height(relative(1.25))
                         .gap_3()
                         .child(
                             nano_button("conflict-cancel", "Later", props.focused == 0, c, cx)
@@ -159,9 +171,11 @@ fn side_panel(
         .bg(hex(&c.bg_surface))
         .rounded(px(10.))
         .p_4()
-        .child(Label::new(SharedString::from(title.to_string())))
-        .child(Label::new(status.to_string()))
-        .child(Label::new(format!("Updated: {}", updated)))
+        .line_height(rems(1.25))
+        .text_color(hex(&c.text_primary))
+        .child(SharedString::from(title.to_string()))
+        .child(SharedString::from(status.to_string()))
+        .child(SharedString::from(format!("Updated: {updated}")))
 }
 
 /// Format a Unix timestamp into a short relative string.

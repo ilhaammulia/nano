@@ -169,6 +169,8 @@ pub struct NanoShell {
     presence: crate::discord::Presence,
     /// Bounded cache of decoded pictures (covers, art).
     images: Entity<components::image_lru::LruImageCache>,
+    /// Installed font family the whole UI is drawn with.
+    ui_font: SharedString,
     discord_state: crate::ui::views::discord_setup::DiscordState,
     /// A game waiting for the pre-launch sync to finish.
     pending_launch: Option<Game>,
