@@ -1,5 +1,6 @@
 //! Motion helpers: everything is computed from the clock at render time (the shell
-//! repaints every 16 ms), so any busy state can animate without extra plumbing.
+//! repaints about 30 times a second while busy), so any busy state can animate without
+//! extra plumbing.
 
 use crate::ui::components::buttons::hex;
 use gpui_kit::prelude::*;

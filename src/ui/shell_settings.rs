@@ -140,7 +140,7 @@ impl NanoShell {
             QuickAction::Library => { self.nav.push(View::Library); }
             QuickAction::AddGames => { self.nav.push(View::FileBrowser); }
             QuickAction::Emulators => { self.nav.push(View::Emulators); }
-            QuickAction::Saves => self.open_saves(),
+            QuickAction::Saves => self.open_saves(cx),
             QuickAction::Settings => { self.nav.push(View::Settings); }
         }
     }
@@ -346,7 +346,7 @@ impl NanoShell {
                     |cfg| cfg.cloud.token.clear(),
                 );
                 self.settings_state.status = "Signed out. Saves on this device are untouched".into();
-                self.refresh_saves();
+                self.refresh_saves(cx);
                 self.update_cloud_status();
                 self.refresh_quick_menu(None);
                 cx.notify();

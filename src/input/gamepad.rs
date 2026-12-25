@@ -12,6 +12,41 @@ pub use gilrs::Button;
 
 const EXIT_CHORD_HOLD: Duration = Duration::from_millis(1500);
 
+/// The left stick counts as a direction once pushed past `STICK_ENGAGE`, and keeps that
+/// direction until it falls below `STICK_RELEASE`. The gap stops a stick resting near one
+/// limit from firing over and over.
+const STICK_ENGAGE: f32 = 0.5;
+const STICK_RELEASE: f32 = 0.3;
+/// A held direction repeats like a held D-pad: first after `REPEAT_AFTER`, then steadily.
+pub const REPEAT_AFTER: Duration = Duration::from_millis(400);
+pub const REPEAT_EVERY: Duration = Duration::from_millis(110);
+
+/// Direction the left stick points at, as the matching D-pad button. gilrs reports up as
+/// positive on every platform. `held` is the direction already in use, if any.
+fn stick_direction((x, y): (f32, f32), held: Option<Button>) -> Option<Button> {
+    let along = |dir: Button| match dir {
+        Button::DPadUp => y,
+        Button::DPadDown => -y,
+        Button::DPadRight => x,
+        _ => -x,
+    };
+    let strongest = if y.abs() > x.abs() {
+        if y > 0.0 { Button::DPadUp } else { Button::DPadDown }
+    } else if x > 0.0 {
+        Button::DPadRight
+    } else {
+        Button::DPadLeft
+    };
+    if along(strongest) >= STICK_ENGAGE {
+        // Near a diagonal, stay with the held direction instead of flickering between two.
+        if let Some(h) = held.filter(|h| along(*h) + 0.15 >= along(strongest)) {
+            return Some(h);
+        }
+        return Some(strongest);
+    }
+    held.filter(|h| along(*h) >= STICK_RELEASE)
+}
+
 /// Snapshot of gamepad state for one frame.
 #[derive(Clone, Default, Debug)]
 pub struct GamepadState {
@@ -43,7 +78,8 @@ pub struct Gamepad {
     state: GamepadState,
     guide_start_since: Option<Instant>,
     l3r3_since: Option<Instant>,
-    last_poll: Instant,
+    /// Direction the left stick is held in, and when it fires next.
+    stick_held: Option<(Button, Instant)>,
 }
 
 impl Default for Gamepad {
@@ -60,7 +96,7 @@ impl Gamepad {
             state: GamepadState::default(),
             guide_start_since: None,
             l3r3_since: None,
-            last_poll: Instant::now(),
+            stick_held: None,
         }
     }
 
@@ -121,14 +157,20 @@ impl Gamepad {
                         }
                     }
                     EventType::Connected => self.state.connected = true,
-                    EventType::Disconnected => self.state.connected = false,
+                    EventType::Disconnected => {
+                        // No release events follow: let go of everything the pad held.
+                        self.state.connected = false;
+                        self.state.buttons.clear();
+                        self.state.left_stick = (0.0, 0.0);
+                        self.state.dpad = (0.0, 0.0);
+                    }
                     _ => {}
                 }
             }
         }
 
         let now = Instant::now();
-        self.last_poll = now;
+        self.tick_stick(now);
 
         // Exit chord: Guide (Mode) + Start, or L3 + R3, held 1.5s.
         let guide_start = self.state.buttons.contains(&Button::Mode)
@@ -158,12 +200,84 @@ impl Gamepad {
         }
     }
 
-    /// True while an exit chord is being timed and the poller must keep ticking.
-    pub fn chord_pending(&self) -> bool {
-        self.guide_start_since.is_some() || self.l3r3_since.is_some()
+    /// Turn the left stick into D-pad presses, so one stick push moves the selection once
+    /// and holding it repeats.
+    fn tick_stick(&mut self, now: Instant) {
+        let held = self.stick_held.map(|(dir, _)| dir);
+        let dir = stick_direction(self.state.left_stick, held);
+        self.stick_held = match (dir, self.stick_held) {
+            (None, _) => None,
+            (Some(d), Some((h, next))) if d == h => {
+                if now < next {
+                    Some((h, next))
+                } else {
+                    self.state.just_pressed.push(d);
+                    Some((d, now + REPEAT_EVERY))
+                }
+            }
+            (Some(d), _) => {
+                self.state.just_pressed.push(d);
+                Some((d, now + REPEAT_AFTER))
+            }
+        };
+    }
+
+    /// True while an exit chord is timed or the stick is held: the poller must keep
+    /// ticking even when the pad sends no new events.
+    pub fn needs_tick(&self) -> bool {
+        self.guide_start_since.is_some() || self.l3r3_since.is_some() || self.stick_held.is_some()
     }
 
     pub fn state(&self) -> &GamepadState {
         &self.state
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stick_up_is_positive_y() {
+        assert_eq!(stick_direction((0.0, 1.0), None), Some(Button::DPadUp));
+        assert_eq!(stick_direction((0.0, -1.0), None), Some(Button::DPadDown));
+        assert_eq!(stick_direction((1.0, 0.0), None), Some(Button::DPadRight));
+        assert_eq!(stick_direction((-1.0, 0.0), None), Some(Button::DPadLeft));
+    }
+
+    #[test]
+    fn resting_or_drifting_stick_does_nothing() {
+        assert_eq!(stick_direction((0.0, 0.0), None), None);
+        assert_eq!(stick_direction((0.2, -0.28), None), None);
+        // Not enough to start a move, enough to keep one going.
+        assert_eq!(stick_direction((0.4, 0.0), None), None);
+        assert_eq!(stick_direction((0.4, 0.0), Some(Button::DPadRight)), Some(Button::DPadRight));
+        assert_eq!(stick_direction((0.2, 0.0), Some(Button::DPadRight)), None);
+    }
+
+    #[test]
+    fn diagonal_keeps_the_held_direction() {
+        assert_eq!(stick_direction((0.70, 0.72), Some(Button::DPadRight)), Some(Button::DPadRight));
+        assert_eq!(stick_direction((0.30, 0.90), Some(Button::DPadRight)), Some(Button::DPadUp));
+    }
+
+    #[test]
+    fn held_stick_moves_once_then_repeats() {
+        let mut gp = Gamepad::new();
+        let t0 = Instant::now();
+        gp.state.left_stick = (0.0, -1.0);
+        let mut fired = Vec::new();
+        for ms in (0..=700).step_by(10) {
+            gp.state.just_pressed.clear();
+            gp.tick_stick(t0 + Duration::from_millis(ms));
+            if gp.state.just_pressed.contains(&Button::DPadDown) {
+                fired.push(ms);
+            }
+        }
+        assert_eq!(fired, vec![0, 400, 510, 620]);
+        assert!(gp.needs_tick());
+        gp.state.left_stick = (0.0, 0.0);
+        gp.tick_stick(t0 + Duration::from_millis(710));
+        assert!(!gp.needs_tick());
     }
 }

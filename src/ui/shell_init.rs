@@ -21,15 +21,19 @@ impl NanoShell {
         // Controller input is translated into the same key names the keyboard uses,
         // so every screen has exactly one input path.
         let subscription = cx.observe_global::<Gamepad>(|this, cx| {
-            let (just_pressed, exit_requested, left_stick) = {
-                let gp = cx.global::<Gamepad>();
-                let s = gp.state();
-                (s.just_pressed.clone(), s.exit_requested, s.left_stick)
+            let (just_pressed, exit_requested, pad) = {
+                let s = cx.global::<Gamepad>().state();
+                let pad = (s.connected, s.controller_name.clone(), s.vendor_id);
+                (s.just_pressed.clone(), s.exit_requested, pad)
             };
+            // Stick drift and button releases change nothing on screen: repaint only for
+            // a press or for another controller.
+            let mut repaint = pad != this.pad_seen;
+            this.pad_seen = pad;
 
             if !just_pressed.is_empty() {
                 // Error cards stay until the user presses a button.
-                this.dismiss_error_notices();
+                repaint |= this.dismiss_error_notices();
             }
             let mut keys: Vec<&'static str> = Vec::new();
             for btn in &just_pressed {
@@ -52,35 +56,16 @@ impl NanoShell {
                     _ => {}
                 }
             }
-            let stick = if left_stick.1 < -STICK_DEADZONE {
-                Some(StickDir::Up)
-            } else if left_stick.1 > STICK_DEADZONE {
-                Some(StickDir::Down)
-            } else if left_stick.0 < -STICK_DEADZONE {
-                Some(StickDir::Left)
-            } else if left_stick.0 > STICK_DEADZONE {
-                Some(StickDir::Right)
-            } else {
-                None
-            };
-            if stick.is_some() && stick != this.stick_dir {
-                keys.push(match stick {
-                    Some(StickDir::Up) => "up",
-                    Some(StickDir::Down) => "down",
-                    Some(StickDir::Left) => "left",
-                    _ => "right",
-                });
-            }
-            this.stick_dir = stick;
-
             // While an emulator runs it owns the controller: only the exit chord counts.
             if this.launching.is_none() {
+                repaint |= !keys.is_empty();
                 for key in keys {
                     this.handle_key(key, cx);
                 }
             }
 
             if exit_requested {
+                repaint = true;
                 if this.launch_handle.is_some() {
                     this.stop_emulator();
                 } else {
@@ -88,7 +73,9 @@ impl NanoShell {
                 }
             }
 
-            cx.notify();
+            if repaint {
+                cx.notify();
+            }
         });
 
         let text_scale = if config.lock().map(|c| c.large_text).unwrap_or(false) { 1.25 } else { 1.0 };
@@ -170,7 +157,11 @@ impl NanoShell {
             launch_verifying: None,
             play_started_at: None,
             current_game: None,
-            stick_dir: None,
+            pad_seen: Default::default(),
+            tick_task: None,
+            was_active: false,
+            saves_scan: None,
+            saves_job: false,
             ui_scale: 1.0,
             library_state: LibraryState::default(),
             file_browser_state: FileBrowserState::default(),
@@ -231,51 +222,7 @@ impl NanoShell {
                 shell.data_dir.join("cache").join("news"),
             );
         }
-        // Background results are checked 60x/s while animating, 5x/s while active, and ~1.6x/s while idle.
-        cx.spawn(move |this: WeakEntity<NanoShell>, cx: &mut AsyncApp| {
-            let mut app = (&*cx).clone();
-            async move {
-                let mut wait_ms = 200u64;
-                let mut was_animating = false;
-                loop {
-                    app.background_executor().timer(Duration::from_millis(wait_ms)).await;
-                    let step = this.update(&mut app, |this, cx| {
-                        let changed = this.tick_background(cx);
-                        let animating = this.is_animating();
-                        let active = this.is_busy()
-                            || this.launch_handle.is_some()
-                            || !this.notifications.is_empty()
-                            || this.notice_is_fresh()
-                            || this.page_status_fresh();
-                        if changed || animating || was_animating {
-                            cx.notify();
-                        }
-                        let hero_wait = this
-                            .hero_debounce_remaining_ms()
-                            .into_iter()
-                            .chain(this.library_debounce_remaining_ms())
-                            .min();
-                        (animating, active, hero_wait)
-                    });
-                    match step {
-                        Ok((animating, active, hero_wait)) => {
-                            was_animating = animating;
-                            wait_ms = if animating {
-                                16
-                            } else if let Some(rem) = hero_wait {
-                                rem.clamp(16, 120)
-                            } else if active {
-                                200
-                            } else {
-                                600
-                            };
-                        }
-                        Err(_) => break,
-                    }
-                }
-            }
-        })
-        .detach();
+        shell.schedule_tick(cx);
         shell
     }
 }

@@ -10,6 +10,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 /// Where an emulator is in its install life cycle.
 #[derive(Debug, Clone, PartialEq)]
@@ -49,6 +50,9 @@ fn states() -> &'static Mutex<HashMap<String, InstallState>> {
 }
 
 fn set_state(id: &str, st: InstallState) {
+    if !st.is_busy() {
+        forget_exe(id);
+    }
     if let Ok(mut map) = states().lock() {
         map.insert(id.to_string(), st);
     }
@@ -271,10 +275,49 @@ pub fn is_supported(id: &str) -> bool {
     source(id).is_some()
 }
 
-/// Path to the installed exe, if the emulator is installed.
+/// How long a found (or missing) exe path is trusted before the folder is searched again.
+/// Installing or removing an emulator through Nano drops the entry at once; the timeout
+/// only covers files changed outside Nano.
+const EXE_CACHE_TTL: Duration = Duration::from_secs(5);
+
+type ExeCache = HashMap<String, (Instant, Option<PathBuf>)>;
+
+fn exe_cache() -> &'static Mutex<ExeCache> {
+    static CACHE: OnceLock<Mutex<ExeCache>> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+fn forget_exe(id: &str) {
+    if let Ok(mut map) = exe_cache().lock() {
+        map.remove(id);
+    }
+}
+
+/// Path to the installed exe, if the emulator is installed. Screens ask for this on every
+/// frame, and an emulator folder can hold thousands of files, so the answer is cached.
 pub fn installed_exe(id: &str) -> Option<PathBuf> {
     let exe = source(id)?.exe;
-    find_file(&root()?.join(id), exe, 0)
+    let dir = root()?.join(id);
+    if let Ok(map) = exe_cache().lock() {
+        if let Some((at, hit)) = map.get(id) {
+            if at.elapsed() < EXE_CACHE_TTL {
+                return hit.clone();
+            }
+        }
+    }
+    let found = find_file(&dir, exe, 0);
+    if let Ok(mut map) = exe_cache().lock() {
+        map.insert(id.to_string(), (Instant::now(), found.clone()));
+    }
+    found
+}
+
+/// True while any emulator is downloading or unpacking. Reads memory only, never the disk.
+pub fn any_busy() -> bool {
+    states()
+        .lock()
+        .map(|map| map.values().any(InstallState::is_busy))
+        .unwrap_or(false)
 }
 
 fn find_file(dir: &Path, suffix: &str, depth: usize) -> Option<PathBuf> {
@@ -348,8 +391,12 @@ pub fn remove(id: &str) -> Result<(), String> {
     }
     let dir = root.join(id);
     if dir.exists() {
-        fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        let removed = fs::remove_dir_all(&dir);
+        // Even a half-finished removal may have deleted the exe.
+        forget_exe(id);
+        removed.map_err(|e| e.to_string())?;
     }
+    forget_exe(id);
     if let Ok(mut map) = states().lock() {
         map.remove(id);
     }

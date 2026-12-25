@@ -54,7 +54,7 @@ struct FocusTrack {
 }
 
 static FOCUS_TRACK: OnceLock<Mutex<HashMap<&'static str, FocusTrack>>> = OnceLock::new();
-/// `anim_ms()` of the most recent focus change, so the repaint loop can stay at 60 fps
+/// `anim_ms()` of the most recent focus change, so the shell keeps asking for frames
 /// while a selection is still settling.
 static LAST_FOCUS_CHANGE: AtomicU64 = AtomicU64::new(0);
 

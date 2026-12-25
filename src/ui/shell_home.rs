@@ -11,7 +11,7 @@ impl NanoShell {
     ) -> AnyElement {
         let s = self.ui_scale;
         let n = self.games.len();
-        let pad = 32.0 * s.min(1.5);
+        let pad = shelf_pad(s);
         let tabs = self.home_ribbon_tabs(cx, c);
 
         if n == 0 {
@@ -63,7 +63,8 @@ impl NanoShell {
         c: &crate::ui::theme::SemanticColorTokens,
     ) -> gpui_kit::Div {
         let counts = self.library_state.counts;
-        let tab_counts = [counts[0], counts[5], counts[4]];
+        // `counts` order: All, PS2, PS1, PSP, GameCube, 3DS, Favorites, Recently played.
+        let tab_counts = [counts[0], counts[7], counts[6]];
         let mut tabs = div().flex().items_center().gap_1();
         for (i, label) in RIBBONS.iter().enumerate() {
             let active = i == self.ribbon;
@@ -458,10 +459,8 @@ impl NanoShell {
         cx: &mut Context<Self>,
         c: &crate::ui::theme::SemanticColorTokens,
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
-        let card_h = (160.0 * s).clamp(144.0, 220.0);
-        let card_w = (card_h * 16.0 / 9.0).floor();
+        let (card_w, card_h, gap) = shelf_metrics(s);
         let shelf_h = card_h + 34.0;
-        let gap = (18.0 * s).clamp(14.0, 26.0);
 
         let mut shelf = div()
             .id("home-shelf")
@@ -475,8 +474,9 @@ impl NanoShell {
             .track_scroll(&self.shelf_scroll);
 
         // Only cards near the viewport (and near the focused card) are built and their
-        // pictures decoded. Every other slot stays as an empty placeholder of the same
-        // size, so the shelf length and ScrollHandle item indexes do not change.
+        // pictures decoded. Each run of skipped cards becomes one spacer of the same
+        // total width, so the shelf length stays right and the cost of a frame does not
+        // grow with the library.
         let count = n + 2;
         let step = (card_w + gap).max(1.0);
         let visible = ((self.win_w / step).ceil() as usize + 1).max(2);
@@ -488,12 +488,15 @@ impl NanoShell {
         let focus_lo = focus.saturating_sub(2);
         let focus_hi = (focus + 3).min(count);
 
-        for i in 0..count {
-            let in_window = (i >= scroll_lo && i < scroll_hi) || (i >= focus_lo && i < focus_hi);
-            if !in_window {
-                shelf = shelf.child(div().w(px(card_w)).h(px(card_h)).flex_none());
-                continue;
+        let spacer = |cards: usize| {
+            div().w(px(cards as f32 * step - gap)).h(px(card_h)).flex_none()
+        };
+        let mut next = 0usize;
+        for i in shelf_window(scroll_lo..scroll_hi, focus_lo..focus_hi) {
+            if i > next {
+                shelf = shelf.child(spacer(i - next));
             }
+            next = i + 1;
             if i < n {
                 shelf = shelf.child(
                     components::console::shelf_card(
@@ -575,7 +578,21 @@ impl NanoShell {
             }
         }
 
+        if next < count {
+            shelf = shelf.child(spacer(count - next));
+        }
         shelf.child(div().w(px(34.)).h(px(1.)).flex_none())
+    }
+
+    /// Move the shelf just enough to show the focused card in full. Runs before the shelf
+    /// is built, so the right cards are drawn in the same frame.
+    pub(crate) fn scroll_shelf_to_focus(&self) {
+        let (card_w, _, gap) = shelf_metrics(self.ui_scale);
+        let pad = shelf_pad(self.ui_scale);
+        let index = self.focused.min(self.games.len() + 1);
+        let mut offset = self.shelf_scroll.offset();
+        offset.x = px(shelf_offset(index, f32::from(offset.x), card_w, gap, pad, self.win_w));
+        self.shelf_scroll.set_offset(offset);
     }
 
     /// Borderless news strip sitting directly over the hero's bottom scrim. Each story
@@ -835,5 +852,65 @@ fn format_home_last_played(ts: Option<i64>) -> String {
         1 => "PLAYED YESTERDAY".into(),
         d @ 2..=13 => format!("PLAYED {d} DAYS AGO"),
         _ => format!("LAST PLAYED {}", dt.with_timezone(&chrono::Local).format("%b %-d, %Y").to_string().to_uppercase()),
+    }
+}
+
+/// Side padding of the Home content for a UI scale.
+fn shelf_pad(s: f32) -> f32 {
+    32.0 * s.min(1.5)
+}
+
+/// Shelf card width, card height and the gap between cards for a UI scale.
+fn shelf_metrics(s: f32) -> (f32, f32, f32) {
+    let card_h = (160.0 * s).clamp(144.0, 220.0);
+    ((card_h * 16.0 / 9.0).floor(), card_h, (18.0 * s).clamp(14.0, 26.0))
+}
+
+/// Shelf offset (zero or negative) that brings card `index` fully into view while moving
+/// as little as possible. The side padding stays visible so the focus ring is not cut off.
+fn shelf_offset(index: usize, offset: f32, card_w: f32, gap: f32, pad: f32, view_w: f32) -> f32 {
+    let left = pad + index as f32 * (card_w + gap);
+    let right = left + card_w;
+    if left + offset < pad {
+        pad - left
+    } else if right + offset > view_w - pad {
+        (view_w - pad - right).min(0.0)
+    } else {
+        offset
+    }
+}
+
+/// Card indexes to build, in order and without repeats: those near the viewport plus
+/// those near the focused card.
+fn shelf_window(
+    scroll: std::ops::Range<usize>,
+    focus: std::ops::Range<usize>,
+) -> impl Iterator<Item = usize> {
+    let (first, second) = if scroll.start <= focus.start { (scroll, focus) } else { (focus, scroll) };
+    let rest = second.start.max(first.end)..second.end;
+    first.chain(rest)
+}
+
+#[cfg(test)]
+mod shelf_tests {
+    use super::*;
+
+    #[test]
+    fn window_joins_both_ranges_in_order() {
+        let w = |a, b| shelf_window(a, b).collect::<Vec<_>>();
+        assert_eq!(w(0..4, 2..6), vec![0, 1, 2, 3, 4, 5]);
+        assert_eq!(w(10..12, 2..4), vec![2, 3, 10, 11]);
+        assert_eq!(w(0..6, 1..3), vec![0, 1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn shelf_moves_only_when_the_card_would_be_cut_off() {
+        // Cards of 100 with gaps of 10, padding 20, window 500 wide.
+        let at = |i, off| shelf_offset(i, off, 100.0, 10.0, 20.0, 500.0);
+        assert_eq!(at(0, 0.0), 0.0);
+        assert_eq!(at(2, 0.0), 0.0);
+        assert_eq!(at(4, 0.0), -80.0);
+        assert_eq!(at(4, -80.0), -80.0);
+        assert_eq!(at(0, -80.0), 0.0);
     }
 }

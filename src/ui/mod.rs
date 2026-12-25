@@ -71,15 +71,6 @@ pub(crate) const THEMES: [&str; 6] = [
     "Tokyo Night",
     "Gruvbox Dark",
 ];
-pub(crate) const STICK_DEADZONE: f32 = 0.25;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum StickDir {
-    Up,
-    Down,
-    Left,
-    Right,
-}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum View {
@@ -260,7 +251,17 @@ pub struct NanoShell {
     play_started_at: Option<std::time::Instant>,
     /// The game currently shown in the Game Hub view.
     current_game: Option<Game>,
-    stick_dir: Option<StickDir>,
+    /// Controller last drawn in the button hints: a change repaints the glyphs.
+    pad_seen: (bool, String, Option<u16>),
+    /// The next background check and when it is due. See `schedule_tick`.
+    tick_task: Option<(std::time::Instant, gpui_kit::Task<()>)>,
+    /// True if the last check had something timed on screen (busy bar, toast), so the
+    /// repaint that removes it is not missed.
+    was_active: bool,
+    /// Newest scan of the save folders; a newer one replaces (and cancels) it.
+    saves_scan: Option<gpui_kit::Task<()>>,
+    /// True while save files are being copied to the backups folder.
+    saves_job: bool,
     /// UI scale derived from window height: 800p handheld = 1.0, 1080p = 1.2, 4K = 2.0.
     ui_scale: f32,
     /// Library view state: current filter + sort over the game list.

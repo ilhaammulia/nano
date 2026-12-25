@@ -12,7 +12,7 @@ use std::sync::Arc;
 /// Limits for decoded pictures, split into two pools so large hero backdrops can never
 /// evict dozens of small shelf/library covers on low-RAM PCs:
 /// - Thumbnails: card covers (~195 KB, 180x270) and shelf banners (~520 KB, 480x270).
-///   72 entries / 18 MB keeps visible shelves + nearby scroll buffer warm.
+///   96 entries / 24 MB keeps visible shelves + nearby scroll buffer warm.
 /// - Backdrops: hero art (~2 MB, 960x540) and any un-backfilled large banners.
 ///   6 entries / 16 MB holds the active backdrop, previous cross-fade layer, and any
 ///   visible un-backfilled banners simultaneously so they never evict each other mid-frame

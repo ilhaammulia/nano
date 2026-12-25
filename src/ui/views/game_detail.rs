@@ -118,7 +118,7 @@ fn detail_left_column(
     let art_w = art_h * 2.0 / 3.0;
     let col_w = art_w.max(280.0).min(max_col_w.max(280.0));
 
-    let exists = |p: &&String| std::path::Path::new(p.as_str()).exists();
+    let exists = |p: &&String| crate::rom::thumbs::media_exists(p);
     let art_path = game
         .cover_path
         .as_ref()
@@ -393,11 +393,11 @@ fn detail_backdrop(game: &Game, c: &SemanticColorTokens) -> Div {
     let banner_source = game
         .backdrop_path
         .as_ref()
-        .filter(|p| std::path::Path::new(p).exists())
+        .filter(|p| crate::rom::thumbs::media_exists(p))
         .or_else(|| {
             game.cover_path
                 .as_ref()
-                .filter(|p| std::path::Path::new(p).exists())
+                .filter(|p| crate::rom::thumbs::media_exists(p))
         })
         .cloned();
 

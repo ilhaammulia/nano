@@ -133,14 +133,56 @@ impl NanoShell {
         };
     }
 
-    pub(crate) fn refresh_saves(&mut self) {
-        let backups = self.data_dir.join("backups");
-        let cloud = self.cloud_cfg();
+    /// Look through the save folders again. The account line updates at once; the cards
+    /// follow when the scan, which runs off the UI thread, is done.
+    pub(crate) fn refresh_saves(&mut self, cx: &mut Context<Self>) {
         let name = self.cfg().cloud.username;
-        let account = if cloud.is_set() { Some(name.as_str()) } else { None };
-        if let Ok(db) = self.db.lock() {
-            self.saves_state.refresh(&db, &backups, account);
+        self.saves_state.account = self.cloud_cfg().is_set().then_some(name);
+        self.saves_state.backups = self.data_dir.join("backups");
+        self.saves_state.loading = self.saves_state.groups.is_empty();
+        let games = self.all_games.clone();
+        let scan = cx.background_executor().spawn(async move { SavesState::scan(&games) });
+        self.saves_scan = Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let result = scan.await;
+            let _ = this.update(cx, |this, cx| {
+                this.saves_state.apply_scan(result);
+                cx.notify();
+            });
+        }));
+    }
+
+    /// Copy saves to the backups folder off the UI thread: memory cards and save states
+    /// can be large, and the screen must keep answering meanwhile.
+    fn start_backup(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) -> String {
+        if self.saves_job {
+            return "A backup is already running".into();
         }
+        if paths.is_empty() {
+            return "There are no saves to back up".into();
+        }
+        self.saves_job = true;
+        let status = match paths.len() {
+            1 => "Backing up 1 save file...".to_string(),
+            n => format!("Backing up {n} save files..."),
+        };
+        let backups = self.data_dir.join("backups");
+        let job = cx.background_executor().spawn(async move { back_up_all(&paths, &backups) });
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let text = job.await;
+            let _ = this.update(cx, |this, cx| {
+                this.saves_job = false;
+                if this.nav.current() == Some(&View::Saves) {
+                    this.saves_state.status = text;
+                } else {
+                    this.saves_state.status.clear();
+                    this.announce(&text);
+                }
+                this.refresh_saves(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        status
     }
 
     /// Open the sign-in screen, prefilled with the current server and username.
@@ -255,7 +297,7 @@ impl NanoShell {
                 self.cloud_login_state.password.clear();
                 self.update_cloud_status();
                 self.refresh_quick_menu(None);
-                self.open_saves();
+                self.open_saves(cx);
                 let text = match saved {
                     Ok(()) if created => format!("Account '{user}' created. Syncing your saves..."),
                     Ok(()) => format!("Signed in as {user}. Syncing your saves..."),
@@ -273,10 +315,10 @@ impl NanoShell {
     }
 
     /// Open the Saves screen with a fresh scan.
-    pub(crate) fn open_saves(&mut self) {
+    pub(crate) fn open_saves(&mut self, cx: &mut Context<Self>) {
         self.saves_state.status.clear();
         self.saves_state.menu = None;
-        self.refresh_saves();
+        self.refresh_saves(cx);
         self.nav.push(View::Saves);
     }
 
@@ -325,7 +367,6 @@ impl NanoShell {
     }
 
     pub(crate) fn run_save_action(&mut self, action: SaveAction, cx: &mut Context<Self>) {
-        let backups = self.data_dir.join("backups");
         self.saves_state.status = match action {
             SaveAction::Open(dir) => {
                 let _ = fs::create_dir_all(&dir);
@@ -334,44 +375,8 @@ impl NanoShell {
                     Err(e) => format!("Could not open the folder: {e}"),
                 }
             }
-            SaveAction::Backup(path) => match crate::application::SavesUseCase::backup(&path, &backups) {
-                Ok(dest) => {
-                    self.refresh_saves();
-                    format!("Backed up to {}", dest.display())
-                }
-                Err(e) => format!("Backup failed: {e}"),
-            },
-            SaveAction::BackupAll(paths) => {
-                let total = paths.len();
-                let mut done = 0usize;
-                let mut dest_dir = None;
-                let mut first_error = None;
-                for path in &paths {
-                    match crate::application::SavesUseCase::backup(path, &backups) {
-                        Ok(dest) => {
-                            done += 1;
-                            dest_dir = dest.parent().map(|p| p.display().to_string());
-                        }
-                        Err(e) => {
-                            if first_error.is_none() {
-                                first_error = Some(e.to_string());
-                            }
-                        }
-                    }
-                }
-                self.refresh_saves();
-                match first_error {
-                    None if done == 0 => "There are no saves to back up".to_string(),
-                    None => format!(
-                        "Backed up {done} save file{} to {}",
-                        if done == 1 { "" } else { "s" },
-                        dest_dir.unwrap_or_else(|| backups.display().to_string())
-                    ),
-                    Some(e) => format!(
-                        "Backed up {done} of {total} save files. Some failed: {e}"
-                    ),
-                }
-            }
+            SaveAction::Backup(path) => self.start_backup(vec![path], cx),
+            SaveAction::BackupAll(paths) => self.start_backup(paths, cx),
             SaveAction::Account => {
                 self.open_cloud_login();
                 String::new()
@@ -383,7 +388,7 @@ impl NanoShell {
                     &path,
                     |cfg| cfg.cloud.token.clear(),
                 );
-                self.refresh_saves();
+                self.refresh_saves(cx);
                 self.update_cloud_status();
                 self.refresh_quick_menu(None);
                 "Signed out. Saves on this device are untouched".to_string()
@@ -406,5 +411,31 @@ impl NanoShell {
             }
         };
         cx.notify();
+    }
+}
+
+/// Copy each save into `backups` and describe the outcome in one line.
+fn back_up_all(paths: &[PathBuf], backups: &std::path::Path) -> String {
+    let total = paths.len();
+    let mut done = 0usize;
+    let mut dest = None;
+    let mut first_error = None;
+    for path in paths {
+        match crate::application::SavesUseCase::backup(path, backups) {
+            Ok(to) => {
+                done += 1;
+                dest = Some(to);
+            }
+            Err(e) => {
+                first_error.get_or_insert(e.to_string());
+            }
+        }
+    }
+    let folder = dest.as_ref().and_then(|d| d.parent()).unwrap_or(backups).display().to_string();
+    match (first_error, dest) {
+        (None, Some(to)) if total == 1 => format!("Backed up to {}", to.display()),
+        (None, _) => format!("Backed up {done} save file{} to {folder}", if done == 1 { "" } else { "s" }),
+        (Some(e), _) if total == 1 => format!("Backup failed: {e}"),
+        (Some(e), _) => format!("Backed up {done} of {total} save files. Some failed: {e}"),
     }
 }

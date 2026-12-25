@@ -62,7 +62,8 @@ pub fn run() {
             let app = (*cx).clone();
             async move {
                 let mut gilrs = gilrs::Gilrs::new().ok();
-                let mut chord = false;
+                let mut keep_ticking = false;
+                let mut last_used: Option<std::time::Instant> = None;
                 // Which controller is in the player's hands, so button pictures match it.
                 let pad_info = |g: &gilrs::Gilrs, id: gilrs::GamepadId| {
                     let pad = g.gamepad(id);
@@ -84,7 +85,7 @@ pub fn run() {
                         while let Some(e) = g
                             .next_event()
                             .filter_ev(&axis_dpad_to_button, g)
-                            .filter_ev(&Repeat { after: Duration::from_millis(400), every: Duration::from_millis(110) }, g)
+                            .filter_ev(&Repeat { after: crate::input::gamepad::REPEAT_AFTER, every: crate::input::gamepad::REPEAT_EVERY }, g)
                         {
                             events.push(e);
                         }
@@ -96,22 +97,32 @@ pub fn run() {
                             announce_info = Some(info);
                         }
                     }
-                    if !events.is_empty() || chord || announce_info.is_some() {
+                    if !events.is_empty() {
+                        last_used = Some(std::time::Instant::now());
+                    }
+                    if !events.is_empty() || keep_ticking || announce_info.is_some() {
                         let info = announce_info.take();
                         if let Some(i) = &info {
                             last_info = Some(i.clone());
                         }
-                        chord = app.update_global::<Gamepad, bool>(|gp, _app| {
+                        keep_ticking = app.update_global::<Gamepad, bool>(|gp, _app| {
                             if let Some((name, vendor)) = info {
                                 gp.set_controller(name, vendor);
                             }
                             gp.tick(events);
-                            gp.chord_pending()
+                            gp.needs_tick()
                         });
                     }
                     // No pad plugged in: only hot-plug needs noticing, so wake rarely.
                     let pad_present = gilrs.as_ref().is_some_and(|g| g.gamepads().any(|(_, p)| p.is_connected()));
-                    let wait = if chord { 16 } else if pad_present { 25 } else { 500 };
+                    // A pad in use is read about once per frame at 120 Hz, so a press never
+                    // waits long; one lying on the table is read less often.
+                    let in_use = last_used.is_some_and(|t| t.elapsed() < Duration::from_secs(3));
+                    let wait = match (pad_present, in_use || keep_ticking) {
+                        (false, _) => 500,
+                        (true, true) => 8,
+                        (true, false) => 25,
+                    };
                     app.background_executor().timer(Duration::from_millis(wait)).await;
                 }
             }

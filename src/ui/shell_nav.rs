@@ -71,7 +71,7 @@ impl NanoShell {
                 self.refresh_library();
                 self.nav.push(View::Library);
             }
-            View::Saves => self.open_saves(),
+            View::Saves => self.open_saves(cx),
             View::Home => {}
             other => {
                 self.nav.push(other);
@@ -107,7 +107,7 @@ impl NanoShell {
                 }
             }
             1 => self.hub_toggle_favorite(cx),
-            2 => self.open_saves(),
+            2 => self.open_saves(cx),
             _ => self.open_detail_context_menu(cx),
         }
         cx.notify();

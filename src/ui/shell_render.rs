@@ -37,7 +37,7 @@ impl Render for NanoShell {
         if self.nav.current() == Some(&View::Home) && self.scrolled_to != Some(self.focused) {
             // Minimal scroll: the focused card is always fully on screen, and the shelf
             // only moves when focus would otherwise leave the viewport.
-            self.shelf_scroll.scroll_to_item(self.focused.min(self.games.len() + 1));
+            self.scroll_shelf_to_focus();
             self.scrolled_to = Some(self.focused);
         }
 
@@ -345,6 +345,12 @@ impl Render for NanoShell {
             };
             root = root.child(keyboard_view(kb, title, &text, &c, cx));
         }
+
+        // Real motion follows the display; everything slower is left to the timed check.
+        if self.is_moving() {
+            window.request_animation_frame();
+        }
+        self.schedule_tick(cx);
 
         root
     }

@@ -56,7 +56,7 @@ pub fn cover_tile(
     let cover = game
         .cover_path
         .as_ref()
-        .filter(|p| std::path::Path::new(p).exists())
+        .filter(|p| crate::rom::thumbs::media_exists(p))
         .map(|p| crate::rom::thumbs::card_image(p));
     let face = match cover {
         Some(path) => img(path)

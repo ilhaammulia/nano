@@ -15,6 +15,9 @@ pub(crate) enum LibraryFilter {
     RecentlyPlayed,
 }
 
+/// Number of filter tabs, see [`LibraryFilter`].
+pub(crate) const FILTER_COUNT: usize = 8;
+
 /// Sort order for the library list.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) enum LibrarySort {
@@ -38,7 +41,7 @@ pub(crate) struct LibraryState {
     /// Title search typed with the on-screen keyboard (empty = no search).
     pub query: String,
     /// Games per filter, in tab order: All, PS2, PS1, PSP, GC, 3DS, Favorites, Recently Played.
-    pub counts: [usize; 8],
+    pub counts: [usize; FILTER_COUNT],
     counts_generation: Option<u64>,
     cache_key: Option<(u64, LibraryFilter, LibrarySort, String)>,
 }
@@ -181,7 +184,7 @@ impl LibraryState {
             LibraryFilter::Nintendo3DS,
             LibraryFilter::Favorites,
             LibraryFilter::RecentlyPlayed,
-        ][index % 8];
+        ][index % FILTER_COUNT];
         self.focused = 0;
     }
 

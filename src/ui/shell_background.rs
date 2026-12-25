@@ -31,19 +31,63 @@ impl NanoShell {
         self.progress.lock().map(|p| p.active).unwrap_or(false)
     }
 
-    /// Called every frame: collect finished pickers and finished batch adds.
-    /// True while something on screen moves (busy bar, dots, toast timeout). Only then
-    /// does the shell repaint on its own; an idle Nano draws nothing and uses no CPU.
-    pub(crate) fn is_animating(&self) -> bool {
-        self.is_busy()
-            || !self.notifications.is_empty()
-            || self.page_status_fresh()
-            || self.notice_is_fresh()
-            || self.launch_zoom_running()
+    /// True while something on screen really moves (fades, slides, focus settling, boot
+    /// splash). `render` then asks for the next display frame, so motion starts at once
+    /// and runs at the screen's own rate.
+    pub(crate) fn is_moving(&self) -> bool {
+        self.launch_zoom_running()
             || self.quick_menu_running()
             || self.view_fade_running()
             || self.hero_fade_running()
+            || self.boot_started.is_some()
             || crate::ui::components::motion::focus_anim_running()
+    }
+
+    /// True while a toast or status line is up: its dots cycle and it closes on its own.
+    fn has_timed_text(&self) -> bool {
+        !self.notifications.is_empty() || self.page_status_fresh() || self.notice_is_fresh()
+    }
+
+    /// How long until the next background check. An idle Nano wakes rarely and draws
+    /// nothing; the busy bar needs a steady but modest rate.
+    fn next_tick_ms(&self) -> u64 {
+        let steady = if self.is_busy() && !crate::ui::components::busy::reduce_motion() {
+            33
+        } else if self.is_busy() || self.launch_handle.is_some() || self.has_timed_text() {
+            200
+        } else {
+            600
+        };
+        self.hero_debounce_remaining_ms()
+            .into_iter()
+            .chain(self.library_debounce_remaining_ms())
+            .fold(steady, u64::min)
+            .max(1)
+    }
+
+    /// Make sure a background check is due soon enough for what is going on now. Called
+    /// after every render and every check, so a key press that starts a job or a backdrop
+    /// change never waits for a slow idle timer.
+    pub(crate) fn schedule_tick(&mut self, cx: &mut Context<Self>) {
+        let wait = Duration::from_millis(self.next_tick_ms());
+        let due = std::time::Instant::now() + wait;
+        if self.tick_task.as_ref().is_some_and(|(at, _)| *at <= due) {
+            return;
+        }
+        let task = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |this, cx| {
+                this.tick_task = None;
+                let changed = this.tick_background(cx);
+                let active = this.is_busy() || this.has_timed_text();
+                if changed || active || this.was_active {
+                    cx.notify();
+                }
+                this.was_active = active;
+                this.schedule_tick(cx);
+            });
+        });
+        self.tick_task = Some((due, task));
     }
 
     /// Milliseconds remaining before the debounced Home hero backdrop swap fires.
@@ -118,8 +162,11 @@ impl NanoShell {
 
     /// Error notifications can be cleared early by pressing any controller button.
     /// They also auto-close after their TTL and close when clicked.
-    pub(crate) fn dismiss_error_notices(&mut self) {
+    /// Returns true if one was on screen.
+    pub(crate) fn dismiss_error_notices(&mut self) -> bool {
+        let before = self.notifications.len();
         self.notifications.retain(|n| n.kind != components::NotificationKind::Error);
+        self.notifications.len() != before
     }
 
     /// Close one notification card (clicked by the mouse or touch).
@@ -201,9 +248,8 @@ impl NanoShell {
             || self.cloud_login_state.busy
             || self.pending_launch.is_some()
             || self.progress.lock().map(|p| p.active).unwrap_or(false)
-            || ["pcsx2", "ppsspp", "azahar", "duckstation", "dolphin"]
-                .iter()
-                .any(|id| installer::state(id).is_busy())
+            || self.saves_job
+            || installer::any_busy()
             || crate::updater::is_busy()
     }
 
@@ -383,7 +429,7 @@ impl NanoShell {
             }
             if self.nav.current() == Some(&View::Saves) {
                 self.saves_state.status = text;
-                self.refresh_saves();
+                self.refresh_saves(cx);
             }
             if self.active_conflicts.is_empty() {
                 if let Some(game) = self.pending_launch.take() {

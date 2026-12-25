@@ -342,7 +342,7 @@ impl NanoShell {
             "right" => self.library_state.step(1, 0, self.library_cols),
             "lb" | "pageup" => {
                 let i = self.library_state.filter_index();
-                self.library_state.set_filter_index(i + 5);
+                self.library_state.set_filter_index(i + crate::ui::library_state::FILTER_COUNT - 1);
                 self.refresh_library();
             }
             "rb" | "pagedown" => {

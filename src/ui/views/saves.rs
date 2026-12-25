@@ -11,9 +11,8 @@ use crate::ui::NanoShell;
 use gpui_kit::prelude::*;
 use gpui_kit::Context;
 use gpui_kit::{div, px, FontWeight, SharedString};
-use rusqlite::Connection;
 use super::saves_cards::{save_card, save_menu_overlay};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SaveAction {
@@ -67,12 +66,20 @@ pub struct SavesState {
     pub status: String,
     /// One card per game that has saves; an unmatched "Other saves" group may follow.
     pub groups: Vec<SaveGroup>,
-    /// Cached `(total_size, newest)` per group in `groups`, computed in `refresh()`.
+    /// Cached `(total_size, newest)` per group in `groups`, computed in `scan()`.
     pub group_stats: Vec<(u64, Option<std::time::SystemTime>)>,
     /// `Some(username)` when signed in to a Nano server (the name may be empty).
     pub account: Option<String>,
     pub backups: PathBuf,
     pub menu: Option<SaveMenu>,
+    /// True until the first scan of the save folders has finished.
+    pub loading: bool,
+}
+
+/// Result of `SavesState::scan`.
+pub struct SavesScan {
+    groups: Vec<SaveGroup>,
+    stats: Vec<(u64, Option<std::time::SystemTime>)>,
 }
 
 impl SavesState {
@@ -105,20 +112,19 @@ impl SavesState {
         }
     }
 
-    /// Load games from the db and rebuild the save cards grouped per game.
-    pub fn refresh(&mut self, db: &Connection, backups: &Path, account: Option<&str>) {
-        let repo = crate::infrastructure::database::SqliteGameRepository(db);
-        let games = crate::application::LibraryUseCase::new(&repo)
-            .load_games(None)
-            .unwrap_or_default();
-        self.groups = SavesUseCase::scan_groups(&games);
-        self.group_stats = self
-            .groups
-            .iter()
-            .map(|g| (g.total_size(), g.newest()))
-            .collect();
-        self.account = account.map(|s| s.to_string());
-        self.backups = backups.to_path_buf();
+    /// Read the save folders and group what is there per game. Touches the disk, so run
+    /// it off the UI thread and hand the result to `apply_scan`.
+    pub fn scan(games: &[crate::core::models::Game]) -> SavesScan {
+        let groups = SavesUseCase::scan_groups(games);
+        let stats = groups.iter().map(|g| (g.total_size(), g.newest())).collect();
+        SavesScan { groups, stats }
+    }
+
+    /// Show the result of a finished scan, keeping focus and the open popup valid.
+    pub fn apply_scan(&mut self, scan: SavesScan) {
+        self.groups = scan.groups;
+        self.group_stats = scan.stats;
+        self.loading = false;
         let n = self.card_count();
         if self.focused >= n {
             self.focused = 0;
@@ -244,7 +250,9 @@ pub fn saves_view(
     let n_groups = state.groups.len();
     let total_saves: usize = state.groups.iter().map(|g| g.saves.len()).sum();
     let total_bytes: u64 = state.group_stats.iter().map(|(bytes, _)| *bytes).sum();
-    let intro = if total_saves == 0 {
+    let intro = if total_saves == 0 && state.loading {
+        "Looking for save files...".to_string()
+    } else if total_saves == 0 {
         "Saves from DuckStation, PCSX2, PPSSPP, Dolphin, and Azahar appear here automatically once you play.".to_string()
     } else {
         format!(
@@ -389,7 +397,7 @@ pub fn saves_view(
                 .overflow_y_scroll()
                 .w_full()
                 .track_scroll(&crate::ui::components::motion::follow_scroll("saves", state.focused.saturating_sub(1) / cols))
-                .when(total_saves == 0, |d| {
+                .when(total_saves == 0 && !state.loading, |d| {
                     d.child(
                         div()
                             .w(px(grid_w))
