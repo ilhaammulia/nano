@@ -89,10 +89,10 @@ impl Render for NanoShell {
                 }
             }
             Some(View::Library) => self.library_view(&c, cx).into_any_element(),
-            Some(View::Settings) => settings_view(&self.settings_state, &c, cx).into_any_element(),
+            Some(View::Settings) => settings_view(&self.settings_state, self.win_w, self.text_scale, &c, cx).into_any_element(),
             Some(View::RomManager) => rom_manager_view(&self.rom_manager_state, &c, cx).into_any_element(),
-            Some(View::Emulators) => emulators_view(&self.emulators_state, self.win_w, &c, cx).into_any_element(),
-            Some(View::Saves) => saves_view(&self.saves_state, self.win_w, window.viewport_size().height.into(), &c, cx).into_any_element(),
+            Some(View::Emulators) => emulators_view(&self.emulators_state, self.win_w, self.text_scale, &c, cx).into_any_element(),
+            Some(View::Saves) => saves_view(&self.saves_state, self.win_w, self.text_scale, window.viewport_size().height.into(), &c, cx).into_any_element(),
             Some(View::CloudLogin) => cloud_login_view(&self.cloud_login_state, &c, cx).into_any_element(),
             Some(View::Discord) => crate::ui::views::discord_setup::discord_view(&self.discord_state, &c, cx).into_any_element(),
             Some(View::FileBrowser) => file_browser_view(&self.file_browser_state, &c, cx).into_any_element(),
@@ -163,7 +163,7 @@ impl Render for NanoShell {
                     Some(View::RomManager) => "ROM Manager",
                     Some(View::CloudLogin) => "Cloud Sign-In",
                     Some(View::Discord) => "Discord",
-                    Some(View::FileBrowser) => "Add Games",
+                    Some(View::FileBrowser) => "Add games",
                     _ => "",
                 },
                 self.active_tab(),
@@ -283,7 +283,6 @@ impl Render for NanoShell {
                         .flex_col()
                         .child(
                             div()
-                                .font_family("Georgia")
                                 .text_size(gpui_kit::rems(64. / 16.))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(hex(&c.accent_secondary))
@@ -330,7 +329,7 @@ impl Render for NanoShell {
             let (title, text) = match target {
                 Some(KeyboardTarget::LibrarySearch) => ("Search library", self.library_state.query.clone()),
                 Some(KeyboardTarget::RawgQuery) => (
-                    "Search Metadata",
+                    "Search game info",
                     self.rawg_picker
                         .as_ref()
                         .map(|p| p.query.clone())

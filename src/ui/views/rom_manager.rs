@@ -4,12 +4,12 @@
 //! currently highlighted game.
 
 use crate::core::models::Game;
-use crate::ui::components::buttons::{hex, row_button};
+use crate::ui::components::buttons::{chip_tab, hex, row_button};
 use crate::ui::components::steam::page;
 use crate::ui::NanoShell;
 use gpui_kit::prelude::*;
 use gpui_kit::Context;
-use gpui_kit::{div, px, AnyElement, FontWeight};
+use gpui_kit::{div, px, AnyElement};
 
 /// Which column currently holds D-pad focus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -239,9 +239,7 @@ pub fn rom_manager_view(
     let mut pills: Vec<AnyElement> = Vec::new();
     let all_active = state.platform_filter.is_none();
     pills.push(
-        filter_pill(
-            "rom-filter-all",
-            format!("All ({})", state.games.len()),
+        chip_tab("rom-filter-all", "All", Some(state.games.len()),
             all_active,
             c,
         )
@@ -258,9 +256,7 @@ pub fn rom_manager_view(
             .map_or(false, |f| f.eq_ignore_ascii_case(plat));
         let p_clone = plat.clone();
         pills.push(
-            filter_pill(
-                ("rom-filter", idx),
-                format!("{plat} ({count})"),
+            chip_tab(("rom-filter", idx), plat, Some(*count),
                 active,
                 c,
             )
@@ -276,10 +272,8 @@ pub fn rom_manager_view(
         div()
             .flex_1()
             .p_6()
-            .rounded(px(8.))
+            .rounded(px(14.))
             .bg(hex(&c.bg_surface))
-            .border_1()
-            .border_color(hex(&c.line()))
             .text_color(hex(&c.text_secondary))
             .child("No games match this filter. Use Add Games or drop ISO files onto this window.")
             .into_any_element()
@@ -300,7 +294,7 @@ pub fn rom_manager_view(
                         } else {
                             game.platform.clone()
                         };
-                        div().pb_2().child(
+                        div().pb_1().child(
                             row_button(
                                 "rom-manager",
                                 i,
@@ -326,11 +320,11 @@ pub fn rom_manager_view(
     };
 
     let action_labels = [
-        ("Add Games", "pick one or many ISO files"),
-        ("Add Folder", "scan a whole folder"),
+        ("Add games", "pick one or many ISO files"),
+        ("Add folder", "scan a whole folder"),
         ("Import", "from data/import"),
         ("Export", target_title.as_str()),
-        ("Fix Match", "re-match all games"),
+        ("Fix match", "re-match all games"),
         ("Back", "return to library"),
     ];
     let actions: Vec<_> = action_labels
@@ -360,11 +354,11 @@ pub fn rom_manager_view(
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .gap_8()
+                    .gap_6()
                     .child(list)
                     .child(
                         div()
-                            .w(px(380.))
+                            .w(px(320.))
                             .flex_none()
                             .flex()
                             .flex_col()
@@ -375,25 +369,4 @@ pub fn rom_manager_view(
         c,
         cx,
     )
-}
-
-fn filter_pill(
-    id: impl Into<gpui_kit::ElementId>,
-    label: String,
-    active: bool,
-    c: &crate::ui::theme::SemanticColorTokens,
-) -> gpui_kit::Stateful<gpui_kit::Div> {
-    div()
-        .id(id)
-        .px_4()
-        .py_1()
-        .rounded(px(999.))
-        .cursor_pointer()
-        .bg(hex(&if active { c.accent_primary.clone() } else { c.bg_surface.clone() }))
-        .border_1()
-        .border_color(hex(&if active { c.accent_primary.clone() } else { c.line() }))
-        .text_sm()
-        .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
-        .text_color(hex(&if active { c.bg_base.clone() } else { c.text_secondary.clone() }))
-        .child(label)
 }

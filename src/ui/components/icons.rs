@@ -30,6 +30,12 @@ pub enum Icon {
     News,
     /// Arrow leaving a rounded square (open external link).
     ExternalLink,
+    Calendar,
+    Palette,
+    Info,
+    Trophy,
+    Chat,
+    Folder,
 }
 
 fn path(icon: Icon) -> &'static str {
@@ -52,6 +58,12 @@ fn path(icon: Icon) -> &'static str {
         Icon::Disc => r#"<g fill="none" stroke="C" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></g>"#,
         Icon::News => r#"<g fill="none" stroke="C" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h11A1.5 1.5 0 0 1 18 5.5V19a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 19z"/><path d="M18 8.5h1.5A1.5 1.5 0 0 1 21 10v8a2.5 2.5 0 0 1-2.5 2.5H16"/><path d="M7.5 8.5h7M7.5 12h7M7.5 15.5h4.5"/></g>"#,
         Icon::ExternalLink => r#"<g fill="none" stroke="C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"/><path d="M10 14L20 4"/><path d="M19 13v5.5a1.5 1.5 0 0 1-1.5 1.5h-12A1.5 1.5 0 0 1 4 18.5v-12A1.5 1.5 0 0 1 5.5 5H11"/></g>"#,
+        Icon::Calendar => r#"<g fill="none" stroke="C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></g>"#,
+        Icon::Palette => r#"<g fill="none" stroke="C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18c1.4 0 2-.9 2-1.9 0-1.3-1-1.6-1-2.8 0-1 .8-1.8 1.9-1.8H17a4 4 0 0 0 4-4C21 6.3 17 3 12 3z"/><circle cx="7.8" cy="11.5" r=".7" fill="C"/><circle cx="10.5" cy="7.5" r=".7" fill="C"/><circle cx="15.2" cy="7.8" r=".7" fill="C"/></g>"#,
+        Icon::Info => r#"<g fill="none" stroke="C" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.6v.1"/></g>"#,
+        Icon::Trophy => r#"<g fill="none" stroke="C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 4h9v6a4.5 4.5 0 0 1-9 0z"/><path d="M7.5 5.5H4V7a3.5 3.5 0 0 0 3.5 3.5M16.5 5.5H20V7a3.5 3.5 0 0 1-3.5 3.5M12 14.5V20M8.5 20h7"/></g>"#,
+        Icon::Chat => r#"<path d="M6.5 4.5h11A3 3 0 0 1 20.5 7.5v6a3 3 0 0 1-3 3H12l-4.5 3.5v-3.5h-1a3 3 0 0 1-3-3v-6a3 3 0 0 1 3-3z" fill="none" stroke="C" stroke-width="2" stroke-linejoin="round"/>"#,
+        Icon::Folder => r#"<path d="M3.5 7A2.5 2.5 0 0 1 6 4.5h3.5l2.5 3h6A2.5 2.5 0 0 1 20.5 10v7a2.5 2.5 0 0 1-2.5 2.5H6A2.5 2.5 0 0 1 3.5 17z" fill="none" stroke="C" stroke-width="2" stroke-linejoin="round"/>"#,
     }
 }
 

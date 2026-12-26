@@ -22,9 +22,9 @@ pub fn alpha(color: &str, a: &str) -> String {
     format!("{}{}", &color[..color.len().min(7)], a)
 }
 
-/// Solid accent fill with a faint light border (the main call to action).
+/// Solid accent fill (the main call to action).
 fn solid(id: impl Into<gpui_kit::ElementId>, c: &Colors) -> Stateful<Div> {
-    let hover = crate::ui::mix(&c.accent_primary, "#FFFFFF", 0.12);
+    let hover = crate::ui::mix(&c.accent_primary, &c.text_primary, 0.12);
     let fg = c.on_fill(&c.accent_primary);
     div()
         .id(id)
@@ -33,8 +33,6 @@ fn solid(id: impl Into<gpui_kit::ElementId>, c: &Colors) -> Stateful<Div> {
         .justify_center()
         .rounded(px(10.))
         .bg(hex(&c.accent_primary))
-        .border_1()
-        .border_color(hex(&alpha(&c.text_primary, "26")))
         .text_color(hex(&fg))
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
@@ -50,18 +48,18 @@ pub fn primary_button(
 ) -> Stateful<Div> {
     let fg = c.on_fill(&c.accent_primary);
     solid(id, c)
-        .h(px(48.))
-        .px_6()
+        .h(px(44.))
+        .px_5()
         .child(
             div()
-                .text_size(gpui_kit::rems(20. / 16.))
-                .font_weight(FontWeight::MEDIUM)
+                .text_size(gpui_kit::rems(16. / 16.))
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(hex(&fg))
                 .child(label.into()),
         )
 }
 
-/// Outlined secondary button; `selected` fills it with the accent.
+/// Quiet secondary button on a soft fill; `selected` fills it with the accent.
 pub fn pill_button(
     id: impl Into<gpui_kit::ElementId>,
     label: impl Into<SharedString>,
@@ -69,22 +67,14 @@ pub fn pill_button(
     c: &Colors,
     _cx: &App,
 ) -> Stateful<Div> {
+    let label = div()
+        .text_size(gpui_kit::rems(15. / 16.))
+        .font_weight(FontWeight::MEDIUM)
+        .child(label.into());
     if selected {
-        let fg = c.on_fill(&c.accent_primary);
-        return solid(id, c)
-            .h(px(40.))
-            .px_4()
-            .child(
-                div()
-                    .text_size(gpui_kit::rems(18. / 16.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(hex(&fg))
-                    .child(label.into()),
-            );
+        return solid(id, c).h(px(40.)).px_4().child(label);
     }
-    let transparent = alpha(&c.bg_base, "00");
-    let hover_bg = c.bg_elevated.clone();
-    let fg = c.text_primary.clone();
+    let hover_bg = c.soft_hover();
     div()
         .id(id)
         .flex()
@@ -93,52 +83,11 @@ pub fn pill_button(
         .h(px(40.))
         .px_4()
         .rounded(px(10.))
-        .bg(hex(&transparent))
-        .border_1()
-        .border_color(hex(&c.line()))
-        .text_color(hex(&fg))
-        .font_weight(FontWeight::MEDIUM)
+        .bg(hex(&c.soft()))
+        .text_color(hex(&c.text_primary))
         .cursor_pointer()
-        .hover(move |s| s.bg(hex(&hover_bg)).text_color(hex(&fg)))
-        .child(
-            div()
-                .text_size(gpui_kit::rems(18. / 16.))
-                .font_weight(FontWeight::MEDIUM)
-                .child(label.into()),
-        )
-}
-
-/// Tab: muted text, the active tab is bright with a 2px accent underline.
-pub fn tab_button(
-    id: impl Into<gpui_kit::ElementId>,
-    label: impl Into<SharedString>,
-    active: bool,
-    c: &Colors,
-    _cx: &App,
-) -> Stateful<Div> {
-    let transparent = alpha(&c.bg_base, "00");
-    let fg = if active { &c.text_primary } else { &c.text_muted };
-    let hover_fg = c.text_primary.clone();
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .justify_center()
-        .h(px(40.))
-        .px_3()
-        .bg(hex(&transparent))
-        .border_b_2()
-        .border_color(if active { hex(&c.accent_secondary) } else { hex(&transparent) })
-        .text_color(hex(fg))
-        .font_weight(FontWeight::MEDIUM)
-        .cursor_pointer()
-        .hover(move |s| s.text_color(hex(&hover_fg)))
-        .child(
-            div()
-                .text_size(gpui_kit::rems(18. / 16.))
-                .font_weight(FontWeight::MEDIUM)
-                .child(label.into()),
-        )
+        .hover(move |s| s.bg(hex(&hover_bg)))
+        .child(label)
 }
 
 /// A themed button. `active` marks the focused or selected item.
@@ -182,7 +131,7 @@ pub fn row_button(
     _cx: &App,
 ) -> Stateful<Div> {
     let pop = if focused { crate::ui::components::motion::focus_pop(scope, index, 150) } else { 1.0 };
-    let focused_bg = crate::ui::mix(&c.bg_elevated, &c.accent_primary, 0.18 + 0.22 * (1.0 - pop));
+    let focused_bg = c.focus_fill();
     let bg = if focused { &focused_bg } else { &c.bg_surface };
     let hover_bg = if focused { focused_bg.clone() } else { c.bg_elevated.clone() };
     let fg = c.text_primary.clone();
@@ -194,15 +143,14 @@ pub fn row_button(
         .relative()
         .left(px(if focused { (1.0 - pop) * 10.0 } else { 0.0 }))
         .w_full()
-        .h(px(64.))
+        .h(px(54.))
         .px_4()
         .flex()
         .items_center()
         .rounded(px(10.))
         .bg(hex(bg))
-        .border_3()
+        .border_2()
         .border_color(if focused { hex(&c.focus_ring) } else { hex(&transparent) })
-        .when(focused, |d| d.shadow_md())
         .text_color(hex(&fg))
         .cursor_pointer()
         .hover(move |s| s.bg(hex(&hover_bg)).text_color(hex(&fg)))
@@ -219,7 +167,7 @@ pub fn row_button(
                         .min_w_0()
                         .overflow_hidden()
                         .text_ellipsis()
-                        .text_size(gpui_kit::rems(24. / 16.))
+                        .text_size(gpui_kit::rems(16. / 16.))
                         .font_weight(FontWeight::MEDIUM)
                         .child(title.into()),
                 )
@@ -228,90 +176,82 @@ pub fn row_button(
                         .min_w_0()
                         .overflow_hidden()
                         .text_ellipsis()
-                        .text_size(gpui_kit::rems(20. / 16.))
+                        .text_size(gpui_kit::rems(14. / 16.))
                         .text_color(hex(&c.text_secondary))
                         .child(SharedString::from(shown_detail)),
                 ),
         )
 }
 
-/// Lighter band behind the top bar and the Home hero (the dark shelf below uses bg_base).
-pub fn zone_top(c: &Colors) -> String {
-    crate::ui::mix(&c.bg_surface, &c.text_primary, 0.12)
-}
-
-/// Near-black strip for the bottom bar, tinted by the theme's base color.
-pub fn bar_bg(c: &Colors) -> String {
-    crate::ui::mix(&c.bg_base, "#000000", 0.55)
-}
-
-/// Pill tab with an optional count bubble, like WHAT'S NEW (3) / INSTALLED 10.
-/// `solid` fills the active tab with the text color (Library); otherwise it gets a soft
-/// elevated fill (Home).
+/// Filter tab with an optional quiet count, e.g. "Favorites 3". The active tab gets a soft fill.
 pub fn chip_tab(
     id: impl Into<gpui_kit::ElementId>,
     label: &str,
     count: Option<usize>,
     active: bool,
-    solid: bool,
     c: &Colors,
 ) -> Stateful<Div> {
-    let transparent = alpha(&c.bg_base, "00");
-    let (bg, fg) = if active && solid {
-        (hex(&c.text_primary), hex(&c.on_fill(&c.text_primary)))
-    } else if active {
-        (hex(&c.bg_elevated), hex(&c.text_primary))
-    } else {
-        (hex(&transparent), hex(&c.text_secondary))
-    };
     let hover = c.text_primary.clone();
     div()
         .id(id)
         .flex()
+        .flex_none()
         .items_center()
-        .justify_center()
-        .h(px(48.))
-        .px_5()
-        .rounded(px(24.))
-        .bg(bg)
-        .text_color(fg)
+        .gap_2()
+        .h(px(34.))
+        .px_3()
+        .rounded(px(9.))
+        .text_size(gpui_kit::rems(14. / 16.))
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .text_size(gpui_kit::rems(20. / 16.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(fg)
-                .child(SharedString::from(label.to_uppercase()))
-                .when_some(count, |d, n| {
-                    if solid {
-                        d.child(
-                            div()
-                                .text_color(if active { fg } else { hex(&c.text_muted) })
-                                .child(SharedString::from(n.to_string())),
-                        )
-                    } else {
-                        d.child(
-                            div()
-                                .min_w(px(28.))
-                                .h(px(28.))
-                                .px_2()
-                                .rounded(px(14.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .bg(hex(&c.accent_primary))
-                                .text_color(hex(&c.on_fill(&c.accent_primary)))
-                                .text_size(gpui_kit::rems(18. / 16.))
-                                .child(SharedString::from(n.to_string())),
-                        )
-                    }
-                }),
-        )
-        .when(!active, move |d| {
-            d.hover(move |s| s.text_color(hex(&hover)))
+        .when(active, |d| d.bg(hex(&c.soft_hover())).text_color(hex(&c.text_primary)))
+        .when(!active, |d| {
+            d.text_color(hex(&c.text_secondary)).hover(move |s| s.text_color(hex(&hover)))
         })
+        .child(SharedString::from(label.to_string()))
+        .when_some(count, |d, n| {
+            let tone = if active { &c.text_secondary } else { &c.text_muted };
+            d.child(div().text_color(hex(tone)).child(SharedString::from(n.to_string())))
+        })
+}
+
+/// Square button holding one icon.
+pub fn icon_button(
+    id: impl Into<gpui_kit::ElementId>,
+    glyph: crate::ui::components::icons::Icon,
+    tint: &str,
+    c: &Colors,
+) -> Stateful<Div> {
+    let hover = c.soft_hover();
+    div()
+        .id(id)
+        .size(px(44.))
+        .flex_none()
+        .rounded(px(10.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(hex(&c.soft()))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hex(&hover)))
+        .child(crate::ui::components::icons::icon(glyph, 19., tint))
+}
+
+/// Round on/off switch: accent track when on, quiet track when off.
+pub fn toggle(on: bool, c: &Colors) -> Div {
+    let (track, knob) = if on {
+        (c.accent_primary.clone(), "#FFFFFF".to_string())
+    } else {
+        (crate::ui::mix(&c.bg_surface, &c.text_primary, 0.20), c.text_secondary.clone())
+    };
+    div()
+        .w(px(42.))
+        .h(px(24.))
+        .p(px(3.))
+        .flex_none()
+        .rounded(px(12.))
+        .bg(hex(&track))
+        .flex()
+        .when(on, |d| d.justify_end())
+        .child(div().size(px(18.)).rounded(px(9.)).bg(hex(&knob)))
 }

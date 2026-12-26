@@ -88,15 +88,15 @@ pub fn toast_inner<Id: Into<gpui_kit::ElementId>>(
 ) -> Stateful<Div> {
     let accent = match kind {
         NotificationKind::Info => c.accent_secondary.as_str(),
-        NotificationKind::Success => c.accent_primary.as_str(),
-        NotificationKind::Warning => "#E5A93C",
-        NotificationKind::Error => "#E81123",
+        NotificationKind::Success => c.status_success.as_str(),
+        NotificationKind::Warning => c.status_warning.as_str(),
+        NotificationKind::Error => c.status_danger.as_str(),
     };
     let badge = match kind {
-        NotificationKind::Info => "INFO",
-        NotificationKind::Success => "OK",
-        NotificationKind::Warning => "WARN",
-        NotificationKind::Error => "ERR",
+        NotificationKind::Info => "Info",
+        NotificationKind::Success => "Done",
+        NotificationKind::Warning => "Note",
+        NotificationKind::Error => "Error",
     };
     let message = body.filter(|b| !b.is_empty()).unwrap_or(title).to_string();
     let heading = if body.is_some_and(|b| !b.is_empty()) {
@@ -110,10 +110,8 @@ pub fn toast_inner<Id: Into<gpui_kit::ElementId>>(
         .w(px(400.))
         .px_4()
         .py_3()
-        .rounded(px(8.))
-        .border_1()
-        .border_color(hex(&alpha(accent, "66")))
-        .bg(hex(&crate::ui::mix(&c.bg_base, "#1a1f2e", 0.72)))
+        .rounded(px(14.))
+        .bg(hex(&c.bg_elevated))
         .shadow_lg()
         .cursor_pointer()
         .flex()
@@ -124,7 +122,7 @@ pub fn toast_inner<Id: Into<gpui_kit::ElementId>>(
                 .flex_none()
                 .px_2()
                 .py_0p5()
-                .rounded(px(10.))
+                .rounded(px(7.))
                 .bg(hex(&alpha(accent, "26")))
                 .text_color(hex(accent))
                 .text_size(gpui_kit::rems(12. / 16.))

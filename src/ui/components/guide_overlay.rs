@@ -84,15 +84,13 @@ pub fn guide_overlay(ty: ControllerType, c: &Colors) -> impl IntoElement {
                 .w(px(560.))
                 .max_w_full()
                 .p_6()
-                .rounded(px(12.))
-                .bg(hex(&c.bg_elevated))
-                .border_2()
-                .border_color(hex(&c.line()))
+                .rounded(px(16.))
+                .bg(hex(&c.bg_surface))
                 .child(
                     div()
                         .text_color(hex(&c.text_primary))
                         .font_weight(FontWeight::BOLD)
-                        .text_size(gpui_kit::rems(28. / 16.))
+                        .text_size(gpui_kit::rems(20. / 16.))
                         .mb_4()
                         .child(SharedString::from("Controller guide")),
                 )

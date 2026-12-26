@@ -26,6 +26,7 @@ pub struct QuickMenuItem {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuickAction {
     ThemeNanoDark,
+    ThemeEmber,
     ThemeDracula,
     ThemeCatppuccin,
     ThemeNord,
@@ -84,13 +85,14 @@ impl QuickMenuState {
     pub fn new(config: &NanoConfig) -> Self {
         let items = vec![
             item("Nano Dark", "Theme", "Appearance", QuickAction::ThemeNanoDark),
+            item("Ember", "Theme", "Appearance", QuickAction::ThemeEmber),
             item("Dracula", "Theme", "Appearance", QuickAction::ThemeDracula),
             item("Catppuccin Mocha", "Theme", "Appearance", QuickAction::ThemeCatppuccin),
             item("Nord", "Theme", "Appearance", QuickAction::ThemeNord),
             item("Tokyo Night", "Theme", "Appearance", QuickAction::ThemeTokyoNight),
             item("Gruvbox Dark", "Theme", "Appearance", QuickAction::ThemeGruvbox),
             item(
-                if config.ui_sounds { "UI sounds: On" } else { "UI sounds: Off" },
+                "UI sounds",
                 "Chimes for navigation and actions",
                 "System",
                 QuickAction::ToggleSounds,
@@ -168,23 +170,22 @@ fn menu_row(
     c: &SemanticColorTokens,
 ) -> Stateful<Div> {
     let hover_bg = crate::ui::mix(&c.bg_elevated, &c.text_primary, 0.06);
-    let focused_bg = crate::ui::mix(&c.bg_elevated, &c.accent_primary, 0.20 + 0.22 * (1.0 - pop));
+    let focused_bg = c.focus_fill();
     div()
         .id(id)
         .relative()
         .left(px(if focused { (1.0 - pop) * 12.0 } else { 0.0 }))
         .w_full()
-        .h(px(54.))
+        .h(px(48.))
         .flex_none()
         .flex()
         .items_center()
         .gap_4()
         .px_4()
         .rounded(px(10.))
-        .bg(if focused { hex(&focused_bg) } else { hex(&c.bg_surface) })
-        .border_3()
+        .bg(if focused { hex(&focused_bg) } else { hex(&alpha(&c.bg_surface, "00")) })
+        .border_2()
         .border_color(if focused { hex(&c.focus_ring) } else { hex(&alpha(&c.bg_base, "00")) })
-        .when(focused, |d| d.shadow_md())
         .text_color(hex(&c.text_primary))
         .cursor_pointer()
         .when(!focused, move |d| d.hover(move |s| s.bg(hex(&hover_bg))))
@@ -195,7 +196,7 @@ fn menu_row(
                 .min_w_0()
                 .overflow_hidden()
                 .text_ellipsis()
-                .text_size(gpui_kit::rems(24. / 16.))
+                .text_size(gpui_kit::rems(16. / 16.))
                 .font_weight(FontWeight::MEDIUM)
                 .child(label),
         )
@@ -205,10 +206,14 @@ fn menu_row(
                     .flex_none()
                     .px_3()
                     .py_1()
-                    .rounded(px(3.))
-                    .bg(hex(&c.accent_primary))
-                    .text_color(hex(&c.on_fill(&c.accent_primary)))
-                    .text_size(gpui_kit::rems(14. / 16.))
+                    .rounded(px(8.))
+                    .bg(hex(&if detail == "Off" {
+                        c.soft_hover()
+                    } else {
+                        crate::ui::components::buttons::alpha(&c.accent_secondary, "2e")
+                    }))
+                    .text_color(hex(if detail == "Off" { &c.text_secondary } else { &c.accent_secondary }))
+                    .text_size(gpui_kit::rems(13. / 16.))
                     .font_weight(FontWeight::BOLD)
                     .child(detail.clone()),
             )
@@ -220,14 +225,14 @@ fn menu_row(
                     .max_w(px(210.))
                     .overflow_hidden()
                     .text_ellipsis()
-                    .text_size(gpui_kit::rems(18. / 16.))
-                    .text_color(hex(&c.text_secondary))
+                    .text_size(gpui_kit::rems(14. / 16.))
+                    .text_color(hex(&c.text_muted))
                     .child(detail),
             )
         })
 }
 
-/// Section heading: a short accent tick, then the group name in small capitals.
+/// Section heading: the group name, small and quiet.
 fn section_heading(title: &str, first: bool, c: &SemanticColorTokens) -> Div {
     div()
         .flex()
@@ -236,13 +241,12 @@ fn section_heading(title: &str, first: bool, c: &SemanticColorTokens) -> Div {
         .pl_1()
         .when(!first, |d| d.pt_5())
         .pb_2()
-        .child(div().w(px(4.)).h(px(16.)).rounded(px(2.)).bg(hex(&c.accent_primary)))
         .child(
             div()
                 .text_size(gpui_kit::rems(14. / 16.))
                 .font_weight(FontWeight::BOLD)
                 .text_color(hex(&c.text_secondary))
-                .child(SharedString::from(title.to_uppercase())),
+                .child(SharedString::from(title.to_string())),
         )
 }
 
@@ -255,7 +259,7 @@ pub fn quick_menu_view(
     scale: f32,
     cx: &mut Context<NanoShell>,
 ) -> impl IntoElement {
-    let panel_w = (560. * scale).clamp(460., 620.);
+    let panel_w = (460. * scale).clamp(420., 600.);
 
     // Build rows, inserting a heading whenever the section changes, and track the
     // real child index of the focused row so D-pad scrolling reaches the very bottom.
@@ -270,7 +274,7 @@ pub fn quick_menu_view(
             first_row_in_section = true;
         }
         if !first_row_in_section {
-            children.push(div().flex_none().h(px(10.)).into_any_element());
+            children.push(div().flex_none().h(px(4.)).into_any_element());
         }
         first_row_in_section = false;
 
@@ -292,7 +296,7 @@ pub fn quick_menu_view(
                 menu_row(
                     ("qm", i),
                     item.label.clone().into(),
-                    if active_theme { "ACTIVE".into() } else { "Theme".into() },
+                    if active_theme { "Active".into() } else { "Theme".into() },
                     focused,
                     pop,
                     colors,
@@ -303,10 +307,10 @@ pub fn quick_menu_view(
                 .into_any_element(),
             );
         } else {
-            let on = item.label.ends_with("On");
+            let on = state.config.ui_sounds;
             let badge = item.action == QuickAction::ToggleSounds;
             let detail = if item.action == QuickAction::ToggleSounds {
-                if on { "ON".into() } else { "OFF".into() }
+                if on { "On".into() } else { "Off".into() }
             } else {
                 item.subtitle.clone().into()
             };
@@ -337,29 +341,12 @@ pub fn quick_menu_view(
         .px_8()
         .pt_7()
         .pb_5()
-        .bg(hex(&crate::ui::mix(&c.bg_elevated, &c.bg_surface, 0.55)))
-        .border_b_1()
-        .border_color(hex(&c.line()))
-        .flex()
+                .flex()
         .flex_col()
         .gap_2()
         .child(
             div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(div().w(px(4.)).h(px(18.)).rounded(px(2.)).bg(hex(&c.accent_primary)))
-                .child(
-                    div()
-                        .text_size(gpui_kit::rems(14. / 16.))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(hex(&c.accent_primary))
-                        .child("NANO MENU"),
-                ),
-        )
-        .child(
-            div()
-                .text_size(gpui_kit::rems(36. / 16.))
+                .text_size(gpui_kit::rems(26. / 16.))
                 .font_weight(FontWeight::BOLD)
                 .text_color(hex(&c.text_primary))
                 .child("Quick Access"),
@@ -370,7 +357,7 @@ pub fn quick_menu_view(
                 .items_center()
                 .gap_2()
                 .pt_1()
-                .text_size(gpui_kit::rems(18. / 16.))
+                .text_size(gpui_kit::rems(14. / 16.))
                 .text_color(hex(&c.text_secondary))
                 .child(crate::ui::components::icons::icon(
                     crate::ui::components::icons::Icon::Cloud,
@@ -402,9 +389,7 @@ pub fn quick_menu_view(
                 .h_full()
                 .relative()
                 .left(px(slide))
-                .bg(hex(&c.bg_elevated))
-                .border_l_1()
-                .border_color(hex(&c.line()))
+                .bg(hex(&c.bg_surface))
                 .shadow_2xl()
                 .flex()
                 .flex_col()
@@ -415,9 +400,6 @@ pub fn quick_menu_view(
                         .flex_none()
                         .px_8()
                         .py_4()
-                        .border_t_1()
-                        .border_color(hex(&c.line()))
-                        .bg(hex(&c.bg_base))
                         .flex()
                         .flex_col()
                         .gap_3()

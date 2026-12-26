@@ -1,49 +1,29 @@
-//! Bottom bar, console style: a soft Menu pill and Library shortcut on the left, controller
+//! Bottom bar, console style: a quiet Menu button and Library shortcut on the left, controller
 //! hints on the right. It is transparent (no band, no border), floating over the backdrop.
 //! Hints are passed in per-screen so they always match the current view. Everything the old
 //! button row offered (add games, emulators, ROM manager, settings) lives in the Quick Menu.
 
-use crate::ui::components::buttons::{alpha, hex};
+use crate::ui::components::buttons::hex;
+use crate::ui::components::steam::key_cap;
 use crate::ui::NanoShell;
 use gpui_kit::prelude::*;
-use gpui_kit::{div, px, Context, FontWeight, SharedString};
+use gpui_kit::{div, px, Context, FontWeight};
 
-fn pill_shell(id: gpui_kit::ElementId, c: &crate::ui::theme::SemanticColorTokens) -> gpui_kit::Stateful<gpui_kit::Div> {
-    let hover_bg = crate::ui::mix(&c.bg_elevated, &c.text_primary, 0.10);
-    let hover_border = c.accent_secondary.clone();
+fn quiet_button(id: &'static str, c: &crate::ui::theme::SemanticColorTokens) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let hover = c.soft();
     div()
         .id(id)
-        .h(px(40.))
-        .pl_2()
-        .pr_4()
-        .rounded(px(20.))
+        .h(px(36.))
+        .px_2()
+        .rounded(px(10.))
         .flex()
         .items_center()
         .gap_2()
         .cursor_pointer()
-        .bg(hex(&alpha(&c.bg_elevated, "d9")))
-        .border_1()
-        .border_color(hex(&alpha(&c.line(), "cc")))
-        .text_color(hex(&c.text_primary))
-        .text_size(gpui_kit::rems(15. / 16.))
-        .font_weight(FontWeight::BOLD)
-        .hover(move |s| s.bg(hex(&hover_bg)).border_color(hex(&hover_border)))
-}
-
-fn key_cap(glyph: &str, c: &crate::ui::theme::SemanticColorTokens) -> gpui_kit::Div {
-    div()
-        .min_w(px(26.))
-        .h(px(26.))
-        .px_1p5()
-        .rounded(px(13.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(hex(&c.text_primary))
-        .text_color(hex(&c.on_fill(&c.text_primary)))
+        .text_color(hex(&c.text_secondary))
         .text_size(gpui_kit::rems(13. / 16.))
-        .font_weight(FontWeight::BOLD)
-        .child(SharedString::from(glyph.to_string()))
+        .font_weight(FontWeight::MEDIUM)
+        .hover(move |s| s.bg(hex(&hover)))
 }
 
 pub fn action_bar(
@@ -53,9 +33,9 @@ pub fn action_bar(
     c: &crate::ui::theme::SemanticColorTokens,
     cx: &mut Context<NanoShell>,
 ) -> impl IntoElement {
-    let menu = pill_shell("act-menu".into(), c)
+    let menu = quiet_button("act-menu", c)
         .child(key_cap("≡", c))
-        .child("MENU")
+        .child("Menu")
         .on_click(cx.listener(|this, _, _, cx| {
             this.open_quick_menu(cx);
             cx.notify();
@@ -64,20 +44,20 @@ pub fn action_bar(
         cx.global::<crate::input::gamepad::Gamepad>().state(),
     );
     let lib_glyph = crate::ui::components::glyphs::hint_key_glyph("X", pad_type);
-    let library = pill_shell("act-library".into(), c)
+    let library = quiet_button("act-library", c)
         .child(key_cap(&lib_glyph, c))
-        .child("LIBRARY")
+        .child("Library")
         .on_click(cx.listener(|this, _, _, cx| {
             this.open_library(cx);
         }));
-    let mut left = div().flex().items_center().gap_3().px_5().child(menu);
+    let mut left = div().flex().items_center().gap_1().px_4().child(menu);
     if show_library {
         left = left.child(library);
     }
     div()
         .id("action-bar")
         .w_full()
-        .h(px(58.))
+        .h(px(48.))
         .px_2()
         .flex()
         .items_center()

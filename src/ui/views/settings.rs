@@ -25,7 +25,7 @@ impl SettingsCategory {
             SettingsCategory::Appearance => "Appearance",
             SettingsCategory::Controllers => "Controllers",
             SettingsCategory::Emulators => "Emulators",
-            SettingsCategory::Cloud => "Cloud Saves",
+            SettingsCategory::Cloud => "Cloud saves",
             SettingsCategory::Discord => "Discord",
             SettingsCategory::RetroAchievements => "RetroAchievements",
             SettingsCategory::Library => "Library",
@@ -104,6 +104,30 @@ pub enum SettingsAction {
     OpenDiscord,
 }
 
+/// One plain sentence under an option's name. Empty when the name says it all.
+pub fn option_hint(label: &str) -> &'static str {
+    match label {
+        "Theme" => "Colours for the whole app",
+        "UI sounds" => "Short sounds when you move and select",
+        "Reduce motion" => "Turn off slides, fades and pulsing",
+        "Large text" => "Make all text 25% bigger",
+        "Home news" => "Gaming headlines under your games",
+        "News region" => "Which news sites the headlines come from",
+        "Vibration" => "Rumble feedback on your controller",
+        "Button mapping" => "How controller buttons are laid out",
+        "Rich presence" => "Show the game you are playing on Discord",
+        "Custom application" => "Use your own Discord application name",
+        "RetroAchievements" => "Show your progress on each game",
+        "RA username" => "Your RetroAchievements account name",
+        "RA API key" => "Found in your RetroAchievements settings",
+        "Auto-scan on start" => "Fill in missing game info when Nano opens",
+        "Download covers" => "Save cover pictures for your games",
+        "Server address" => "Where your Nano server runs",
+        "Check for updates" => "Get the newest version of Nano",
+        _ => "",
+    }
+}
+
 /// Show a secret as "Not set" or dots plus its last 4 characters.
 pub fn mask_key(key: &str) -> String {
     let key = key.trim();
@@ -147,14 +171,7 @@ pub struct SettingsState {
 
 impl SettingsState {
     pub fn new(config: &NanoConfig) -> Self {
-        let theme_names = vec![
-            "Nano Dark".into(),
-            "Dracula".into(),
-            "Catppuccin Mocha".into(),
-            "Nord".into(),
-            "Tokyo Night".into(),
-            "Gruvbox Dark".into(),
-        ];
+        let theme_names = crate::ui::THEMES.iter().map(|n| n.to_string()).collect();
         let current_theme = config.theme.clone();
 
         Self {

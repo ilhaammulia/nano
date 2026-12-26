@@ -56,7 +56,8 @@ pub fn discord_view(
         cx,
     )
     .flex_none()
-    .on_click(cx.listener(|this, _, _, cx| {
+    .when(state.focused != 0, |d| d.bg(hex(&c.soft())))
+        .on_click(cx.listener(|this, _, _, cx| {
         this.discord_state_focus(0);
         this.discord_toggle();
         cx.notify();
@@ -72,9 +73,9 @@ pub fn discord_view(
         .px_4()
         .py_2()
         .rounded(px(10.))
-        .bg(hex(&if id_focused { c.bg_elevated.clone() } else { c.bg_surface.clone() }))
-        .border_color(hex(&if id_focused { c.focus_ring.clone() } else { c.line() }))
-        .border_3()
+        .bg(hex(&c.bg_base))
+        .border_color(hex(&if id_focused { c.focus_ring.clone() } else { c.bg_base.clone() }))
+        .border_2()
         .cursor_pointer()
         .on_click(cx.listener(|this, _, _, cx| this.discord_open_keyboard(cx)))
         .child(div().text_sm().text_color(hex(&c.text_muted)).child("Custom Application ID (optional)"))
@@ -89,9 +90,11 @@ pub fn discord_view(
 
     let save = row_button("discord", 2, "discord-save", "Save", "", state.focused == 2, c, cx)
         .flex_none()
+        .when(state.focused != 2, |d| d.bg(hex(&c.soft())))
         .on_click(cx.listener(|this, _, _, cx| this.discord_save_click(cx)));
     let back = row_button("discord", 3, "discord-back", "Back", "", state.focused == 3, c, cx)
         .flex_none()
+        .when(state.focused != 3, |d| d.bg(hex(&c.soft())))
         .on_click(cx.listener(|this, _, _, cx| {
             this.discord_back();
             cx.notify();
@@ -120,10 +123,8 @@ pub fn discord_view(
                     .max_h_full()
                     .overflow_y_scroll()
                     .p_5()
-                    .rounded(px(12.))
+                    .rounded(px(16.))
                     .bg(hex(&c.bg_surface))
-                    .border_2()
-                    .border_color(hex(&c.line()))
                     .flex()
                     .flex_col()
                     .gap_3()
@@ -133,7 +134,7 @@ pub fn discord_view(
                             .text_size(gpui_kit::rems(20. / 16.))
                             .font_weight(gpui_kit::FontWeight::BOLD)
                             .text_color(hex(&c.text_primary))
-                            .child("Discord Rich Presence"),
+                            .child("Show your game on Discord"),
                     )
                     .child(
                         div()

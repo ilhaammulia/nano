@@ -61,10 +61,11 @@ use std::time::Duration;
 use theme::{NanoTheme, ThemeEngine};
 
 /// Library ribbons switched with LB / RB.
-pub(crate) const RIBBONS: [&str; 3] = ["All Games", "Recently Played", "Favorites"];
+pub(crate) const RIBBONS: [&str; 3] = ["All games", "Recently played", "Favorites"];
 /// Built-in theme names, in the same order as `ThemeEngine`.
-pub(crate) const THEMES: [&str; 6] = [
+pub(crate) const THEMES: [&str; 7] = [
     "Nano Dark",
+    "Ember",
     "Dracula",
     "Catppuccin Mocha",
     "Nord",
@@ -290,14 +291,6 @@ pub struct NanoShell {
     hero_pending_since: Option<u128>,
     /// When the hero cross-fade started (anim ms), or None when idle.
     hero_fade_start: Option<u128>,
-    /// Currently displayed Library background art (debounced to prevent flickering).
-    library_art: Option<std::path::PathBuf>,
-    /// Game ID corresponding to `library_art`.
-    library_art_game_id: Option<String>,
-    /// Target game ID waiting for the Library backdrop debounce window.
-    library_pending_game_id: Option<String>,
-    /// When Library focus last changed, awaiting the backdrop debounce window.
-    library_pending_since: Option<u128>,
     /// Gaming RSS headlines fetched once at startup for the home screen.
     news_items: Vec<shell_news::NewsItem>,
     /// Slot populated by the one-shot startup RSS fetch thread.

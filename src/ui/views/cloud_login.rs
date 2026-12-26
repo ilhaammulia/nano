@@ -108,9 +108,9 @@ pub fn cloud_login_view(
                 .px_4()
                 .py_3()
                 .rounded(px(10.))
-                .bg(hex(&if focused { c.bg_elevated.clone() } else { c.bg_surface.clone() }))
-                .border_color(hex(&if focused { c.focus_ring.clone() } else { c.line() }))
-                .border_3()
+                .bg(hex(&c.bg_base))
+                .border_color(hex(&if focused { c.focus_ring.clone() } else { c.bg_base.clone() }))
+                .border_2()
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.cloud_login_state.focused = i;
@@ -145,7 +145,7 @@ pub fn cloud_login_view(
                         )
                         .child(
                             div()
-                                .text_size(gpui_kit::rems(18. / 16.))
+                                .text_size(gpui_kit::rems(16. / 16.))
                                 .text_color(hex(&if is_placeholder { c.text_muted.clone() } else { c.text_primary.clone() }))
                                 .child(shown),
                         ),
@@ -158,9 +158,7 @@ pub fn cloud_login_view(
                             .px_3()
                             .py_1()
                             .rounded(px(10.))
-                            .bg(hex(&c.bg_surface))
-                            .border_1()
-                            .border_color(hex(&c.line()))
+                            .bg(hex(&c.soft_hover()))
                             .text_xs()
                             .text_color(hex(&c.text_secondary))
                             .cursor_pointer()
@@ -190,11 +188,13 @@ pub fn cloud_login_view(
         c,
         cx,
     )
-    .on_click(cx.listener(|this, _, _, cx| {
+    .when(state.focused != 3, |d| d.bg(hex(&c.soft())))
+        .on_click(cx.listener(|this, _, _, cx| {
         this.cloud_login_state.focused = 3;
         this.submit_cloud_login(cx);
     }));
     let back = row_button("cloud-login", 4, "login-back", "Back", "", state.focused == 4, c, cx)
+        .when(state.focused != 4, |d| d.bg(hex(&c.soft())))
         .on_click(cx.listener(|this, _, _, cx| {
             this.go_back(cx);
         }));
@@ -205,17 +205,15 @@ pub fn cloud_login_view(
         let is_err = state.status.to_ascii_lowercase().contains("fail")
             || state.status.to_ascii_lowercase().contains("error")
             || state.status.to_ascii_lowercase().contains("fill in");
-        let border = if is_err { "#E81123" } else { c.accent_secondary.as_str() };
-        let fg = if is_err { "#FF8A94" } else { c.text_primary.as_str() };
+        let border = if is_err { c.status_danger.as_str() } else { c.accent_secondary.as_str() };
+        let fg = if is_err { c.status_danger.as_str() } else { c.text_primary.as_str() };
         Some(
             div()
                 .w_full()
                 .px_3()
                 .py_2()
                 .rounded(px(10.))
-                .bg(hex(&c.bg_elevated))
-                .border_1()
-                .border_color(hex(border))
+                .bg(hex(&crate::ui::components::buttons::alpha(border, "1f")))
                 .text_sm()
                 .text_color(hex(fg))
                 .child(state.status.clone()),
@@ -236,10 +234,8 @@ pub fn cloud_login_view(
                     .w_full()
                     .max_w(px(580.))
                     .p_6()
-                    .rounded(px(12.))
+                    .rounded(px(16.))
                     .bg(hex(&c.bg_surface))
-                    .border_2()
-                    .border_color(hex(&c.line()))
                     .flex()
                     .flex_col()
                     .gap_3()
@@ -254,14 +250,14 @@ pub fn cloud_login_view(
                                     .text_size(gpui_kit::rems(20. / 16.))
                                     .font_weight(gpui_kit::FontWeight::BOLD)
                                     .text_color(hex(&c.text_primary))
-                                    .child("Sign in to Nano Server"),
+                                    .child("Sign in to your Nano server"),
                             )
                             .when(state.busy, |d| {
                                 d.child(
                                     div()
                                         .px_3()
                                         .py_1()
-                                        .rounded(px(999.))
+                                        .rounded(px(8.))
                                         .bg(hex(&c.bg_elevated))
                                         .text_xs()
                                         .text_color(hex(&c.text_secondary))

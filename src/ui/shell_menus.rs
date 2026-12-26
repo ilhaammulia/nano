@@ -52,12 +52,12 @@ impl NanoShell {
             .as_ref()
             .map(|g| {
                 if g.is_favorite {
-                    "Remove from Favorites"
+                    "Remove from favorites"
                 } else {
-                    "Add to Favorites"
+                    "Add to favorites"
                 }
             })
-            .unwrap_or("Add to Favorites");
+            .unwrap_or("Add to favorites");
         let labels: [&str; 5] = [
             "Update info & cover",
             "Choose metadata",
@@ -76,8 +76,6 @@ impl NanoShell {
             .p_2()
             .rounded(px(12.))
             .bg(hex(&c.bg_elevated))
-            .border_1()
-            .border_color(hex(&c.line()))
             .shadow_lg()
             .flex()
             .flex_col()
@@ -95,20 +93,19 @@ impl NanoShell {
 
         for (idx, label) in labels.iter().enumerate() {
             let active = idx == focus;
-            let hover_bg = c.accent_primary.clone();
-            let hover_fg = c.on_fill(&c.accent_primary);
-            let active_fg = hover_fg.clone();
+            let hover_bg = c.soft_hover();
+            let active_bg = crate::ui::components::buttons::alpha(&c.accent_secondary, "2e");
             let mut el = div()
                 .id(("hub-ctx-item", idx))
                 .px_4()
                 .py_2()
                 .rounded(px(10.))
                 .cursor_pointer()
-                .hover(move |s| s.bg(hex(&hover_bg)).text_color(hex(&hover_fg)));
+                .hover(move |s| s.bg(hex(&hover_bg)));
             if active {
                 el = el
-                    .bg(hex(&c.accent_primary))
-                    .text_color(hex(&active_fg))
+                    .bg(hex(&active_bg))
+                    .text_color(hex(&c.accent_secondary))
                     .font_weight(FontWeight::SEMIBOLD);
             } else {
                 el = el.text_color(hex(&c.text_primary));
@@ -159,20 +156,19 @@ impl NanoShell {
         let focus = self.context_menu_focus;
         let item = |idx: usize, id: &'static str, label: &'static str| {
             let active = idx == focus;
-            let hover_bg = c.accent_primary.clone();
-            let hover_fg = c.on_fill(&c.accent_primary);
-            let active_fg = hover_fg.clone();
+            let hover_bg = c.soft_hover();
+            let active_bg = crate::ui::components::buttons::alpha(&c.accent_secondary, "2e");
             let mut el = div()
                 .id(id)
                 .px_4()
                 .py_2()
                 .rounded(px(10.))
                 .cursor_pointer()
-                .hover(move |s| s.bg(hex(&hover_bg)).text_color(hex(&hover_fg)));
+                .hover(move |s| s.bg(hex(&hover_bg)));
             if active {
                 el = el
-                    .bg(hex(&c.accent_primary))
-                    .text_color(hex(&active_fg))
+                    .bg(hex(&active_bg))
+                    .text_color(hex(&c.accent_secondary))
                     .font_weight(FontWeight::SEMIBOLD);
             } else {
                 el = el.text_color(hex(&c.text_primary));
@@ -185,12 +181,12 @@ impl NanoShell {
             .get(index)
             .map(|g| {
                 if g.is_favorite {
-                    "Remove from Favorites"
+                    "Remove from favorites"
                 } else {
-                    "Add to Favorites"
+                    "Add to favorites"
                 }
             })
-            .unwrap_or("Add to Favorites");
+            .unwrap_or("Add to favorites");
         div()
             .absolute()
             .top_0()

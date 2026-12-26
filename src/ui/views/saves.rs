@@ -104,10 +104,7 @@ impl SavesState {
             return "Cloud saves".into();
         }
         match self.groups.get(card - 1) {
-            Some(g) => match &g.game {
-                Some(game) => game.title.clone(),
-                None => "Other saves".into(),
-            },
+            Some(g) => g.title(),
             None => String::new(),
         }
     }
@@ -238,14 +235,15 @@ impl SaveGroupExt for SaveGroup {
 pub fn saves_view(
     state: &SavesState,
     win_w: f32,
+    text_scale: f32,
     win_h: f32,
     c: &crate::ui::theme::SemanticColorTokens,
     cx: &mut Context<NanoShell>,
 ) -> impl IntoElement {
     let cols = if win_w >= SAVES_TWO_COLUMN_W { 2 } else { 1 };
     let gap = 16.0f32;
-    let avail = (win_w - 64.0).max(360.0);
-    let card_w = ((avail - gap * (cols as f32 - 1.0)) / cols as f32).clamp(360.0, 640.0);
+    let avail = (win_w - 64.0 * text_scale).max(360.0);
+    let card_w = ((avail - gap * (cols as f32 - 1.0)) / cols as f32).clamp(360.0, if cols == 1 { avail } else { 640.0 });
     let count = state.card_count();
     let n_groups = state.groups.len();
     let total_saves: usize = state.groups.iter().map(|g| g.saves.len()).sum();
@@ -256,7 +254,7 @@ pub fn saves_view(
         "Saves from DuckStation, PCSX2, PPSSPP, Dolphin, and Azahar appear here automatically once you play.".to_string()
     } else {
         format!(
-            "{total_saves} save file{} · {n_groups} game{} · {} total — click a card or press Options (≡) for actions",
+            "{total_saves} save file{} · {n_groups} game{} · {} in total. Select a card to back up or restore.",
             if total_saves == 1 { "" } else { "s" },
             if n_groups == 1 { "" } else { "s" },
             human_size(total_bytes),
@@ -281,16 +279,16 @@ pub fn saves_view(
                 } else {
                     format!("Signed in as {name}")
                 };
-                ("Cloud Saves".to_string(), who, "Synced")
+                ("Cloud saves".to_string(), who, "Synced")
             }
             None => (
-                "Cloud Saves".to_string(),
+                "Cloud saves".to_string(),
                 "Sign in to keep saves in sync between devices".to_string(),
-                "Sign In",
+                "Sign in",
             ),
         };
-        let banner_hover_bg = crate::ui::mix(&c.bg_elevated, &c.accent_primary, 0.14);
-        let banner_hover_ring = crate::ui::components::buttons::alpha(&c.focus_ring, "66");
+        let banner_hover_bg = c.bg_elevated.clone();
+        let clear = crate::ui::components::buttons::alpha(&c.bg_base, "00");
         div()
             .id(("save-card", 0usize))
             .w(px(grid_w))
@@ -299,10 +297,9 @@ pub fn saves_view(
             .rounded(px(12.))
             .cursor_pointer()
             .bg(hex(&bg))
-            .border_3()
-            .border_color(hex(&if focused { c.focus_ring.clone() } else { c.line() }))
-            .when(focused, |d| d.shadow_lg())
-            .when(!focused, move |d| d.hover(move |st| st.bg(hex(&banner_hover_bg)).border_color(hex(&banner_hover_ring))))
+            .border_2()
+            .border_color(hex(if focused { &c.focus_ring } else { &clear }))
+            .when(!focused, move |d| d.hover(move |st| st.bg(hex(&banner_hover_bg))))
             .flex()
             .items_center()
             .gap_4()
@@ -314,9 +311,9 @@ pub fn saves_view(
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(8.))
-                    .bg(hex(&c.bg_elevated))
-                    .child(icon(Icon::Cloud, 28.0, &glyph)),
+                    .rounded(px(12.))
+                    .bg(hex(&c.soft()))
+                    .child(icon(Icon::Cloud, 24.0, &glyph)),
             )
             .child(
                 div()
@@ -327,7 +324,7 @@ pub fn saves_view(
                     .gap_0p5()
                     .child(
                         div()
-                            .text_size(gpui_kit::rems(20. / 16.))
+                            .text_size(gpui_kit::rems(16. / 16.))
                             .font_weight(FontWeight::BOLD)
                             .text_color(hex(&c.text_primary))
                             .child(SharedString::from(title)),
@@ -344,11 +341,15 @@ pub fn saves_view(
                 div()
                     .px_3()
                     .py_1()
-                    .rounded(px(999.))
-                    .bg(hex(&if signed_in { c.accent_primary.clone() } else { c.bg_elevated.clone() }))
+                    .rounded(px(8.))
+                    .bg(hex(&if signed_in {
+                        crate::ui::components::buttons::alpha(&c.status_success, "24")
+                    } else {
+                        c.soft_hover()
+                    }))
                     .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(hex(&if signed_in { c.bg_base.clone() } else { c.text_primary.clone() }))
+                    .text_color(hex(&if signed_in { c.status_success.clone() } else { c.text_primary.clone() }))
                     .child(pill),
             )
             .on_mouse_down(
@@ -385,7 +386,7 @@ pub fn saves_view(
         .child(cloud_banner)
         .child(
             div()
-                .text_size(gpui_kit::rems(1.0))
+                .text_size(gpui_kit::rems(14. / 16.))
                 .text_color(hex(&c.text_secondary))
                 .child(SharedString::from(intro)),
         )
@@ -403,10 +404,8 @@ pub fn saves_view(
                             .w(px(grid_w))
                             .py_12()
                             .px_6()
-                            .rounded(px(12.))
+                            .rounded(px(14.))
                             .bg(hex(&c.bg_surface))
-                            .border_1()
-                            .border_color(hex(&c.line()))
                             .flex()
                             .flex_col()
                             .items_center()
@@ -422,6 +421,7 @@ pub fn saves_view(
                             .child(
                                 div()
                                     .text_sm()
+                                    .text_center()
                                     .text_color(hex(&c.text_muted))
                                     .child("Play a game in DuckStation, PCSX2, PPSSPP, Dolphin, or Azahar and its memory cards or save states will show up here."),
                             ),

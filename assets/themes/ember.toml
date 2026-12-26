@@ -1,0 +1,26 @@
+name = "Ember"
+author = "Nano"
+is_dark = true
+
+# Warm near-black page, panels one small tone lighter, and a single orange-red accent kept
+# for the main action, switches and active marks.
+[colors]
+bg_base = "#150F13"
+bg_elevated = "#2C2126"
+bg_surface = "#20171C"
+bg_overlay = "#0D090BCC"
+text_primary = "#F9F3F1"
+text_secondary = "#B8A9A8"
+text_muted = "#978786"
+accent_primary = "#FF4F2E"
+accent_secondary = "#FF7F62"
+focus_ring = "#FF7F62"
+status_success = "#4FB87A"
+status_warning = "#E8B04A"
+status_danger = "#F0575B"
+border = "#33272C"
+
+[style]
+card_radius_px = 12.0
+focus_glow_blur_px = 0.0
+backdrop_blur_strength = 0.75

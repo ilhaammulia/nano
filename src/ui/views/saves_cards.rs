@@ -19,32 +19,24 @@ pub(super) fn save_card(
 ) -> Stateful<Div> {
     let focused = state.focused == index;
     let pop = if focused { crate::ui::components::motion::focus_pop("saves", index, 150) } else { 1.0 };
-    let bg = if focused {
-        crate::ui::mix(&c.bg_elevated, &c.accent_primary, 0.18 + 0.22 * (1.0 - pop))
-    } else {
-        c.bg_surface.clone()
-    };
-    let hover_bg = crate::ui::mix(&c.bg_elevated, &c.accent_primary, 0.14);
-    let ring = format!("{}66", c.focus_ring.trim_start_matches('#'));
+    let bg = if focused { c.focus_fill() } else { c.bg_surface.clone() };
+    let hover_bg = c.bg_elevated.clone();
     let transparent = crate::ui::components::buttons::alpha(&c.bg_base, "00");
 
     // Cover art or cloud glyph on the left.
     let thumb: AnyElement = if index == 0 {
         let signed_in = state.account.is_some();
         let glyph = if signed_in { c.accent_secondary.clone() } else { c.text_muted.clone() };
-        let edge = if signed_in { c.accent_secondary.clone() } else { c.line() };
         div()
-            .w(px(84.))
-            .h(px(112.))
+            .w(px(66.))
+            .h(px(88.))
             .flex_none()
             .flex()
             .items_center()
             .justify_center()
             .rounded(px(10.))
-            .bg(hex(&c.bg_elevated))
-            .border_1()
-            .border_color(hex(&edge))
-            .child(icon(Icon::Cloud, 44.0, &glyph))
+            .bg(hex(&c.soft()))
+            .child(icon(Icon::Cloud, 32.0, &glyph))
             .into_any_element()
     } else if let Some(group) = state.groups.get(index - 1) {
         // The game's cover when it has one; otherwise the emulator the save belongs to.
@@ -54,28 +46,26 @@ pub(super) fn save_card(
             .filter(|g| g.cover_path.as_deref().is_some_and(|p| Path::new(p).is_file()));
         match (cover, &group.game) {
             (Some(game), _) => {
-                crate::ui::components::cover_tile("saves-thumb", index, format!("save-thumb-{index}"), game, 84.0, 112.0, false, false, c)
+                crate::ui::components::cover_tile("saves-thumb", index, format!("save-thumb-{index}"), game, 66.0, 88.0, false, false, c)
                     .into_any_element()
             }
             _ => {
                 let emu = group_emulator(group);
                 div()
-                    .w(px(84.))
-                    .h(px(112.))
+                    .w(px(66.))
+                    .h(px(88.))
                     .flex_none()
                     .flex()
                     .items_center()
                     .justify_center()
                     .rounded(px(10.))
-                    .bg(hex(&c.bg_elevated))
-                    .border_1()
-                    .border_color(hex(&c.line()))
-                    .child(crate::ui::components::icons::emulator_logo(emu, 56.0))
+                    .bg(hex(&c.soft()))
+                    .child(crate::ui::components::icons::emulator_logo(emu, 40.0))
                     .into_any_element()
             }
         }
     } else {
-        div().w(px(84.)).h(px(112.)).flex_none().into_any_element()
+        div().w(px(66.)).h(px(88.)).flex_none().into_any_element()
     };
 
     let (title, line1, line2): (String, String, String) = if index == 0 {
@@ -140,13 +130,12 @@ pub(super) fn save_card(
         )
         .child(dots_stack);
 
-    let hover_ring = ring;
     div()
         .id(("save-card", index))
         .relative()
         .left(px(if focused { (1.0 - pop) * 8.0 } else { 0.0 }))
         .w(px(w))
-        .h(px(140.))
+        .h(px(116.))
         .flex_none()
         .flex()
         .items_center()
@@ -155,10 +144,9 @@ pub(super) fn save_card(
         .rounded(px(12.))
         .cursor_pointer()
         .bg(hex(&bg))
-        .border_3()
+        .border_2()
         .border_color(hex(&if focused { c.focus_ring.clone() } else { transparent }))
-        .when(focused, |d| d.shadow_lg())
-        .when(!focused, |d| d.hover(move |st| st.bg(hex(&hover_bg)).border_color(hex(&hover_ring))))
+        .when(!focused, |d| d.hover(move |st| st.bg(hex(&hover_bg))))
         .child(thumb)
         .child(
             div()
@@ -169,22 +157,22 @@ pub(super) fn save_card(
                 .gap_1()
                 .child(
                     div()
-                        .text_size(gpui_kit::rems(22. / 16.))
-                        .font_weight(FontWeight::BOLD)
+                        .text_size(gpui_kit::rems(16. / 16.))
+                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(hex(&c.text_primary))
                         .text_ellipsis()
                         .child(SharedString::from(title)),
                 )
                 .child(
                     div()
-                        .text_size(gpui_kit::rems(17. / 16.))
+                        .text_size(gpui_kit::rems(14. / 16.))
                         .text_color(hex(&c.text_secondary))
                         .text_ellipsis()
                         .child(SharedString::from(line1)),
                 )
                 .child(
                     div()
-                        .text_size(gpui_kit::rems(15. / 16.))
+                        .text_size(gpui_kit::rems(13. / 16.))
                         .text_color(hex(&c.text_muted))
                         .text_ellipsis()
                         .child(SharedString::from(line2)),
@@ -231,8 +219,8 @@ pub(super) fn save_menu_overlay(
         None => ((win_w - SAVE_MENU_W) / 2.0, ((win_h - panel_h) / 2.0).max(12.0)),
     };
     let title = state.card_title(menu.card);
-    let selected_bg = crate::ui::mix(&c.bg_elevated, &c.accent_primary, 0.24);
-    let hover_bg = crate::ui::mix(&c.bg_elevated, &c.accent_primary, 0.14);
+    let selected_bg = c.focus_fill();
+    let hover_bg = c.soft();
     let rows: Vec<_> = entries
         .iter()
         .enumerate()
@@ -258,8 +246,8 @@ pub(super) fn save_menu_overlay(
                 )
                 .child(
                     div()
-                        .text_size(gpui_kit::rems(18. / 16.))
-                        .font_weight(if active { FontWeight::BOLD } else { FontWeight::NORMAL })
+                        .text_size(gpui_kit::rems(15. / 16.))
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(hex(&c.text_primary))
                         .text_ellipsis()
                         .child(SharedString::from(e.label.clone())),
@@ -305,10 +293,9 @@ pub(super) fn save_menu_overlay(
                 .top(px(y))
                 .w(px(SAVE_MENU_W))
                 .p_2()
-                .rounded(px(12.))
-                .bg(hex(&c.bg_elevated))
-                .border_1()
-                .border_color(hex(&c.line()))
+                .rounded(px(14.))
+                .bg(hex(&c.bg_surface))
+                .shadow_lg()
                 .flex()
                 .flex_col()
                 .child(
@@ -318,12 +305,11 @@ pub(super) fn save_menu_overlay(
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().w(px(4.)).h(px(20.)).rounded(px(2.)).bg(hex(&c.accent_primary)))
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_size(gpui_kit::rems(20. / 16.))
+                                .text_size(gpui_kit::rems(16. / 16.))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(hex(&c.text_primary))
                                 .text_ellipsis()
@@ -336,8 +322,6 @@ pub(super) fn save_menu_overlay(
                         .h(px(footer_h))
                         .mt_1()
                         .px_4()
-                        .border_t_1()
-                        .border_color(hex(&c.line()))
                         .flex()
                         .items_center()
                         .text_size(gpui_kit::rems(13. / 16.))

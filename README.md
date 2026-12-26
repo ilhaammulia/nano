@@ -6,7 +6,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078D6)](#requirements)
 [![License](https://img.shields.io/badge/license-MIT-green)](#license)
 
-Nano turns a Windows PC or handheld into a dedicated game console for **PlayStation 2**, **PlayStation Portable**, and **Nintendo 3DS**. Pick a game from the shelf, press **Play**, and launch straight into fullscreen with emulator menus suppressed. Quit with a controller chord and land right back on your shelf.
+Nano turns a Windows PC or handheld into a dedicated game console for **PlayStation 1**, **PlayStation 2**, **PlayStation Portable**, **Nintendo GameCube**, and **Nintendo 3DS**. Pick a game from the shelf, press **Play**, and launch straight into fullscreen with emulator menus suppressed. Quit with a controller chord and land right back on your shelf.
 
 It ships as a single portable `nano.exe` with no installer and no external runtime required.
 
@@ -14,17 +14,35 @@ It ships as a single portable `nano.exe` with no installer and no external runti
 - [Cloud Save Server](server/README.md)
 - [Design & Architecture Docs](docs/)
 
+## Screenshots
+
+![Home screen with the featured game, game shelf, and gaming news](docs/screenshots/home.png)
+
+| Library | Game page |
+|---|---|
+| ![Library grid with console filters](docs/screenshots/library.png) | ![Game page with cover, play stats, and actions](docs/screenshots/game-page.png) |
+| **Emulators** | **Settings** |
+| ![The five supported emulators](docs/screenshots/emulators.png) | ![Appearance settings](docs/screenshots/settings.png) |
+
+Same Home screen in Catppuccin Mocha, Dracula, Nord, and Tokyo Night:
+
+![Home screen in four themes](docs/screenshots/themes.png)
+
+*The first five screenshots use the Ember theme. Games, artwork, and news pictures are made-up samples; Nano ships without games.*
+
 ## Features
 
-- **Console UI & Game Hub** — Full-screen artwork, horizontal home shelf (`All`, `Recently Played`, `Favorites`), searchable and sortable Library grid, and a two-column Game Hub with play stats, disc serial, metadata facts, and quick actions.
-- **One-Click Emulator Setup** — Download and configure **PCSX2** (PS2), **PPSSPP** (PSP), and **Azahar** (3DS) into `data/emulators/`, or automatically detect existing installs on your `PATH`.
-- **Simple Game Management** — Add single files, batches, or whole folders. Supports `.iso`, `.cso`, `.chd`, `.pbp`, `.cue` + `.bin`, `.zip`, and `.7z`, copies images into `data/roms/<platform>/`, and reads disc serials where available.
-- **Automatic Artwork & Metadata** — Fetches game summaries, genres, release years, and cover art from **TheGamesDB**, with optional **RAWG.io** fallback and review scores.
+- **Console UI & Game Page** — Home with a featured game, a shelf (`All games`, `Recently played`, `Favorites`), a searchable and sortable Library grid with console filters, and a game page with cover, play stats, disc serial, and quick actions.
+- **One-Click Emulator Setup** — Download and configure **DuckStation** (PS1), **PCSX2** (PS2), **PPSSPP** (PSP), **Dolphin** (GameCube), and **Azahar** (3DS) into `data/emulators/`, or automatically detect existing installs on your `PATH`.
+- **Simple Game Management** — Add single files, batches, or whole folders. Supports `.iso`, `.cso`, `.chd`, `.pbp`, `.cue` + `.bin`, GameCube images (`.rvz`, `.gcm`, `.gcz`, `.wbfs`), 3DS files (`.3ds`, `.cci`, `.cxi`, `.cia`, `.3dsx`), `.zip`, and `.7z`, copies them into `data/roms/<platform>/`, and reads disc serials where available.
+- **Automatic Artwork & Metadata** — Fetches titles, summaries, release years, covers, and banners from **Hasheous**, with **libretro-thumbnails** as a fallback for covers. No API key needed.
 - **Portable `.nanopack` Bundles** — Export any game with its saves, save states, and artwork as a single `.nanopack` archive for easy migration between machines.
-- **Unified Saves & Backups** — Manage PS2 memory cards, PS2 save states, PSP saves, and PSP save states from one screen with local backups in `data/backups/`.
+- **Unified Saves & Backups** — Manage memory cards, saves, and save states of all five emulators from one screen, with local backups in `data/backups/`.
 - **Optional Cloud Sync** — Pair with the self-hosted [Nano Server](server/README.md) for automatic pre-launch pulls, in-game background uploads, and post-exit sync across devices.
 - **Low Resource Footprint** — Bounded LRU decoded image cache (48 entries max), resized card/hero thumbnails, single shared media HTTP client with timeouts, and adaptive polling (5 Hz idle UI check, 4 Hz gamepad hot-plug when disconnected).
-- **Themes & Accessibility** — Six built-in themes (`Nano Dark`, `Dracula`, `Catppuccin Mocha`, `Nord`, `Tokyo Night`, `Gruvbox Dark`), UI sound effects, **Reduce motion**, **Large text**, and brand-matched controller glyphs (Xbox, PlayStation, Nintendo).
+- **Themes & Accessibility** — Seven built-in themes (`Nano Dark`, `Ember`, `Dracula`, `Catppuccin Mocha`, `Nord`, `Tokyo Night`, `Gruvbox Dark`), with named themes using their official palette colors. Plus UI sound effects, **Reduce motion**, **Large text**, and brand-matched controller glyphs (Xbox, PlayStation, Nintendo).
+- **Gaming News** — Optional headlines under your games, with a global or Indonesian news region.
+- **RetroAchievements** — Optional achievement progress for your games, using your own username and Web API key.
 - **Discord Rich Presence** — Display your active game on Discord.
 - **Built-In Auto-Updater** — Check, verify (size, SHA-256, PE header), swap, and roll back GitHub releases in-app from **Settings → About**.
 
@@ -36,7 +54,7 @@ It ships as a single portable `nano.exe` with no installer and no external runti
 ## Quick Start
 
 1. Download `nano-windows-x64.zip` from the [latest release](https://github.com/ilhaammulia/nano/releases/latest), extract it, and run `nano.exe`.
-2. Open **Emulators** from Home or the quick menu, select **PCSX2**, **PPSSPP**, or **Azahar**, and choose **Install**.
+2. Open **Emulators** from the top bar or the quick menu, select the emulator for your console, and choose **Install**.
 3. From Home, select **Add games** to import ROMs/disc images (or use **ROM manager** for `.nanopack` bundles and **Fix Match**).
 4. Select any game and press **Play**.
 
@@ -49,9 +67,10 @@ Nano works seamlessly with controllers, keyboard, and mouse. The bottom action b
 | Navigate | D-pad / Left stick | Arrow keys |
 | Confirm / Open | A (Cross) | Enter |
 | Back / Cancel | B (Circle) | Esc / Backspace |
-| Search / Library | X (Square) | `X` |
-| Favorite / Sort | Y (Triangle) | `Y` / `F` |
-| Previous / Next tab | LB / RB | PgUp / PgDn |
+| Library (Home) / Search (Library) | X (Square) | `X` |
+| Favorite (Home) / Sort (Library) | Y (Triangle) | `Y` |
+| Previous / Next tab or filter | LB / RB | PgUp / PgDn |
+| Previous / Next section | LT / RT | Alt + `1` to `5` |
 | Quick menu (Home) | Select | `Tab` |
 | Controller legend | Guide | On-screen |
 | In-game menu | Guide (while playing) | Controller only |
@@ -66,13 +85,20 @@ theme = "Nano Dark"
 ui_sounds = true
 reduce_motion = false
 large_text = false
+auto_scan = true         # look up new games automatically
+download_covers = true
+show_news = true
+news_region = "global"   # or "indonesian"
 
-[rawg]
-# Optional free key from https://rawg.io/apidocs (enables RAWG fallback & scores)
-api_key = "your-rawg-api-key"
+[retroachievements]
+enabled = true
+username = "your-username"
+# Web API key from https://retroachievements.org/controlpanel.php
+api_key = "your-web-api-key"
 
 [discord]
-# Optional Application ID from https://discord.com/developers/applications
+enabled = true
+# Optional: your own Application ID from https://discord.com/developers/applications
 client_id = "your-discord-application-id"
 
 [cloud]
@@ -82,7 +108,7 @@ username = "alex"
 token = "saved-by-sign-in"
 ```
 
-> Keep `data/nano.toml` private—it stores your cloud device token. Signing out removes the token locally; use `nano-server user remove <name>` on the server to revoke an account.
+> Keep `data/nano.toml` private—it stores your cloud device token and API keys. Signing out removes the token locally; use `nano-server user remove <name>` on the server to revoke an account.
 
 ## Data Layout
 
@@ -93,13 +119,13 @@ Nano stores local files under `data/` (adjacent to `nano.exe` if `data/nano.db` 
 | `data/nano.db` | Game library, metadata, and play stats (SQLite) |
 | `data/nano.toml` | Preferences, API keys, and cloud session token |
 | `data/roms/<platform>/` | Imported ROMs and disc images |
-| `data/emulators/` | Managed PCSX2, PPSSPP, and Azahar installations |
+| `data/emulators/` | Emulators installed by Nano |
 | `data/backups/` | Timestamped save backups created before replacements |
 | `data/cache/` | Cached cover art, banners, thumbnails, and search previews |
 | `data/import/`, `data/exports/` | Default folders for `.nanopack` bundles |
 | `data/updates/` | Downloaded release binaries prior to swap |
 
-Saves stay in each emulator's native directory so PCSX2, PPSSPP, and Azahar continue working standalone.
+Saves stay in each emulator's native directory so every emulator keeps working standalone.
 
 ## Building from Source
 
@@ -131,15 +157,16 @@ src/
 ├── domain/            Pure game, library, and save models + repository ports
 ├── infrastructure/    SQLite and filesystem adapters
 ├── emulator/          Registry, one-click installer, INI preflight, runner
-├── rom/               Scanner, library ops, TheGamesDB/RAWG client, thumbnails, `.nanopack` bundler
+├── rom/               Scanner, library ops, metadata client (Hasheous, libretro-thumbnails), thumbnails, `.nanopack` bundler
 ├── sync/              Cloud save sync engine, snapshots, and HTTP client
 ├── input/             Gamepad polling (gilrs), action mapping, UI audio (rodio)
 ├── ui/                Theme engine, navigation stack, focus manager, views/, and components/
 ├── discord.rs         Discord Rich Presence integration
+├── retroachievements.rs  RetroAchievements progress
 └── updater.rs         GitHub Release check, verification, swap, and rollback
 server/                Standalone self-hosted cloud save server crate (Docker-ready)
-assets/                Icons, sound effects, emulator logos, and 6 built-in themes
-docs/                  Architecture, UX overhaul, and UI redesign notes
+assets/                Icons, sound effects, emulator logos, and 7 built-in themes
+docs/                  Architecture, UX overhaul, and UI redesign notes, plus screenshots
 ```
 
 ## Releases
@@ -151,7 +178,7 @@ git tag v0.2.0
 git push origin v0.2.0
 ```
 
-The current version in `Cargo.toml` is `0.1.5` ([v0.1.5 release](https://github.com/ilhaammulia/nano/releases/tag/v0.1.5)).
+The release version comes from the tag: the workflow writes it into `Cargo.toml` before building, so the version in the repository does not need a manual bump.
 
 ## Contributing
 

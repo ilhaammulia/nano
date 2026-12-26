@@ -247,24 +247,23 @@ pub fn file_browser_view(
     let path_bar = div()
         .id("fb-path")
         .w_full()
-        .h(px(48.))
+        .h(px(52.))
         .flex()
         .items_center()
         .justify_between()
         .gap_3()
-        .px_4()
+        .pl_4()
+        .pr(px(6.))
         .mb_3()
         .rounded(px(10.))
         .bg(hex(&c.bg_surface))
-        .border_1()
-        .border_color(hex(&c.line()))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
                 .text_ellipsis()
-                .text_size(gpui_kit::rems(20. / 16.))
+                .text_size(gpui_kit::rems(15. / 16.))
                 .text_color(hex(&c.text_primary))
                 .child(state.current_dir.display().to_string()),
         )
@@ -275,7 +274,7 @@ pub fn file_browser_view(
                 .gap_2()
                 .when(can_go_up, |d| {
                     d.child(
-                        crate::ui::components::buttons::pill_button("fb-up", "Up (..)", false, c, cx)
+                        crate::ui::components::buttons::pill_button("fb-up", "Up", false, c, cx)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.file_browser_state.go_up();
                                 cx.notify();
@@ -321,7 +320,6 @@ pub fn file_browser_view(
             .into_any_element()
     };
 
-    let bar = crate::ui::components::buttons::bar_bg(c);
     div()
         .id("file-browser")
         .occlude()
@@ -337,21 +335,20 @@ pub fn file_browser_view(
                 .w_full()
                 .flex_none()
                 .px_8()
-                .pt_6()
-                .pb_5()
-                .bg(hex(&crate::ui::components::buttons::zone_top(c)))
+                .pt_5()
                 .flex()
                 .flex_col()
                 .gap_1()
                 .child(
                     div()
-                        .text_size(gpui_kit::rems(38. / 16.))
+                        .text_size(gpui_kit::rems(26. / 16.))
+                        .font_weight(FontWeight::BOLD)
                         .text_color(hex(&c.text_primary))
-                        .child("Add Games"),
+                        .child("Add games"),
                 )
                 .child(
                     div()
-                        .text_size(gpui_kit::rems(18. / 16.))
+                        .text_size(gpui_kit::rems(14. / 16.))
                         .text_color(hex(&c.text_secondary))
                         .child("Select game files or folders to add to your library."),
                 ),
@@ -378,31 +375,33 @@ pub fn file_browser_view(
         .child(
             div()
                 .h(px(60.))
-                .px_6()
-                .bg(hex(&bar))
+                .px_8()
                 .flex()
                 .items_center()
                 .justify_between()
                 .child(
                     div()
-                        .text_size(gpui_kit::rems(18. / 16.))
-                        .font_weight(FontWeight::BOLD)
+                        .text_size(gpui_kit::rems(15. / 16.))
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(hex(&c.text_primary))
-                        .child(format!("SELECTED: {}", state.selected.len())),
+                        .child(match state.selected.len() {
+                            0 => "Nothing selected yet".to_string(),
+                            n => format!("{n} selected"),
+                        }),
                 )
                 .child(
                     crate::ui::components::buttons::primary_button(
                         "fb-add",
-                        format!("Add {} game{}", state.selected.len(), if state.selected.len() == 1 { "" } else { "s" }),
+                        match state.selected.len() {
+                            0 => "Add games".to_string(),
+                            1 => "Add 1 game".to_string(),
+                            n => format!("Add {n} games"),
+                        },
                         c,
                         cx,
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.file_browser_add(cx))),
-                )
-                .child(crate::ui::components::steam::hint_row_tight(
-                    &[("A", "Pick"), ("X", "All"), ("Y", "Select"), ("B", "Back")],
-                    c,
-                )),
+                ),
         )
         .into_any_element()
 }

@@ -28,12 +28,12 @@ pub fn launch_veil(
             div()
                 .text_color(hex(&c.accent_secondary))
                 .font_weight(FontWeight::BOLD)
-                .child("NOW LAUNCHING"),
+                .child("Now launching"),
         )
         .child(
             div()
-                .font_family("Georgia")
-                .text_size(gpui_kit::rems(54. / 16.))
+                .text_size(gpui_kit::rems(34. / 16.))
+                .font_weight(FontWeight::BOLD)
                 .child(SharedString::from(title.to_string())),
         )
         .child(

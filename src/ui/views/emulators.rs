@@ -128,7 +128,7 @@ pub fn cards() -> Vec<EmuCard> {
                 id: e.id.clone(),
                 name: e.name.clone(),
                 platform: e.platform.clone(),
-                badge: "Not Installed".into(),
+                badge: "Not installed".into(),
                 badge_kind: BadgeKind::NotInstalled,
                 detail: "One-click install: downloads and configures automatically.".into(),
                 action: EmuAction::Install(e.id.clone()),
@@ -178,23 +178,25 @@ impl EmulatorsState {
 pub fn emulators_view(
     state: &EmulatorsState,
     win_w: f32,
+    text_scale: f32,
     c: &crate::ui::theme::SemanticColorTokens,
     cx: &mut Context<NanoShell>,
 ) -> impl IntoElement {
     let cols = grid_cols(win_w);
     let gap = 16.0f32;
-    let avail = (win_w - 64.0).max(320.0);
+    let avail = (win_w - 64.0 * text_scale).max(320.0);
     let card_w = ((avail - gap * (cols as f32 - 1.0)) / cols as f32).clamp(260.0, 420.0);
 
     let all_cards = cards();
     let total_emus = all_cards.len();
     let installed_emus = all_cards.iter().filter(|c| c.badge_kind == BadgeKind::Installed).count();
     let summary = format!(
-        "{installed_emus} of {total_emus} emulators installed — select a card to install or manage"
+        "{installed_emus} of {total_emus} emulators installed. Select one to install or manage it."
     );
 
-    let hover_bg = crate::ui::mix(&c.bg_elevated, &c.accent_primary, 0.14);
-    let hover_ring = crate::ui::components::buttons::alpha(&c.focus_ring, "66");
+    let hover_bg = c.bg_elevated.clone();
+    let clear = crate::ui::components::buttons::alpha(&c.bg_base, "00");
+    let tint = |color: &str| crate::ui::components::buttons::alpha(color, "24");
 
     let card_list: Vec<AnyElement> = all_cards
         .into_iter()
@@ -202,28 +204,26 @@ pub fn emulators_view(
         .map(|(i, card)| {
             let focused = state.menu.is_none() && i == state.focused;
             let (badge_bg, badge_fg) = match card.badge_kind {
-                BadgeKind::Installed => (c.accent_primary.clone(), c.bg_base.clone()),
-                BadgeKind::Busy => (c.bg_elevated.clone(), c.text_primary.clone()),
-                BadgeKind::Failed => (c.status_danger.clone(), c.text_primary.clone()),
+                BadgeKind::Installed => (tint(&c.status_success), c.status_success.clone()),
+                BadgeKind::Busy => (tint(&c.status_warning), c.status_warning.clone()),
+                BadgeKind::Failed => (tint(&c.status_danger), c.status_danger.clone()),
                 BadgeKind::NotInstalled | BadgeKind::Unavailable => {
-                    (c.bg_elevated.clone(), c.text_secondary.clone())
+                    (c.soft(), c.text_secondary.clone())
                 }
             };
             let hb = hover_bg.clone();
-            let hr = hover_ring.clone();
             div()
                 .id(("emu-card", i))
                 .w(px(card_w))
-                .h(px(210.))
+                .min_h(px(176.))
                 .flex_none()
                 .p_5()
-                .rounded(px(12.))
+                .rounded(px(14.))
                 .cursor_pointer()
-                .bg(hex(&if focused { c.bg_elevated.clone() } else { c.bg_surface.clone() }))
-                .border_color(hex(&if focused { c.focus_ring.clone() } else { c.line() }))
-                .border_3()
-                .when(focused, |d| d.shadow_lg())
-                .when(!focused, move |d| d.hover(move |st| st.bg(hex(&hb)).border_color(hex(&hr))))
+                .bg(hex(&if focused { c.focus_fill() } else { c.bg_surface.clone() }))
+                .border_color(hex(if focused { &c.focus_ring } else { &clear }))
+                .border_2()
+                .when(!focused, move |d| d.hover(move |st| st.bg(hex(&hb))))
                 .flex()
                 .flex_col()
                 .justify_between()
@@ -237,20 +237,20 @@ pub fn emulators_view(
                         .gap_3()
                         .child(
                             div()
-                                .size(px(64.))
+                                .size(px(52.))
                                 .flex_none()
                                 .flex()
                                 .items_center()
                                 .justify_center()
                                 .rounded(px(12.))
-                                .bg(hex(&c.bg_base))
-                                .child(crate::ui::components::icons::emulator_logo(&card.id, 44.)),
+                                .bg(hex(&c.soft()))
+                                .child(crate::ui::components::icons::emulator_logo(&card.id, 36.)),
                         )
                         .child(
                             div()
                                 .px_3()
                                 .py_1()
-                                .rounded(px(999.))
+                                .rounded(px(8.))
                                 .bg(hex(&badge_bg))
                                 .text_xs()
                                 .font_weight(FontWeight::SEMIBOLD)
@@ -270,7 +270,7 @@ pub fn emulators_view(
                                 .gap_2()
                                 .child(
                                     div()
-                                        .text_size(gpui_kit::rems(20. / 16.))
+                                        .text_size(gpui_kit::rems(17. / 16.))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(hex(&c.text_primary))
                                         .text_ellipsis()
@@ -278,11 +278,7 @@ pub fn emulators_view(
                                 )
                                 .child(
                                     div()
-                                        .px_2()
-                                        .py_0p5()
-                                        .rounded(px(10.))
-                                        .bg(hex(&c.bg_base))
-                                        .text_xs()
+                                        .text_size(gpui_kit::rems(13. / 16.))
                                         .text_color(hex(&c.text_muted))
                                         .child(card.platform),
                                 ),
@@ -318,7 +314,7 @@ pub fn emulators_view(
         .w_full()
         .child(
             div()
-                .text_size(gpui_kit::rems(1.0))
+                .text_size(gpui_kit::rems(14. / 16.))
                 .text_color(hex(&c.text_secondary))
                 .child(summary),
         )
@@ -378,10 +374,8 @@ pub fn emulators_view(
                         .id("emu-menu-card")
                         .w(px(460.))
                         .p_5()
-                        .rounded(px(10.))
+                        .rounded(px(16.))
                         .bg(hex(&c.bg_surface))
-                        .border_2()
-                        .border_color(hex(&c.line()))
                         .flex()
                         .flex_col()
                         .gap_3()
@@ -391,7 +385,7 @@ pub fn emulators_view(
                                 .text_size(gpui_kit::rems(20. / 16.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(hex(&c.text_primary))
-                                .child(format!("{} Options", menu.name)),
+                                .child(format!("{} options", menu.name)),
                         )
                         .child(div().flex().flex_col().gap_2().children(entries)),
                 ),

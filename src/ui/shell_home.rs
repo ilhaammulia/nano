@@ -1,7 +1,13 @@
-//! Home screen hero and shelf rendering for NanoShell.
+//! Home screen: a header, one large card for the selected game, the shelf of games under it
+//! and, when there is room, a row of news cards.
 
 use super::*;
+use crate::ui::components::buttons::{alpha, icon_button};
+use crate::ui::components::icons::{icon, Icon};
 use gpui_kit::ObjectFit;
+
+/// Corner radius of the big card on Home.
+const HERO_RADIUS: f32 = 16.0;
 
 impl NanoShell {
     pub(crate) fn render_home(
@@ -12,10 +18,11 @@ impl NanoShell {
         let s = self.ui_scale;
         let n = self.games.len();
         let pad = shelf_pad(s);
-        let tabs = self.home_ribbon_tabs(cx, c);
+        let header = self.home_header(pad, n, cx, c);
+        let page = div().size_full().overflow_hidden().flex().flex_col().child(header);
 
         if n == 0 {
-            return self.home_empty_state(pad, s, tabs, cx, c);
+            return page.child(self.home_empty_state(cx, c)).into_any_element();
         }
 
         let focused = self.focused.min(n.saturating_sub(1));
@@ -23,160 +30,185 @@ impl NanoShell {
         if self.hero_art_game_id.is_none() {
             self.commit_hero_art();
         }
-        let backdrop = self.home_backdrop(c);
-        let hero_game = &self.games[focused];
-        let title_block = self.home_title_block(hero_game, focused, n, s, cx, c);
-        let show_news = self.settings_state.show_news && !self.news_items.is_empty();
-        let hero_row = div()
-            .w_full()
-            .px(px(pad))
-            .pb(px(if show_news { 8. } else { 14. }))
+        let info_h = 88.0 * s.min(1.3) * self.text_scale.max(1.0);
+        // News only when the big card keeps a comfortable height without it.
+        let (_, card_h, _) = shelf_metrics(s, self.text_scale);
+        let news_card_h = news_card_height(s, self.text_scale);
+        let left_for_hero = self.win_h - 103.0 - 72.0 * self.text_scale - (card_h + SHELF_PAD) - (news_card_h + 62.0);
+        let show_news = self.settings_state.show_news
+            && !self.news_items.is_empty()
+            && left_for_hero >= info_h + 84.0;
+
+        let info = if self.focused < n {
+            let game = self.games[focused].clone();
+            self.home_game_info(&game, focused, info_h, cx, c)
+        } else {
+            self.home_utility_info(self.focused == n, info_h, cx, c)
+        };
+        let art = self.home_art(focused, n, cx, c);
+        let hero = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .mx(px(pad))
+            .rounded(px(HERO_RADIUS))
+            .overflow_hidden()
+            .bg(hex(&c.bg_surface))
             .flex()
-            .items_end()
-            .gap(px(28.))
-            .child(div().flex_1().min_w_0().child(title_block));
+            .flex_col()
+            .child(art)
+            .child(info)
+            .child(corner_frame(HERO_RADIUS, &c.bg_base));
         let shelf = self.home_shelf(n, pad, s, cx, c);
 
-        div()
-            .relative()
-            .size_full()
-            .overflow_hidden()
-            .child(backdrop)
-            .child(
-                div()
-                    .relative()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .child(div().w_full().flex().justify_end().px(px(pad)).pt(px(4.)).child(tabs))
-                    .child(div().flex_1().min_h_0())
-                    .child(hero_row)
-                    .child(shelf)
-                    .when(show_news, |d| d.child(self.home_news_panel(pad, cx, c))),
-            )
+        page.child(hero)
+            .child(shelf)
+            .when(show_news, |d| d.child(self.home_news_panel(pad, news_card_h, cx, c)))
             .into_any_element()
     }
 
-    fn home_ribbon_tabs(
+    /// "Your games", how many, the three lists and the Add games button.
+    fn home_header(
         &self,
+        pad: f32,
+        n: usize,
         cx: &mut Context<Self>,
         c: &crate::ui::theme::SemanticColorTokens,
     ) -> gpui_kit::Div {
         let counts = self.library_state.counts;
         // `counts` order: All, PS2, PS1, PSP, GameCube, 3DS, Favorites, Recently played.
         let tab_counts = [counts[0], counts[7], counts[6]];
-        let mut tabs = div().flex().items_center().gap_1();
+        let room = self.win_w / self.text_scale;
+        let wide = room >= 1000.0;
+        // Large text in a small window: drop the counts so the Add button keeps its place.
+        let show_counts = room >= 760.0;
+        let mut tabs = div().flex().flex_none().items_center().gap_1();
         for (i, label) in RIBBONS.iter().enumerate() {
-            let active = i == self.ribbon;
-            let hover_fg = c.text_primary.clone();
-            let hover_bg = crate::ui::components::buttons::alpha(&c.text_primary, "14");
             tabs = tabs.child(
-                div()
-                    .id(("ribbon", i))
-                    .h(px(36.))
-                    .px_4()
-                    .rounded(px(18.))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .cursor_pointer()
-                    .when(active, |d| {
-                        d.bg(hex(&crate::ui::components::buttons::alpha(&c.text_primary, "1f")))
-                            .text_color(hex(&c.text_primary))
-                    })
-                    .when(!active, |d| d.text_color(hex(&c.text_secondary)))
-                    .when(!active, move |d| d.hover(move |st| st.bg(hex(&hover_bg)).text_color(hex(&hover_fg))))
-                    .text_size(gpui_kit::rems(14. / 16.))
-                    .font_weight(FontWeight::BOLD)
-                    .child(SharedString::from(label.to_uppercase()))
-                    .child(
-                        div()
-                            .text_color(hex(&c.text_muted))
-                            .child(SharedString::from(tab_counts[i].to_string())),
-                    )
+                components::buttons::chip_tab(("ribbon", i), label, show_counts.then_some(tab_counts[i]), i == self.ribbon, c)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.set_ribbon(i);
                         cx.notify();
                     })),
             );
         }
-        tabs
+        div()
+            .w_full()
+            .flex_none()
+            .h(px(72. * self.text_scale))
+            .px(px(pad))
+            .flex()
+            .items_center()
+            .gap_4()
+            .child(
+                div()
+                    .text_size(gpui_kit::rems(26. / 16.))
+                    .font_weight(FontWeight::BOLD)
+                    .whitespace_nowrap()
+                    .child("Your games"),
+            )
+            .when(wide, |d| {
+                d.child(
+                    div()
+                        .pt_1()
+                        .text_size(gpui_kit::rems(14. / 16.))
+                        .text_color(hex(&c.text_muted))
+                        .child(SharedString::from(count_text(n))),
+                )
+            })
+            .child(div().flex_1())
+            .child(tabs)
+            .child(add_games_button("home-add", wide, c).on_click(cx.listener(|this, _, _, cx| {
+                this.pick_games(false);
+                cx.notify();
+            })))
     }
 
     fn home_empty_state(
         &self,
-        pad: f32,
-        s: f32,
-        tabs: gpui_kit::Div,
         cx: &mut Context<Self>,
         c: &crate::ui::theme::SemanticColorTokens,
-    ) -> AnyElement {
-        let message = if self.ribbon == 2 {
-            "No favorites yet"
-        } else if self.ribbon == 1 {
-            "Nothing played yet"
-        } else {
-            "Your library is empty"
+    ) -> gpui_kit::Div {
+        let (glyph, message, hint) = match self.ribbon {
+            2 => (Icon::StarOutline, "No favorites yet", "Mark a game as a favorite and it shows up here."),
+            1 => (Icon::Clock, "Nothing played yet", "Games you start appear here."),
+            _ => (Icon::Gamepad, "Your library is empty", "Add game files, or drag them onto this window."),
         };
         div()
-            .relative()
-            .size_full()
-            .overflow_hidden()
-            .child(components::console::backdrop(None, 0.0, c))
+            .flex_1()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_3()
             .child(
                 div()
-                    .relative()
-                    .size_full()
+                    .size(px(88.))
+                    .mb_2()
+                    .rounded(px(44.))
                     .flex()
-                    .flex_col()
-                    .child(div().w_full().flex().justify_end().px(px(pad)).pt(px(4.)).child(tabs))
-                    .child(
-                        div()
-                            .flex_1()
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .justify_center()
-                            .gap(self.spx(4.))
-                            .child(
-                                div()
-                                    .text_size(gpui_kit::rems(48. * s / 16.))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(hex(&c.text_primary))
-                                    .child(message),
-                            )
-                            .child(
-                                div()
-                                    .text_size(gpui_kit::rems(20. * s / 16.))
-                                    .text_color(hex(&c.text_secondary))
-                                    .child("Add game files (one or many), or drag them onto this window."),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap(self.spx(3.))
-                                    .child(primary_button("empty-add", "Add Games", c, cx).on_click(
-                                        cx.listener(|this, _, _, cx| {
-                                            this.pick_games(false);
-                                            cx.notify();
-                                        }),
-                                    ))
-                                    .child(pill_button("empty-folder", "Add Folder", false, c, cx).h(self.spx(52.)).on_click(
-                                        cx.listener(|this, _, _, cx| {
-                                            this.pick_games(true);
-                                            cx.notify();
-                                        }),
-                                    )),
-                            ),
-                    ),
+                    .items_center()
+                    .justify_center()
+                    .bg(hex(&c.bg_surface))
+                    .child(icon(glyph, 38., &c.accent_secondary)),
             )
-            .into_any_element()
+            .child(
+                div()
+                    .text_size(gpui_kit::rems(24. / 16.))
+                    .font_weight(FontWeight::BOLD)
+                    .child(message),
+            )
+            .child(
+                div()
+                    .text_size(gpui_kit::rems(15. / 16.))
+                    .text_color(hex(&c.text_secondary))
+                    .child(hint),
+            )
+            .child(
+                div()
+                    .mt_3()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(primary_button("empty-add", "Add games", c, cx).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.pick_games(false);
+                            cx.notify();
+                        },
+                    )))
+                    .child(pill_button("empty-folder", "Add folder", false, c, cx).h(px(44.)).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.pick_games(true);
+                            cx.notify();
+                        }),
+                    )),
+            )
     }
 
-    fn home_backdrop(
+    /// Top part of the big card: the selected game's picture, cross-faded when it changes.
+    fn home_art(
         &mut self,
+        focused: usize,
+        n: usize,
+        cx: &mut Context<Self>,
         c: &crate::ui::theme::SemanticColorTokens,
-    ) -> gpui_kit::Div {
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
+        let area = div().id("home-art").relative().w_full().flex_1().min_h_0().overflow_hidden();
+        if self.focused >= n {
+            self.hero_prev_art = None;
+            self.hero_fade_start = None;
+            let glyph = if self.focused == n { Icon::Grid } else { Icon::Plus };
+            return area.flex().items_center().justify_center().bg(hex(&c.bg_elevated)).child(
+                div()
+                    .size(px(96.))
+                    .rounded(px(48.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(hex(&alpha(&c.accent_primary, "26")))
+                    .child(icon(glyph, 42., &c.accent_secondary)),
+            );
+        }
         let mut fade: Option<f32> = None;
         if crate::ui::components::busy::reduce_motion() {
             self.hero_prev_art = None;
@@ -190,265 +222,169 @@ impl NanoShell {
                 fade = Some(1.0 - elapsed as f32 / HERO_FADE_MS as f32);
             }
         }
-        let mut backdrop = div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .overflow_hidden()
-            .child(components::console::backdrop(self.hero_art.clone(), 0.12, c));
-        if let (Some(prev), Some(t)) = (self.hero_prev_art.clone(), fade) {
-            backdrop = backdrop.child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .opacity(t)
-                    .child(
-                        components::console::backdrop(Some(prev), 0.12, c)
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .size_full(),
-                    ),
-            );
-        }
-        backdrop
+        let layer = |path: std::path::PathBuf| {
+            img(path).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover)
+        };
+        let area = area.bg(hex(&c.soft())).cursor_pointer();
+        let area = match self.hero_art.clone() {
+            Some(path) => area.child(layer(path)),
+            None => area.flex().items_center().justify_center().child(icon(Icon::Gamepad, 64., &c.text_muted)),
+        };
+        area.when_some(self.hero_prev_art.clone().zip(fade), |d, (prev, t)| {
+            d.child(div().absolute().top_0().left_0().size_full().opacity(t).child(layer(prev)))
+        })
+        .on_click(cx.listener(move |this, _, _, cx| {
+            if let Some(g) = this.games.get(focused).cloned() {
+                cx.global::<AudioPlayer>().play_select();
+                this.launch_game_hub(g, cx);
+                cx.notify();
+            }
+        }))
     }
 
-    fn home_title_block(
+    /// Bottom bar of the big card: cover, name, a few facts, and what you can do.
+    fn home_game_info(
         &self,
         game: &Game,
         focused: usize,
-        n: usize,
-        s: f32,
+        height: f32,
         cx: &mut Context<Self>,
         c: &crate::ui::theme::SemanticColorTokens,
     ) -> gpui_kit::Div {
-        let mut title_block = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap_2();
-
-        if self.focused < n {
-            let mut meta: Vec<String> = Vec::new();
-            let lp = format_home_last_played(game.last_played_at);
-            if game.playtime_seconds >= 60 {
-                meta.push(format_home_playtime(game.playtime_seconds));
-            }
-            if !lp.is_empty() {
-                meta.push(lp);
-            }
-            if meta.is_empty() {
-                meta.push("NEW TO LIBRARY".into());
-            }
-
-            let mut meta_row = div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .child(components::console::meta_chip(game.platform.to_uppercase(), c));
+        use components::console::fact;
+        let roomy = self.win_w >= 1000.0;
+        let mut facts = div().flex().items_center().gap_4().overflow_hidden();
+        let played = format_home_playtime(game.playtime_seconds);
+        let last = format_home_last_played(game.last_played_at);
+        if played.is_empty() && last.is_empty() {
+            facts = facts.child(fact(Icon::Clock, "Not played yet", c));
+        }
+        if !played.is_empty() {
+            facts = facts.child(fact(Icon::Clock, played, c));
+        }
+        if !last.is_empty() {
+            facts = facts.child(fact(Icon::Gamepad, last, c));
+        }
+        if roomy {
             if let Some(rating) = game.rating.filter(|r| *r > 0.0) {
-                meta_row = meta_row.child(components::console::meta_chip(
-                    format!("★ {rating:.1}"),
-                    c,
-                ));
+                facts = facts.child(fact(Icon::StarOutline, format!("{rating:.1}"), c));
             }
             if let Some(year) = game.release_year {
-                meta_row = meta_row.child(components::console::meta_chip(year.to_string(), c));
+                facts = facts.child(fact(Icon::Calendar, year.to_string(), c));
             }
-            if let Some(ra_label) = self
+            if let Some(ra) = self
                 .ra_progress
                 .get(&game.id)
                 .and_then(|v| v.as_deref())
                 .filter(|t| !t.trim().is_empty())
             {
-                meta_row = meta_row.child(components::console::meta_chip(ra_label.to_uppercase(), c));
+                facts = facts.child(fact(Icon::Trophy, ra.to_string(), c));
             }
-            meta_row = meta_row.child(div().pl_1().child(components::console::eyebrow(meta.join("  ·  "), c)));
+        }
 
-            let fg = c.on_fill(&c.accent_primary);
-            let play_hover = crate::ui::mix(&c.accent_primary, "#FFFFFF", 0.14);
-            let play_fg = fg.clone();
-            let play_btn = div()
-                .id("home-play")
-                .h(px(54.))
-                .px(px(26.))
-                .rounded(px(27.))
-                .flex()
-                .items_center()
-                .gap_3()
-                .cursor_pointer()
-                .bg(hex(&c.accent_primary))
-                .text_color(hex(&fg))
-                .text_size(gpui_kit::rems(18. / 16.))
-                .font_weight(FontWeight::BOLD)
-                .hover(move |st| st.bg(hex(&play_hover)))
-                .child(components::icons::icon(components::icons::Icon::Play, 20., &play_fg))
-                .child("PLAY")
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(g) = this.games.get(focused).cloned() {
-                        cx.global::<AudioPlayer>().play_launch();
-                        this.launch_game(g);
-                        cx.notify();
-                    }
-                }));
+        let cover_h = height - 28.0;
+        let cover = game
+            .cover_path
+            .as_ref()
+            .filter(|p| crate::rom::thumbs::media_exists(p))
+            .map(|p| crate::rom::thumbs::card_image(p));
+        let fav = game.is_favorite;
+        let (fav_glyph, fav_tint) =
+            if fav { (Icon::Star, &c.accent_secondary) } else { (Icon::StarOutline, &c.text_primary) };
 
-            let sec_bg = crate::ui::components::buttons::alpha(&c.text_primary, "1a");
-            let sec_hover = crate::ui::components::buttons::alpha(&c.text_primary, "2b");
-            let sec_border = crate::ui::components::buttons::alpha(&c.text_primary, "22");
-            let details_btn = div()
-                .id("home-details")
-                .h(px(54.))
-                .px(px(22.))
-                .rounded(px(27.))
-                .border_1()
-                .border_color(hex(&sec_border))
-                .bg(hex(&sec_bg))
-                .hover(move |st| st.bg(hex(&sec_hover)))
-                .flex()
-                .items_center()
-                .gap_2()
-                .cursor_pointer()
-                .text_color(hex(&c.text_primary))
-                .text_size(gpui_kit::rems(15. / 16.))
-                .font_weight(FontWeight::BOLD)
-                .child("DETAILS")
-                .on_click(cx.listener(move |this, _, _, cx| {
+        info_bar(height)
+            .when_some(cover, |d, path| {
+                d.child(
+                    img(path)
+                        .w(px((cover_h * 2.0 / 3.0).round()))
+                        .h(px(cover_h))
+                        .flex_none()
+                        .rounded(px(8.))
+                        .object_fit(ObjectFit::Cover),
+                )
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .child(info_title(game.title.clone()))
+                            .child(components::console::platform_chip(&game.platform, c)),
+                    )
+                    .child(facts),
+            )
+            .child(icon_button("home-fav", fav_glyph, fav_tint, c).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.toggle_favorite();
+                    cx.notify();
+                },
+            )))
+            .child(icon_button("home-details", Icon::Info, &c.text_primary, c).on_click(cx.listener(
+                move |this, _, _, cx| {
                     if let Some(g) = this.games.get(focused).cloned() {
                         cx.global::<AudioPlayer>().play_select();
                         this.launch_game_hub(g, cx);
                         cx.notify();
                     }
-                }));
+                },
+            )))
+            .child(hero_button("home-play", Some(Icon::Play), "Play", roomy, c).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    if let Some(g) = this.games.get(focused).cloned() {
+                        cx.global::<AudioPlayer>().play_launch();
+                        this.launch_game(g);
+                        cx.notify();
+                    }
+                },
+            )))
+    }
 
-            let fav = game.is_favorite;
-            let fav_icon = if fav {
-                components::icons::Icon::Star
-            } else {
-                components::icons::Icon::StarOutline
-            };
-            let fav_color = if fav { &c.accent_primary } else { &c.text_primary };
-            let fav_bg = crate::ui::components::buttons::alpha(&c.text_primary, "1a");
-            let fav_hover = crate::ui::components::buttons::alpha(&c.text_primary, "2b");
-            let fav_border = crate::ui::components::buttons::alpha(&c.text_primary, "22");
-            let fav_btn = div()
-                .id("home-fav")
-                .h(px(54.))
-                .px(px(18.))
-                .rounded(px(27.))
-                .border_1()
-                .border_color(hex(&fav_border))
-                .bg(hex(&fav_bg))
-                .hover(move |st| st.bg(hex(&fav_hover)))
-                .flex()
-                .items_center()
-                .gap_2()
-                .cursor_pointer()
-                .text_color(hex(&c.text_primary))
-                .text_size(gpui_kit::rems(14. / 16.))
-                .font_weight(FontWeight::BOLD)
-                .child(components::icons::icon(fav_icon, 18., fav_color))
-                .child(if fav { "FAVORITED" } else { "FAVORITE" })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.toggle_favorite();
-                    cx.notify();
-                }));
-
-            let summary = game
-                .summary
-                .as_deref()
-                .map(|t| truncate_summary(t, 165))
-                .unwrap_or_default();
-
-            title_block = title_block
-                .child(meta_row)
-                .child(
-                    div()
-                        .max_w(px(900.))
-                        .w_full()
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .text_size(gpui_kit::rems(52. * s / 16.))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(hex(&c.text_primary))
-                        .child(SharedString::from(game.title.clone())),
-                )
-                .when(!summary.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .max_w(px(720.))
-                            .text_size(gpui_kit::rems(15. * s.min(1.15) / 16.))
-                            .line_height(gpui_kit::rems(21. * s.min(1.15) / 16.))
-                            .text_color(hex(&c.text_secondary))
-                            .child(SharedString::from(summary)),
-                    )
-                })
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .pt_1()
-                        .child(play_btn)
-                        .child(details_btn)
-                        .child(fav_btn),
-                );
+    /// Bottom bar of the big card while the Library or Add games tile is selected.
+    fn home_utility_info(
+        &self,
+        library: bool,
+        height: f32,
+        cx: &mut Context<Self>,
+        c: &crate::ui::theme::SemanticColorTokens,
+    ) -> gpui_kit::Div {
+        let (title, text, cta) = if library {
+            ("Library", "All your games in one grid", "Open")
         } else {
-            let library = self.focused == n;
-            let (title, meta, cta) = if library {
-                ("Library", "ALL YOUR GAMES IN ONE GRID", "OPEN LIBRARY")
-            } else {
-                ("Add Games", "ISO, CHD, RVZ, 3DS, ZIP, 7Z OR NANOPACK", "ADD GAMES")
-            };
-            let fg = c.on_fill(&c.accent_primary);
-            let hover = crate::ui::mix(&c.accent_primary, "#FFFFFF", 0.14);
-            let cta_btn = div()
-                .id("home-util-action")
-                .h(px(56.))
-                .px(px(26.))
-                .rounded(px(28.))
-                .flex()
-                .items_center()
-                .gap_3()
-                .cursor_pointer()
-                .bg(hex(&c.accent_primary))
-                .text_color(hex(&fg))
-                .text_size(gpui_kit::rems(19. / 16.))
-                .font_weight(FontWeight::BOLD)
-                .hover(move |st| st.bg(hex(&hover)))
-                .child(SharedString::from(cta))
-                .on_click(cx.listener(move |this, _, _, cx| {
+            ("Add games", "ISO, CHD, RVZ, 3DS, ZIP, 7Z or nanopack files", "Choose files")
+        };
+        info_bar(height)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(info_title(title))
+                    .child(
+                        div()
+                            .text_size(gpui_kit::rems(14. / 16.))
+                            .text_color(hex(&c.text_secondary))
+                            .child(text),
+                    ),
+            )
+            .child(hero_button("home-util-action", None, cta, self.win_w >= 1000.0, c).on_click(cx.listener(
+                move |this, _, _, cx| {
                     if library {
                         this.open_library(cx);
                     } else {
                         this.pick_games(false);
                         cx.notify();
                     }
-                }));
-            title_block = title_block
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .child(components::console::meta_chip("NANO", c))
-                        .child(components::console::eyebrow(meta, c)),
-                )
-                .child(
-                    div()
-                        .text_size(gpui_kit::rems(52. * s / 16.))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(hex(&c.text_primary))
-                        .child(SharedString::from(title)),
-                )
-                .child(div().flex().items_center().gap_3().pt_1().child(cta_btn));
-        }
-
-        title_block
+                },
+            )))
     }
 
     fn home_shelf(
@@ -459,13 +395,13 @@ impl NanoShell {
         cx: &mut Context<Self>,
         c: &crate::ui::theme::SemanticColorTokens,
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
-        let (card_w, card_h, gap) = shelf_metrics(s);
-        let shelf_h = card_h + 34.0;
+        let (card_w, card_h, gap) = shelf_metrics(s, self.text_scale);
 
         let mut shelf = div()
             .id("home-shelf")
             .w_full()
-            .h(px(shelf_h + 6.))
+            .h(px(card_h + SHELF_PAD))
+            .flex_none()
             .flex()
             .items_center()
             .gap(px(gap))
@@ -500,8 +436,6 @@ impl NanoShell {
             if i < n {
                 shelf = shelf.child(
                     components::console::shelf_card(
-                        "home-shelf",
-                        i,
                         ("shelf-card", i),
                         &self.games[i],
                         card_w,
@@ -531,11 +465,10 @@ impl NanoShell {
             } else if i == n {
                 shelf = shelf.child(
                     components::console::utility_card(
-                        n,
                         ("shelf-util", 0usize),
                         components::icons::Icon::Grid,
                         "Library",
-                        &format!("{n} GAMES"),
+                        "See them all",
                         self.focused == n,
                         card_w,
                         card_h,
@@ -555,11 +488,10 @@ impl NanoShell {
             } else {
                 shelf = shelf.child(
                     components::console::utility_card(
-                        n + 1,
                         ("shelf-util", 1usize),
                         components::icons::Icon::Plus,
-                        "Add Games",
-                        "IMPORT ROMS",
+                        "Add games",
+                        "From your files",
                         self.focused == n + 1,
                         card_w,
                         card_h,
@@ -587,7 +519,7 @@ impl NanoShell {
     /// Move the shelf just enough to show the focused card in full. Runs before the shelf
     /// is built, so the right cards are drawn in the same frame.
     pub(crate) fn scroll_shelf_to_focus(&self) {
-        let (card_w, _, gap) = shelf_metrics(self.ui_scale);
+        let (card_w, _, gap) = shelf_metrics(self.ui_scale, self.text_scale);
         let pad = shelf_pad(self.ui_scale);
         let index = self.focused.min(self.games.len() + 1);
         let mut offset = self.shelf_scroll.offset();
@@ -595,251 +527,233 @@ impl NanoShell {
         self.shelf_scroll.set_offset(offset);
     }
 
-    /// Borderless news strip sitting directly over the hero's bottom scrim. Each story
-    /// card matches the game shelf card width above (slightly shorter) with rounded art
-    /// so both rows align column-for-column.
+    /// News headlines as small cards under the games: picture left, headline and source right.
     fn home_news_panel(
         &self,
         pad: f32,
+        card_h: f32,
         cx: &mut Context<Self>,
         c: &crate::ui::theme::SemanticColorTokens,
     ) -> gpui_kit::Div {
-        let s = self.ui_scale;
-        let card_h = (160.0 * s).clamp(144.0, 220.0);
-        let card_w = (card_h * 16.0 / 9.0).floor();
-        let news_h = (card_h * 0.78).round();
-        let gap = (18.0 * s).clamp(14.0, 26.0);
-        let radius = 14.0;
-        let sc = s.clamp(0.9, 1.15);
+        let region = shell_news::NewsRegion::from_config(&self.settings_state.news_region).label();
+        let shown = if self.win_w < 900.0 { 2 } else if self.win_w < 1200.0 { 3 } else { 4 };
+        let hover = c.bg_elevated.clone();
+        let thumb = card_h - 16.0;
 
-        let link_icon_fg = crate::ui::components::buttons::alpha(&c.text_primary, "cc");
-        let region_label =
-            shell_news::NewsRegion::from_config(&self.settings_state.news_region).label();
-        let shown = self.news_items.len().min(4);
-
-        let header = div()
-            .w_full()
-            .px(px(pad))
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(components::icons::icon(
-                components::icons::Icon::News,
-                (13.0 * sc).round(),
-                &c.accent_secondary,
-            ))
-            .child(
-                div()
-                    .text_size(gpui_kit::rems(11.5 / 16.))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(hex(&c.text_secondary))
-                    .child("GAMING NEWS"),
-            )
-            .child(
-                div()
-                    .text_size(gpui_kit::rems(11. / 16.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(hex(&c.text_muted))
-                    .child(SharedString::from(format!("·  {}", region_label.to_uppercase()))),
-            );
-
-        let mut list = div()
-            .id("home-news-row")
-            .w_full()
-            .px(px(pad))
-            .flex()
-            .items_center()
-            .gap(px(gap))
-            .overflow_x_scroll();
-        let fallback_a = crate::ui::mix(&c.bg_elevated, &c.accent_primary, 0.28);
-        let fallback_b = crate::ui::mix(&c.bg_surface, &c.accent_secondary, 0.14);
-        let fallback_fg = crate::ui::components::buttons::alpha(&c.text_primary, "b8");
-
+        let mut row = div().w_full().flex().gap_3();
         for (i, item) in self.news_items.iter().take(shown).enumerate() {
             let link = item.link.clone();
-            let thumb_path = item
+            let picture = item
                 .image_path
                 .as_ref()
                 .filter(|p| crate::rom::thumbs::media_exists(&p.to_string_lossy()))
                 .cloned();
-            let mut card = div()
-                .id(("home-news-item", i))
-                .relative()
-                .w(px(card_w))
-                .h(px(news_h))
+            let frame = div()
+                .size(px(thumb))
                 .flex_none()
-                .rounded(px(radius))
+                .rounded(px(8.))
                 .overflow_hidden()
-                .cursor_pointer()
-                .bg(gpui_kit::linear_gradient(
-                    135.,
-                    gpui_kit::linear_color_stop(hex(&fallback_a), 0.0),
-                    gpui_kit::linear_color_stop(hex(&fallback_b), 1.0),
-                ))
-                .hover(|st| st.opacity(0.92));
-
-            if let Some(path) = thumb_path {
-                card = card.child(
-                    img(path)
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full()
-                        .rounded(px(radius))
-                        .object_fit(ObjectFit::Cover),
-                );
+                .relative()
+                .bg(hex(&c.soft()));
+            let frame = match picture {
+                Some(path) => frame
+                    .child(img(path).size_full().object_fit(ObjectFit::Cover))
+                    .child(corner_frame(8., &c.bg_surface)),
+                None => frame.flex().items_center().justify_center().child(icon(Icon::News, 22., &c.text_muted)),
+            };
+            let source = if item.date.is_empty() {
+                item.source.clone()
             } else {
-                let initial = item
-                    .source
-                    .chars()
-                    .find(|ch| ch.is_alphanumeric())
-                    .map(|ch| ch.to_uppercase().collect::<String>())
-                    .unwrap_or_else(|| "N".into());
-                card = card.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full()
-                        .rounded(px(radius))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(gpui_kit::rems(38. * sc / 16.))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(hex(&fallback_fg))
-                        .child(SharedString::from(initial)),
-                );
-            }
-
-            let mut meta_line = div()
-                .flex()
-                .items_center()
-                .gap(px(5.))
-                .text_size(gpui_kit::rems(10.5 / 16.))
-                .line_height(gpui_kit::rems(13. / 16.))
-                .child(
-                    div()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(hex(&c.accent_secondary))
-                        .child(SharedString::from(item.source.to_uppercase())),
-                );
-            if !item.date.is_empty() {
-                meta_line = meta_line
+                format!("{} · {}", item.source, item.date)
+            };
+            row = row.child(
+                div()
+                    .id(("home-news-item", i))
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(card_h))
+                    .p_2()
+                    .rounded(px(12.))
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .cursor_pointer()
+                    .bg(hex(&c.bg_surface))
+                    .hover({
+                        let hover = hover.clone();
+                        move |st| st.bg(hex(&hover))
+                    })
+                    .child(frame)
                     .child(
                         div()
-                            .text_color(hex(&c.text_muted))
-                            .child(SharedString::from("·")),
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .w_full()
+                                    .line_clamp(2)
+                                    .text_ellipsis()
+                                    .text_size(gpui_kit::rems(13. / 16.))
+                                    .line_height(gpui_kit::rems(17. / 16.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(SharedString::from(item.title.clone())),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .text_size(gpui_kit::rems(12. / 16.))
+                                    .text_color(hex(&c.text_muted))
+                                    .child(SharedString::from(source)),
+                            ),
                     )
-                    .child(
-                        div()
-                            .text_color(hex(&c.text_secondary))
-                            .child(SharedString::from(item.date.clone())),
-                    );
-            }
-
-            let scrim = gpui_kit::linear_gradient(
-                180.,
-                gpui_kit::linear_color_stop(
-                    hex(&crate::ui::components::buttons::alpha(&c.bg_base, "00")),
-                    0.0,
-                ),
-                gpui_kit::linear_color_stop(
-                    hex(&crate::ui::components::buttons::alpha(&c.bg_base, "e8")),
-                    1.0,
-                ),
+                    .on_click(cx.listener(move |_, _, _, _| shell_news::open_url(&link))),
             );
-            card = card
-                .child(
-                    div()
-                        .absolute()
-                        .top(px(8.))
-                        .right(px(10.))
-                        .size(px(24.))
-                        .rounded(px(12.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(hex(&crate::ui::components::buttons::alpha(&c.bg_base, "99")))
-                        .child(components::icons::icon(
-                            components::icons::Icon::ExternalLink,
-                            12.,
-                            &link_icon_fg,
-                        )),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .bottom_0()
-                        .left_0()
-                        .w_full()
-                        .h(px(news_h * 0.72))
-                        .rounded_b(px(radius))
-                        .bg(scrim),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .bottom_0()
-                        .left_0()
-                        .w_full()
-                        .px(px(12.))
-                        .pb(px(10.))
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .child(meta_line)
-                        .child(
-                            div()
-                                .w_full()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .text_size(gpui_kit::rems(14. * sc.min(1.1) / 16.))
-                                .line_height(gpui_kit::rems(18. * sc.min(1.1) / 16.))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(hex(&c.text_primary))
-                                .child(SharedString::from(item.title.clone())),
-                        ),
-                )
-                .on_click(cx.listener(move |_, _, _, _| {
-                    shell_news::open_url(&link);
-                }));
-            list = list.child(card);
         }
 
         div()
             .w_full()
-            .pt(px(2.))
-            .pb(px(10.))
+            .flex_none()
+            .px(px(pad))
+            .pb(px(16.))
             .flex()
             .flex_col()
-            .gap(px(8.))
-            .child(header)
-            .child(list)
+            .gap(px(10.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_size(gpui_kit::rems(15. / 16.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Gaming news"),
+                    )
+                    .child(
+                        div()
+                            .text_size(gpui_kit::rems(13. / 16.))
+                            .text_color(hex(&c.text_muted))
+                            .child(SharedString::from(region.to_string())),
+                    ),
+            )
+            .child(row)
     }
 }
 
-fn truncate_summary(raw: &str, max_chars: usize) -> String {
-    let flat = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-    if flat.chars().count() <= max_chars {
-        return flat;
-    }
-    let cut: String = flat.chars().take(max_chars).collect();
-    if let Some(pos) = cut.rfind(' ') {
-        format!("{}…", cut[..pos].trim_end())
-    } else {
-        format!("{cut}…")
-    }
+/// "1 game", "12 games".
+pub(crate) fn count_text(n: usize) -> String {
+    if n == 1 { "1 game".into() } else { format!("{n} games") }
+}
+
+/// Soft "Add games" button used in the Home and Library headers.
+pub(crate) fn add_games_button(
+    id: &'static str,
+    label: bool,
+    c: &crate::ui::theme::SemanticColorTokens,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    header_button(id, Icon::Plus, label.then(|| "Add games".into()), c)
+}
+
+/// Soft header button: an icon and, when there is room, a label.
+pub(crate) fn header_button(
+    id: &'static str,
+    glyph: Icon,
+    label: Option<SharedString>,
+    c: &crate::ui::theme::SemanticColorTokens,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let hover = c.soft_hover();
+    div()
+        .id(id)
+        .h(px(38.))
+        .px_3()
+        .flex_none()
+        .rounded(px(10.))
+        .flex()
+        .items_center()
+        .gap_2()
+        .cursor_pointer()
+        .bg(hex(&c.soft()))
+        .hover(move |st| st.bg(hex(&hover)))
+        .text_size(gpui_kit::rems(14. / 16.))
+        .font_weight(FontWeight::MEDIUM)
+        .child(icon(glyph, 16., &c.text_primary))
+        .when_some(label, |d, text| {
+            d.child(div().max_w(px(220.)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(text))
+        })
+}
+
+/// Bottom bar of the big card.
+fn info_bar(height: f32) -> gpui_kit::Div {
+    div().w_full().h(px(height)).flex_none().px_4().flex().items_center().gap_3()
+}
+
+fn info_title(text: impl Into<SharedString>) -> gpui_kit::Div {
+    div()
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis()
+        .text_size(gpui_kit::rems(20. / 16.))
+        .font_weight(FontWeight::BOLD)
+        .child(text.into())
+}
+
+/// Wide accent button at the end of the big card.
+fn hero_button(
+    id: &'static str,
+    glyph: Option<Icon>,
+    label: &'static str,
+    wide: bool,
+    c: &crate::ui::theme::SemanticColorTokens,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let fg = c.on_fill(&c.accent_primary);
+    let hover = crate::ui::mix(&c.accent_primary, &c.text_primary, 0.14);
+    div()
+        .id(id)
+        .h(px(44.))
+        .min_w(px(if wide { 168. } else { 112. }))
+        .px_5()
+        .flex_none()
+        .rounded(px(10.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .cursor_pointer()
+        .bg(hex(&c.accent_primary))
+        .hover(move |st| st.bg(hex(&hover)))
+        .text_color(hex(&fg))
+        .text_size(gpui_kit::rems(1.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .when_some(glyph, |d, g| d.child(icon(g, 17., &fg)))
+        .child(label)
+}
+
+/// Covers the square corners of a cropped picture: an outline in the colour around the
+/// parent, with a rounded hole. Put it last inside a parent that clips its content.
+pub(crate) fn corner_frame(radius: f32, around: &str) -> gpui_kit::Div {
+    const T: f32 = 12.0;
+    div()
+        .absolute()
+        .top(px(-T))
+        .left(px(-T))
+        .right(px(-T))
+        .bottom(px(-T))
+        .border(px(T))
+        .border_color(hex(around))
+        .rounded(px(radius + T))
 }
 
 fn format_home_playtime(secs: u64) -> String {
-    if secs >= 6000 {
-        format!("{:.1} HOURS PLAYED", secs as f32 / 3600.0)
-    } else if secs >= 60 {
-        format!("{} MIN PLAYED", secs / 60)
-    } else {
-        String::new()
+    match components::console::short_playtime(secs) {
+        t if t.is_empty() => t,
+        t => format!("{t} played"),
     }
 }
 
@@ -848,10 +762,10 @@ fn format_home_last_played(ts: Option<i64>) -> String {
     let Some(dt) = chrono::DateTime::from_timestamp(ts, 0) else { return String::new() };
     let days = (chrono::Local::now().date_naive() - dt.with_timezone(&chrono::Local).date_naive()).num_days();
     match days {
-        i64::MIN..=0 => "PLAYED TODAY".into(),
-        1 => "PLAYED YESTERDAY".into(),
-        d @ 2..=13 => format!("PLAYED {d} DAYS AGO"),
-        _ => format!("LAST PLAYED {}", dt.with_timezone(&chrono::Local).format("%b %-d, %Y").to_string().to_uppercase()),
+        i64::MIN..=0 => "Played today".into(),
+        1 => "Played yesterday".into(),
+        d @ 2..=13 => format!("Played {d} days ago"),
+        _ => format!("Last played {}", dt.with_timezone(&chrono::Local).format("%b %-d, %Y")),
     }
 }
 
@@ -860,10 +774,19 @@ fn shelf_pad(s: f32) -> f32 {
     32.0 * s.min(1.5)
 }
 
-/// Shelf card width, card height and the gap between cards for a UI scale.
-fn shelf_metrics(s: f32) -> (f32, f32, f32) {
-    let card_h = (160.0 * s).clamp(144.0, 220.0);
-    ((card_h * 16.0 / 9.0).floor(), card_h, (18.0 * s).clamp(14.0, 26.0))
+/// Space above and below the shelf cards together.
+const SHELF_PAD: f32 = 32.0;
+
+/// Shelf card width, card height and the gap between cards for a UI scale and text scale.
+fn shelf_metrics(s: f32, text: f32) -> (f32, f32, f32) {
+    let w = (212.0 * s).clamp(200.0, 340.0).floor();
+    let art = ((w - 4.0) * 9.0 / 16.0).round();
+    (w, art + (68.0 * text).round(), (16.0 * s).clamp(14.0, 24.0))
+}
+
+/// Height of one news card.
+fn news_card_height(s: f32, text: f32) -> f32 {
+    (72.0 * s.min(1.25)).max(72.0 * text)
 }
 
 /// Shelf offset (zero or negative) that brings card `index` fully into view while moving

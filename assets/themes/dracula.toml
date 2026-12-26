@@ -16,6 +16,12 @@ focus_ring = "#BD93F9"
 status_success = "#50FA7B"
 status_warning = "#F1FA8C"
 status_danger = "#FF5555"
+soft_fill = "#44475A"
+tag_blue = "#8BE9FD"
+tag_orange = "#FFB86C"
+tag_teal = "#50FA7B"
+tag_purple = "#BD93F9"
+tag_red = "#FF79C6"
 
 [style]
 card_radius_px = 12.0

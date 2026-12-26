@@ -33,8 +33,8 @@ fn with_alpha(color: &str, alpha: &str) -> String {
 }
 
 /// Compact cover thumbnail used on save cards. No title overlay when cover art is present.
-/// A game without a cover shows its monogram and title. The focused tile gets the 3px focus ring;
-/// the border is always 3px so nothing shifts. `new_badge` adds a "NEW TO LIBRARY" label.
+/// A game without a cover shows its monogram and title. The focused tile gets the focus ring;
+/// the border is always there so nothing shifts. `new_badge` adds a "New" label.
 pub fn cover_tile(
     scope: &'static str,
     index: usize,
@@ -100,9 +100,8 @@ pub fn cover_tile(
         .overflow_hidden()
         .cursor_pointer()
         .bg(hex(&c.bg_surface))
-        .border_3()
-        .border_color(if focused { hex(&c.focus_ring) } else { hex(&with_alpha(&c.line(), "66")) })
-        .when(focused, |d| d.shadow_lg())
+        .border_2()
+        .border_color(if focused { hex(&c.focus_ring) } else { hex(&with_alpha(&c.bg_base, "00")) })
         .when(!focused, |d| {
             let ring = with_alpha(&c.focus_ring, "99");
             d.hover(move |st| st.border_color(hex(&ring)))
@@ -115,7 +114,7 @@ pub fn cover_tile(
                     .top_0()
                     .left_0()
                     .right_0()
-                    .h(px(36.))
+                    .h(px(26.))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -123,7 +122,7 @@ pub fn cover_tile(
                     .text_color(hex(&c.on_fill(&c.accent_primary)))
                     .text_size(gpui_kit::rems(1.))
                     .font_weight(FontWeight::BOLD)
-                    .child("NEW TO LIBRARY"),
+                    .child("New"),
             )
         })
 }

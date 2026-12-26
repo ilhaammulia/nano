@@ -37,8 +37,8 @@ pub fn conflict_modal(
 ) -> impl IntoElement {
     let local_label = format!("Local — {:?}", props.local_status);
     let cloud_label = match props.cloud_device.as_deref().filter(|d| !d.is_empty()) {
-        Some(dev) => format!("Cloud ({dev}) — {:?}", props.cloud_status),
-        None => format!("Cloud — {:?}", props.cloud_status),
+        Some(dev) => format!("Cloud ({dev}): {:?}", props.cloud_status),
+        None => format!("Cloud: {:?}", props.cloud_status),
     };
 
     let local_time = props
@@ -69,10 +69,8 @@ pub fn conflict_modal(
         .child(
             div()
                 .w(px(520.))
-                .bg(hex(&c.bg_elevated))
-                .rounded(px(12.))
-                .border_2()
-                .border_color(hex("#E5A93C"))
+                .bg(hex(&c.bg_surface))
+                .rounded(px(16.))
                 .flex()
                 .flex_col()
                 .gap_4()
@@ -125,13 +123,13 @@ pub fn conflict_modal(
                                 })),
                         )
                         .child(
-                            nano_button("conflict-cloud", "Use Cloud", props.focused == 1, c, cx)
+                            nano_button("conflict-cloud", "Use cloud", props.focused == 1, c, cx)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.resolve_active_conflict(ConflictResolution::UseCloud, cx);
                                 })),
                         )
                         .child(
-                            nano_button("conflict-local", "Use Local", props.focused == 2, c, cx)
+                            nano_button("conflict-local", "Use local", props.focused == 2, c, cx)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.resolve_active_conflict(ConflictResolution::UseLocal, cx);
                                 })),
@@ -168,7 +166,7 @@ fn side_panel(
         .flex_col()
         .gap_2()
         .flex_1()
-        .bg(hex(&c.bg_surface))
+        .bg(hex(&c.soft()))
         .rounded(px(10.))
         .p_4()
         .line_height(rems(1.25))

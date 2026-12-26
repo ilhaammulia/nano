@@ -16,18 +16,31 @@ impl NanoShell {
                 self.theme = theme;
             }
         }
-        if let Ok(mut cfg) = self.config.lock() {
-            cfg.theme = name.to_string();
-        }
+        // Also called at start-up with the saved theme: write the file only for a real change.
+        let changed = self.config.lock().map(|c| c.theme != name).unwrap_or(false);
+        let saved = if changed {
+            crate::application::SettingsUseCase::update_and_save(
+                &self.config,
+                &self.data_dir.join("nano.toml"),
+                |cfg| cfg.theme = name.to_string(),
+            )
+        } else {
+            Ok(())
+        };
         self.settings_state.set_theme(name);
+        if let Err(e) = saved {
+            self.settings_state.status = format!("Theme changed, but it could not be saved: {e}");
+        }
         self.refresh_quick_menu(None);
         cx.refresh_windows();
     }
 
     pub(crate) fn set_sounds(&mut self, on: bool, cx: &mut Context<Self>) {
-        if let Ok(mut cfg) = self.config.lock() {
-            cfg.ui_sounds = on;
-        }
+        let _ = crate::application::SettingsUseCase::update_and_save(
+            &self.config,
+            &self.data_dir.join("nano.toml"),
+            |cfg| cfg.ui_sounds = on,
+        );
         let audio = cx.global::<AudioPlayer>();
         audio.set_enabled(on);
         // Turning sounds on gives an immediate confirmation and proves the output device works.
@@ -75,9 +88,11 @@ impl NanoShell {
 
     /// Click an option row in the right pane: focus it and run it.
     pub(crate) fn settings_option_click(&mut self, index: usize, cx: &mut Context<Self>) {
-        if !self.settings_state.in_category || index >= self.settings_state.options().len() {
+        if index >= self.settings_state.options().len() {
             return;
         }
+        // The options are always visible, so a click works even while the category list has focus.
+        self.settings_state.in_category = true;
         self.settings_state.option_focused = index;
         self.handle_key("enter", cx);
         cx.notify();
@@ -91,6 +106,7 @@ impl NanoShell {
                 self.set_sounds(on, cx);
             }
             QuickAction::ThemeNanoDark => self.apply_theme("Nano Dark", cx),
+            QuickAction::ThemeEmber => self.apply_theme("Ember", cx),
             QuickAction::ThemeDracula => self.apply_theme("Dracula", cx),
             QuickAction::ThemeCatppuccin => self.apply_theme("Catppuccin Mocha", cx),
             QuickAction::ThemeNord => self.apply_theme("Nord", cx),

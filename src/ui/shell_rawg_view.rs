@@ -253,10 +253,8 @@ impl NanoShell {
                     .w_full()
                     .max_w(px(720.))
                     .p_5()
-                    .rounded(px(12.))
-                    .bg(hex(&c.bg_elevated))
-                    .border_2()
-                    .border_color(hex(&c.line()))
+                    .rounded(px(16.))
+                    .bg(hex(&c.bg_surface))
                     .flex()
                     .flex_col()
                     .gap_3()
@@ -282,14 +280,11 @@ impl NanoShell {
                                             .whitespace_nowrap()
                                             .text_ellipsis()
                                             .child(gpui_kit::SharedString::from(format!(
-                                                "Choose Metadata — {}",
+                                                "Choose game info: {}",
                                                 picker.game.title
                                             ))),
                                     )
-                                    .child(components::console::meta_chip(
-                                        picker.game.platform.to_uppercase(),
-                                        c,
-                                    )),
+                                    .child(components::console::platform_chip(&picker.game.platform, c)),
                             )
                             .child({
                                 let close_hover = crate::ui::mix(&c.bg_surface, &c.text_primary, 0.10);
@@ -300,9 +295,7 @@ impl NanoShell {
                                     .py_1()
                                     .rounded(px(10.))
                                     .cursor_pointer()
-                                    .bg(hex(&c.bg_surface))
-                                    .border_1()
-                                    .border_color(hex(&c.line()))
+                                    .bg(hex(&c.soft()))
                                     .text_xs()
                                     .text_color(hex(&c.text_secondary))
                                     .hover(move |st| {
@@ -334,12 +327,12 @@ impl NanoShell {
                                     .py_2()
                                     .rounded(px(10.))
                                     .cursor_pointer()
-                                    .bg(hex(&c.bg_surface))
+                                    .bg(hex(&c.bg_base))
                                     .border_1()
                                     .border_color(if query_focused {
                                         hex(&c.focus_ring)
                                     } else {
-                                        hex(&c.line())
+                                        hex(&c.bg_base)
                                     })
                                     .hover(move |st| {
                                         st.bg(hex(&q_hover)).border_color(hex(&q_ring))
