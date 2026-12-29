@@ -11,12 +11,13 @@ pub(crate) enum LibraryFilter {
     PSP,
     GameCube,
     Nintendo3DS,
+    Android,
     Favorites,
     RecentlyPlayed,
 }
 
 /// Number of filter tabs, see [`LibraryFilter`].
-pub(crate) const FILTER_COUNT: usize = 8;
+pub(crate) const FILTER_COUNT: usize = 9;
 
 /// Sort order for the library list.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -40,7 +41,7 @@ pub(crate) struct LibraryState {
     pub filtered_indices: Vec<usize>,
     /// Title search typed with the on-screen keyboard (empty = no search).
     pub query: String,
-    /// Games per filter, in tab order: All, PS2, PS1, PSP, GC, 3DS, Favorites, Recently Played.
+    /// Games per filter, in tab order: All, PS2, PS1, PSP, GC, 3DS, Android, Favorites, Recently Played.
     pub counts: [usize; FILTER_COUNT],
     counts_generation: Option<u64>,
     cache_key: Option<(u64, LibraryFilter, LibrarySort, String)>,
@@ -51,7 +52,7 @@ impl LibraryState {
     /// Returns `true` if the index list was rebuilt.
     pub fn ensure_cached(&mut self, all: &[Game], generation: u64) -> bool {
         if self.counts_generation != Some(generation) {
-            let mut counts = [all.len(), 0, 0, 0, 0, 0, 0, 0];
+            let mut counts = [all.len(), 0, 0, 0, 0, 0, 0, 0, 0];
             for g in all {
                 match g.platform.as_str() {
                     "PS2" => counts[1] += 1,
@@ -59,13 +60,14 @@ impl LibraryState {
                     "PSP" => counts[3] += 1,
                     "GC" => counts[4] += 1,
                     "3DS" => counts[5] += 1,
+                    "Android" => counts[6] += 1,
                     _ => {}
                 }
                 if g.is_favorite {
-                    counts[6] += 1;
+                    counts[7] += 1;
                 }
                 if g.last_played_at.is_some() {
-                    counts[7] += 1;
+                    counts[8] += 1;
                 }
             }
             self.counts = counts;
@@ -93,6 +95,7 @@ impl LibraryState {
                 LibraryFilter::PSP => g.platform == "PSP",
                 LibraryFilter::GameCube => g.platform == "GC",
                 LibraryFilter::Nintendo3DS => g.platform == "3DS",
+                LibraryFilter::Android => g.platform == "Android",
                 LibraryFilter::Favorites => g.is_favorite,
                 LibraryFilter::RecentlyPlayed => g.last_played_at.is_some(),
                 LibraryFilter::All => true,
@@ -168,8 +171,9 @@ impl LibraryState {
             LibraryFilter::PSP => 3,
             LibraryFilter::GameCube => 4,
             LibraryFilter::Nintendo3DS => 5,
-            LibraryFilter::Favorites => 6,
-            LibraryFilter::RecentlyPlayed => 7,
+            LibraryFilter::Android => 6,
+            LibraryFilter::Favorites => 7,
+            LibraryFilter::RecentlyPlayed => 8,
         }
     }
 
@@ -182,6 +186,7 @@ impl LibraryState {
             LibraryFilter::PSP,
             LibraryFilter::GameCube,
             LibraryFilter::Nintendo3DS,
+            LibraryFilter::Android,
             LibraryFilter::Favorites,
             LibraryFilter::RecentlyPlayed,
         ][index % FILTER_COUNT];
@@ -196,7 +201,8 @@ impl LibraryState {
             LibraryFilter::PlayStation1 => LibraryFilter::PSP,
             LibraryFilter::PSP => LibraryFilter::GameCube,
             LibraryFilter::GameCube => LibraryFilter::Nintendo3DS,
-            LibraryFilter::Nintendo3DS => LibraryFilter::Favorites,
+            LibraryFilter::Nintendo3DS => LibraryFilter::Android,
+            LibraryFilter::Android => LibraryFilter::Favorites,
             LibraryFilter::Favorites => LibraryFilter::RecentlyPlayed,
             LibraryFilter::RecentlyPlayed => LibraryFilter::All,
         };
@@ -250,7 +256,14 @@ mod tests {
         assert_eq!(st.counts[0], 3);
         assert_eq!(st.counts[1], 2);
         assert_eq!(st.counts[5], 1);
-        assert_eq!(st.counts[6], 2);
+        assert_eq!(st.counts[7], 2);
+
+        // Every tab index leads to its own filter and back.
+        for i in 0..FILTER_COUNT {
+            st.set_filter_index(i);
+            assert_eq!(st.filter_index(), i);
+        }
+        st.set_filter_index(0);
 
         // Same generation, filter, sort, query -> cache hit!
         assert!(!st.ensure_cached(&all, 1));
@@ -260,5 +273,17 @@ mod tests {
         assert!(st.ensure_cached(&all, 1));
         assert_eq!(st.filtered_indices, vec![1]);
         assert_eq!(st.game_at(&all, 0).map(|g| g.title.as_str()), Some("God of War"));
+    }
+
+    #[test]
+    fn each_console_tab_counts_and_shows_its_own_platform() {
+        for (i, e) in crate::emulator::registry::EMULATORS.iter().enumerate() {
+            let all = vec![game("1", "Only", e.platform, false, None)];
+            let mut st = LibraryState::default();
+            st.set_filter_index(i + 1);
+            st.ensure_cached(&all, 1);
+            assert_eq!((st.len(), st.counts[i + 1]), (1, 1), "{}", e.platform);
+        }
+        assert_eq!(FILTER_COUNT, crate::emulator::registry::EMULATORS.len() + 3);
     }
 }

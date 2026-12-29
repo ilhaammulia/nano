@@ -219,6 +219,7 @@ impl NanoShell {
                 shell.data_dir.join("cache").join("news"),
             );
         }
+        shell.correct_platforms(cx);
         shell.schedule_tick(cx);
         shell
     }

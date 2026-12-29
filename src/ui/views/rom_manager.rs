@@ -3,6 +3,7 @@
 //! Left/Right jumps between Games and Actions, and actions always target the
 //! currently highlighted game.
 
+use crate::emulator::registry;
 use crate::core::models::Game;
 use crate::ui::components::buttons::{chip_tab, hex, row_button};
 use crate::ui::components::steam::page;
@@ -37,7 +38,8 @@ pub const ACTION_COUNT: usize = 6;
 #[derive(Debug, Clone)]
 pub struct RomManagerState {
     pub games: Vec<Game>,
-    /// Cached `(platform_name, count)` sorted alphabetically, rebuilt only when `games` changes.
+    /// Cached `(platform, count)`: every supported platform in menu order, then any others that
+    /// games have. Rebuilt only when `games` changes.
     pub platform_counts: Vec<(String, usize)>,
     /// Cached indices into `games` matching `platform_filter`.
     pub filtered_indices: Vec<usize>,
@@ -85,7 +87,8 @@ impl RomManagerState {
     }
 
     fn rebuild_platform_counts(&mut self) {
-        let mut counts: Vec<(String, usize)> = Vec::new();
+        let mut counts: Vec<(String, usize)> =
+            registry::EMULATORS.iter().map(|e| (e.platform.to_string(), 0)).collect();
         for g in &self.games {
             let p = g.platform.trim();
             if p.is_empty() {
@@ -97,7 +100,7 @@ impl RomManagerState {
                 counts.push((p.to_string(), 1));
             }
         }
-        counts.sort_by(|a, b| a.0.cmp(&b.0));
+        counts[registry::EMULATORS.len()..].sort_by(|a, b| a.0.cmp(&b.0));
         self.platform_counts = counts;
     }
 
@@ -121,7 +124,7 @@ impl RomManagerState {
         }
     }
 
-    /// Unique sorted platforms present in the library.
+    /// Platforms in the filter row.
     pub fn platforms(&self) -> Vec<String> {
         self.platform_counts.iter().map(|(p, _)| p.clone()).collect()
     }
@@ -161,7 +164,7 @@ impl RomManagerState {
         self.pane = RomPane::Actions;
     }
 
-    /// Cycle through `All` and each detected platform.
+    /// Cycle through `All` and each platform.
     pub fn cycle_filter(&mut self, delta: isize) {
         let mut options: Vec<Option<String>> = vec![None];
         for (p, _) in &self.platform_counts {
@@ -210,7 +213,7 @@ impl Default for RomManagerState {
     fn default() -> Self {
         Self {
             games: Vec::new(),
-            platform_counts: Vec::new(),
+            platform_counts: registry::EMULATORS.iter().map(|e| (e.platform.to_string(), 0)).collect(),
             filtered_indices: Vec::new(),
             pane: RomPane::Actions,
             game_focused: 0,
@@ -238,6 +241,11 @@ pub fn rom_manager_view(
     // Platform filter pills (served from cached platform_counts)
     let mut pills: Vec<AnyElement> = Vec::new();
     let all_active = state.platform_filter.is_none();
+    let active_pill = state
+        .platform_filter
+        .as_deref()
+        .and_then(|f| state.platform_counts.iter().position(|(p, _)| p.eq_ignore_ascii_case(f)))
+        .map_or(0, |i| i + 1);
     pills.push(
         chip_tab("rom-filter-all", "All", Some(state.games.len()),
             all_active,
@@ -256,7 +264,7 @@ pub fn rom_manager_view(
             .map_or(false, |f| f.eq_ignore_ascii_case(plat));
         let p_clone = plat.clone();
         pills.push(
-            chip_tab(("rom-filter", idx), plat, Some(*count),
+            chip_tab(("rom-filter", idx), registry::short_name(plat), Some(*count),
                 active,
                 c,
             )
@@ -275,7 +283,7 @@ pub fn rom_manager_view(
             .rounded(px(14.))
             .bg(hex(&c.bg_surface))
             .text_color(hex(&c.text_secondary))
-            .child("No games match this filter. Use Add Games or drop ISO files onto this window.")
+            .child("No games here yet. Use Add games, or drop game files onto this window.")
             .into_any_element()
     } else {
         gpui_kit::uniform_list(
@@ -290,9 +298,9 @@ pub fn rom_manager_view(
                         let is_focused = st.pane == RomPane::Games && i == st.game_focused;
                         let is_target = i == st.game_focused;
                         let detail = if is_target && st.pane == RomPane::Actions {
-                            format!("{}  ·  target", game.platform)
+                            format!("{}  ·  target", registry::short_name(&game.platform))
                         } else {
-                            game.platform.clone()
+                            registry::short_name(&game.platform).to_string()
                         };
                         div().pb_1().child(
                             row_button(
@@ -320,7 +328,7 @@ pub fn rom_manager_view(
     };
 
     let action_labels = [
-        ("Add games", "pick one or many ISO files"),
+        ("Add games", "choose game files"),
         ("Add folder", "scan a whole folder"),
         ("Import", "from data/import"),
         ("Export", target_title.as_str()),
@@ -348,7 +356,18 @@ pub fn rom_manager_view(
             .flex()
             .flex_col()
             .gap_4()
-            .child(div().flex().items_center().gap_2().children(pills))
+            .child(
+                div()
+                    .id("rom-filters")
+                    .w_full()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_2()
+                    .overflow_x_scroll()
+                    .track_scroll(&crate::ui::components::motion::follow_scroll("rom-filters", active_pill))
+                    .children(pills),
+            )
             .child(
                 div()
                     .flex_1()
@@ -369,4 +388,16 @@ pub fn rom_manager_view(
         c,
         cx,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filter_row_lists_every_platform_even_without_games() {
+        let expected: Vec<&str> = registry::EMULATORS.iter().map(|e| e.platform).collect();
+        assert_eq!(RomManagerState::from_games(Vec::new()).platforms(), expected);
+        assert_eq!(RomManagerState::default().platforms(), expected);
+    }
 }

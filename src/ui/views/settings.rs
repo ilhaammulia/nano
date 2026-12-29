@@ -19,6 +19,12 @@ pub enum SettingsCategory {
     About,
 }
 
+/// Id of the emulator an "... path" option belongs to.
+pub fn emulator_of_option(label: &str) -> Option<&'static str> {
+    let name = label.strip_suffix(" path")?;
+    crate::emulator::registry::EMULATORS.iter().find(|e| e.name == name).map(|e| e.id)
+}
+
 impl SettingsCategory {
     pub fn label(&self) -> &'static str {
         match self {
@@ -37,7 +43,7 @@ impl SettingsCategory {
         match self {
             SettingsCategory::Appearance => "Theme, UI sound effects, motion, and text size.",
             SettingsCategory::Controllers => "Vibration feedback and button layout options.",
-            SettingsCategory::Emulators => "Paths and setup for DuckStation, PCSX2, PPSSPP, Dolphin, and Azahar.",
+            SettingsCategory::Emulators => "Where each emulator is installed. Select one to set it up.",
             SettingsCategory::Cloud => "Account sync with your self-hosted Nano server.",
             SettingsCategory::Discord => "Show what you are playing via Discord Rich Presence.",
             SettingsCategory::RetroAchievements => "Track earned achievements using your Web API key.",
@@ -229,30 +235,15 @@ impl SettingsState {
                 SettingsOption { label: "Vibration".into(), value: if self.vibration { "On" } else { "Off" }.into() },
                 SettingsOption { label: "Button mapping".into(), value: "Default".into() },
             ],
-            SettingsCategory::Emulators => {
-                let pcsx2 = crate::emulator::installer::installed_exe("pcsx2")
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_else(|| "Not set".into());
-                let ppsspp = crate::emulator::installer::installed_exe("ppsspp")
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_else(|| "Not set".into());
-                let azahar = crate::emulator::installer::installed_exe("azahar")
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_else(|| "Not set".into());
-                let duckstation = crate::emulator::installer::installed_exe("duckstation")
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_else(|| "Not set".into());
-                let dolphin = crate::emulator::installer::installed_exe("dolphin")
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_else(|| "Not set".into());
-                vec![
-                    SettingsOption { label: "PCSX2 path".into(), value: pcsx2 },
-                    SettingsOption { label: "PPSSPP path".into(), value: ppsspp },
-                    SettingsOption { label: "Azahar path".into(), value: azahar },
-                    SettingsOption { label: "DuckStation path".into(), value: duckstation },
-                    SettingsOption { label: "Dolphin path".into(), value: dolphin },
-                ]
-            }
+            SettingsCategory::Emulators => crate::emulator::registry::EMULATORS
+                .iter()
+                .map(|e| SettingsOption {
+                    label: format!("{} path", e.name),
+                    value: crate::emulator::installer::installed_exe(e.id)
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_else(|| "Not set".into()),
+                })
+                .collect(),
             SettingsCategory::Cloud => {
                 let signed_in = self.cloud_signed_in;
                 let server = if self.cloud_server.trim().is_empty() {
@@ -351,11 +342,7 @@ impl SettingsState {
             "Sign in" | "Change account" => Some(SettingsAction::OpenCloudLogin(None)),
             "Sync now" => Some(SettingsAction::SyncCloudNow),
             "Sign out" => Some(SettingsAction::SignOutCloud),
-            "PCSX2 path"
-            | "PPSSPP path"
-            | "Azahar path"
-            | "DuckStation path"
-            | "Dolphin path" => Some(SettingsAction::OpenEmulators),
+            label if emulator_of_option(label).is_some() => Some(SettingsAction::OpenEmulators),
             "Rich presence" => Some(SettingsAction::ToggleDiscord),
             "Custom application" => Some(SettingsAction::OpenDiscord),
             "RetroAchievements" => Some(SettingsAction::ToggleRetroAchievements),

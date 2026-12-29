@@ -191,14 +191,7 @@ pub fn settings_view(
             let focused = state.option_focused == i && state.in_category;
             let hover = c.soft();
             let hint = super::settings::option_hint(&opt.label);
-            let emulator = match opt.label.as_str() {
-                "PCSX2 path" => Some("pcsx2"),
-                "PPSSPP path" => Some("ppsspp"),
-                "Azahar path" => Some("azahar"),
-                "DuckStation path" => Some("duckstation"),
-                "Dolphin path" => Some("dolphin"),
-                _ => None,
-            };
+            let emulator = super::settings::emulator_of_option(&opt.label);
             div()
                 .id(("set-opt", i))
                 .w_full()

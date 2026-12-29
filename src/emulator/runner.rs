@@ -9,16 +9,23 @@ use std::process::{Child, Command};
 /// Opaque handle to a running emulator process.
 pub struct LaunchHandle {
     child: Child,
-    /// "ppsspp", "pcsx2" or "" for any other emulator.
+    /// "ppsspp", "pcsx2", "tinydroid" or "" for any other emulator.
     kind: &'static str,
     /// Folder whose `.nano_resume` file marks a state saved on quit (PPSSPP).
     resume_dir: Option<std::path::PathBuf>,
     esc_prev: bool,
+    /// Set for an emulator that replaces its own process while it runs (Tinydroid).
+    #[cfg(windows)]
+    job: Option<crate::emulator::winjob::Job>,
 }
 
 impl LaunchHandle {
     /// Terminate the emulator (exit chord). Best-effort; ignores errors.
     pub fn terminate(&mut self) {
+        #[cfg(windows)]
+        if let Some(job) = &self.job {
+            job.kill();
+        }
         let _ = self.child.kill();
     }
 
@@ -27,6 +34,13 @@ impl LaunchHandle {
     pub fn shutdown(mut self) {
         #[cfg(windows)]
         {
+            if let Some(job) = &self.job {
+                job.stop(std::time::Duration::from_secs(12));
+                // Already gone by now, unless Windows could not list the processes.
+                let _ = self.child.kill();
+                let _ = self.child.wait();
+                return;
+            }
             if self.kind == "ppsspp" || self.kind == "pcsx2" {
                 let saved = crate::emulator::winctl::graceful_stop(&mut self.child, self.kind == "ppsspp");
                 if saved {
@@ -71,13 +85,37 @@ impl LaunchHandle {
 
     /// Non-blocking poll: returns `Some` once the emulator has exited.
     pub fn try_wait(&mut self) -> Option<io::Result<std::process::ExitStatus>> {
-        self.child.try_wait().transpose()
+        let ended = self.child.try_wait().transpose();
+        #[cfg(windows)]
+        if ended.is_some() && self.job.as_ref().is_some_and(|job| job.is_running()) {
+            return None;
+        }
+        ended
+    }
+
+    /// Only one Tinydroid can run on a computer: a second one hands the app to the open
+    /// window and ends at once.
+    pub fn single_instance(&self) -> bool {
+        self.kind == "tinydroid"
     }
 
     /// Block until the emulator exits.
     pub fn wait(mut self) -> io::Result<std::process::ExitStatus> {
         self.child.wait()
     }
+}
+
+/// Fill in the launch arguments. Each word stays one argument, also when the path that
+/// replaces a placeholder contains spaces.
+fn build_args(launch_args: &str, rom: &str, app_data: &str) -> Vec<String> {
+    launch_args
+        .split_whitespace()
+        .map(|token| match token {
+            "{rom_path}" => rom.to_string(),
+            "{app_data}" => app_data.to_string(),
+            other => other.replace("{rom_path}", rom),
+        })
+        .collect()
 }
 
 /// Spawn `engine` headless/fullscreen with `rom_path` substituted into its
@@ -115,6 +153,8 @@ pub fn launch(engine: &EmulatorEngine, rom_path: &str) -> io::Result<LaunchHandl
         "ppsspp"
     } else if exe_stem.contains("pcsx2") {
         "pcsx2"
+    } else if exe_stem.contains("tinydroid") {
+        "tinydroid"
     } else {
         ""
     };
@@ -148,15 +188,15 @@ pub fn launch(engine: &EmulatorEngine, rom_path: &str) -> io::Result<LaunchHandl
     if resume_flag {
         cmd.arg("--load-newest-state");
     }
-    for token in engine.launch_args.split_whitespace() {
-        if own_escape && token == "--escape-exit" {
+    let app_data = crate::emulator::installer::android_data_dir();
+    if kind == "tinydroid" {
+        std::fs::create_dir_all(&app_data)?;
+    }
+    for arg in build_args(&engine.launch_args, &rom, &app_data.to_string_lossy()) {
+        if own_escape && arg == "--escape-exit" {
             continue;
         }
-        if token == "{rom_path}" {
-            cmd.arg(&rom);
-        } else {
-            cmd.arg(token.replace("{rom_path}", &rom));
-        }
+        cmd.arg(arg);
     }
     // Emulators look for their data files next to the program.
     if let Some(dir) = std::path::Path::new(&engine.exe_path).parent() {
@@ -173,5 +213,38 @@ pub fn launch(engine: &EmulatorEngine, rom_path: &str) -> io::Result<LaunchHandl
     }
 
     let child = cmd.spawn()?;
-    Ok(LaunchHandle { child, kind, resume_dir, esc_prev: true })
+    #[cfg(windows)]
+    let job = if kind == "tinydroid" {
+        std::path::Path::new(&engine.exe_path)
+            .file_name()
+            .and_then(|name| crate::emulator::winjob::Job::follow(&child, &name.to_string_lossy()))
+    } else {
+        None
+    };
+    Ok(LaunchHandle {
+        child,
+        kind,
+        resume_dir,
+        esc_prev: true,
+        #[cfg(windows)]
+        job,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn android_apps_get_their_own_data_folder_and_paths_stay_whole() {
+        let engine = crate::emulator::registry::default_profiles()
+            .into_iter()
+            .find(|e| e.id == "tinydroid")
+            .unwrap();
+        assert_eq!(
+            build_args(&engine.launch_args, "C:/My Games/A {app_data}.apk", "D:/Nano 2/data/android"),
+            ["--no-stats", "--no-adb", "--data", "D:/Nano 2/data/android", "C:/My Games/A {app_data}.apk"]
+        );
+        assert!(crate::emulator::installer::android_data_dir().is_absolute());
+    }
 }

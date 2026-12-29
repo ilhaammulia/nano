@@ -76,8 +76,8 @@ impl NanoShell {
         c: &crate::ui::theme::SemanticColorTokens,
     ) -> gpui_kit::Div {
         let counts = self.library_state.counts;
-        // `counts` order: All, PS2, PS1, PSP, GameCube, 3DS, Favorites, Recently played.
-        let tab_counts = [counts[0], counts[7], counts[6]];
+        // `counts` order: All, PS2, PS1, PSP, GameCube, 3DS, Android, Favorites, Recently played.
+        let tab_counts = [counts[0], counts[8], counts[7]];
         let room = self.win_w / self.text_scale;
         let wide = room >= 1000.0;
         // Large text in a small window: drop the counts so the Add button keeps its place.
@@ -357,7 +357,7 @@ impl NanoShell {
         let (title, text, cta) = if library {
             ("Library", "All your games in one grid", "Open")
         } else {
-            ("Add games", "ISO, CHD, RVZ, 3DS, ZIP, 7Z or nanopack files", "Choose files")
+            ("Add games", "ISO, CHD, RVZ, 3DS, APK, ZIP, 7Z or nanopack files", "Choose files")
         };
         info_bar(height)
             .child(

@@ -100,7 +100,7 @@ impl QuickMenuState {
             item("Cloud sync", &cloud_detail(config), "System", QuickAction::CloudStatus),
             item("Scan library", "Import ROMs from folder", "Library", QuickAction::ScanLibrary),
             item("ROM manager", "Import / export .nanopack", "Library", QuickAction::RomManager),
-            item("Add games", "Browse for ISO, CHD or CSO files", "Library", QuickAction::AddGames),
+            item("Add games", "Browse for ISO, CHD, APK and other files", "Library", QuickAction::AddGames),
             item("Library", "Browse and filter all games", "Go to", QuickAction::Library),
             item("Emulators", "Install and set up emulators", "Go to", QuickAction::Emulators),
             item("Saves", "Back up and restore saves", "Go to", QuickAction::Saves),

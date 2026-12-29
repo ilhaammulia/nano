@@ -1,4 +1,4 @@
-//! Emulator manager: one console card per emulator (PCSX2, PPSSPP) with status
+//! Emulator manager: one console card per supported emulator with status
 //! badges and a focused action popup for installed emulators (protects Remove).
 
 use crate::emulator::installer::{self, InstallState};
@@ -87,7 +87,7 @@ pub fn cards() -> Vec<EmuCard> {
             out.push(EmuCard {
                 id: e.id.clone(),
                 name: e.name.clone(),
-                platform: e.platform.clone(),
+                platform: registry::console_name(&e.platform).to_string(),
                 badge: "Unavailable".into(),
                 badge_kind: BadgeKind::Unavailable,
                 detail: format!("No prebuilt download for {} {}", std::env::consts::OS, std::env::consts::ARCH),
@@ -100,7 +100,7 @@ pub fn cards() -> Vec<EmuCard> {
             s if s.is_busy() => out.push(EmuCard {
                 id: e.id.clone(),
                 name: e.name.clone(),
-                platform: e.platform.clone(),
+                platform: registry::console_name(&e.platform).to_string(),
                 badge: "Installing…".into(),
                 badge_kind: BadgeKind::Busy,
                 detail: s.label(),
@@ -109,7 +109,7 @@ pub fn cards() -> Vec<EmuCard> {
             InstallState::Installed => out.push(EmuCard {
                 id: e.id.clone(),
                 name: e.name.clone(),
-                platform: e.platform.clone(),
+                platform: registry::console_name(&e.platform).to_string(),
                 badge: "Installed".into(),
                 badge_kind: BadgeKind::Installed,
                 detail: "Ready to play. Press A for Reinstall or Remove.".into(),
@@ -118,7 +118,7 @@ pub fn cards() -> Vec<EmuCard> {
             InstallState::Failed(_) => out.push(EmuCard {
                 id: e.id.clone(),
                 name: e.name.clone(),
-                platform: e.platform.clone(),
+                platform: registry::console_name(&e.platform).to_string(),
                 badge: "Failed".into(),
                 badge_kind: BadgeKind::Failed,
                 detail: format!("{} — press A to retry", state.label()),
@@ -127,10 +127,14 @@ pub fn cards() -> Vec<EmuCard> {
             _ => out.push(EmuCard {
                 id: e.id.clone(),
                 name: e.name.clone(),
-                platform: e.platform.clone(),
+                platform: registry::console_name(&e.platform).to_string(),
                 badge: "Not installed".into(),
                 badge_kind: BadgeKind::NotInstalled,
-                detail: "One-click install: downloads and configures automatically.".into(),
+                detail: if e.id == "tinydroid" {
+                    "Experimental: not every app works. Free for personal use only.".into()
+                } else {
+                    "One-click install: downloads and configures automatically.".into()
+                },
                 action: EmuAction::Install(e.id.clone()),
             }),
         }
@@ -294,14 +298,15 @@ pub fn emulators_view(
         })
         .collect();
 
-    let mut rows = div().w_full().flex().flex_col().gap(px(gap));
+    // Rows are direct children of the scroll area, so the focused row can be scrolled into view.
+    let mut rows: Vec<gpui_kit::Div> = Vec::new();
     let mut iter = card_list.into_iter();
     loop {
         let chunk: Vec<AnyElement> = iter.by_ref().take(cols).collect();
         if chunk.is_empty() {
             break;
         }
-        rows = rows.child(div().w_full().flex().gap(px(gap)).children(chunk));
+        rows.push(div().w_full().flex_none().flex().gap(px(gap)).children(chunk));
     }
 
     let mut content = div()
@@ -324,11 +329,18 @@ pub fn emulators_view(
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .track_scroll(&crate::ui::components::motion::follow_scroll(
+                    "emulators",
+                    state.focused / cols,
+                ))
                 .w_full()
-                .child(rows)
+                .flex()
+                .flex_col()
+                .gap(px(gap))
+                .children(rows)
                 .child(
                     div()
-                        .pt_4()
+                        .flex_none()
                         .text_sm()
                         .text_color(hex(&c.text_muted))
                         .child("Emulators are saved in data/emulators and launched automatically."),

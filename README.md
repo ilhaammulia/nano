@@ -6,7 +6,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078D6)](#requirements)
 [![License](https://img.shields.io/badge/license-MIT-green)](#license)
 
-Nano turns a Windows PC or handheld into a dedicated game console for **PlayStation 1**, **PlayStation 2**, **PlayStation Portable**, **Nintendo GameCube**, and **Nintendo 3DS**. Pick a game from the shelf, press **Play**, and launch straight into fullscreen with emulator menus suppressed. Quit with a controller chord and land right back on your shelf.
+Nano turns a Windows PC or handheld into a dedicated game console for **PlayStation 1**, **PlayStation 2**, **PlayStation Portable**, **Nintendo GameCube**, and **Nintendo 3DS**, with experimental support for **Android** apps. Pick a game from the shelf, press **Play**, and launch straight into fullscreen with emulator menus suppressed. Quit with a controller chord and land right back on your shelf.
 
 It ships as a single portable `nano.exe` with no installer and no external runtime required.
 
@@ -22,7 +22,7 @@ It ships as a single portable `nano.exe` with no installer and no external runti
 |---|---|
 | ![Library grid with console filters](docs/screenshots/library.png) | ![Game page with cover, play stats, and actions](docs/screenshots/game-page.png) |
 | **Emulators** | **Settings** |
-| ![The five supported emulators](docs/screenshots/emulators.png) | ![Appearance settings](docs/screenshots/settings.png) |
+| ![Emulators screen](docs/screenshots/emulators.png) | ![Appearance settings](docs/screenshots/settings.png) |
 
 Same Home screen in Catppuccin Mocha, Dracula, Nord, and Tokyo Night:
 
@@ -33,11 +33,11 @@ Same Home screen in Catppuccin Mocha, Dracula, Nord, and Tokyo Night:
 ## Features
 
 - **Console UI & Game Page** — Home with a featured game, a shelf (`All games`, `Recently played`, `Favorites`), a searchable and sortable Library grid with console filters, and a game page with cover, play stats, disc serial, and quick actions.
-- **One-Click Emulator Setup** — Download and configure **DuckStation** (PS1), **PCSX2** (PS2), **PPSSPP** (PSP), **Dolphin** (GameCube), and **Azahar** (3DS) into `data/emulators/`, or automatically detect existing installs on your `PATH`.
-- **Simple Game Management** — Add single files, batches, or whole folders. Supports `.iso`, `.cso`, `.chd`, `.pbp`, `.cue` + `.bin`, GameCube images (`.rvz`, `.gcm`, `.gcz`, `.wbfs`), 3DS files (`.3ds`, `.cci`, `.cxi`, `.cia`, `.3dsx`), `.zip`, and `.7z`, copies them into `data/roms/<platform>/`, and reads disc serials where available.
+- **One-Click Emulator Setup** — Download and configure **DuckStation** (PS1), **PCSX2** (PS2), **PPSSPP** (PSP), **Dolphin** (GameCube), **Azahar** (3DS), and **Tinydroid** (Android) into `data/emulators/`, or automatically detect existing installs on your `PATH`.
+- **Simple Game Management** — Add single files, batches, or whole folders. Supports `.iso`, `.cso`, `.chd`, `.pbp`, `.cue` + `.bin`, GameCube images (`.rvz`, `.gcm`, `.gcz`, `.wbfs`), 3DS files (`.3ds`, `.cci`, `.cxi`, `.cia`, `.3dsx`), Android apps (`.apk`), `.zip`, and `.7z`, copies them into `data/roms/<platform>/`, and reads the disc itself to tell PS1, PS2, and PSP games apart and find their serial.
 - **Automatic Artwork & Metadata** — Fetches titles, summaries, release years, covers, and banners from **Hasheous**, with **libretro-thumbnails** as a fallback for covers. No API key needed.
 - **Portable `.nanopack` Bundles** — Export any game with its saves, save states, and artwork as a single `.nanopack` archive for easy migration between machines.
-- **Unified Saves & Backups** — Manage memory cards, saves, and save states of all five emulators from one screen, with local backups in `data/backups/`.
+- **Unified Saves & Backups** — Manage memory cards, saves, and save states of the console emulators from one screen, with local backups in `data/backups/`.
 - **Optional Cloud Sync** — Pair with the self-hosted [Nano Server](server/README.md) for automatic pre-launch pulls, in-game background uploads, and post-exit sync across devices.
 - **Low Resource Footprint** — Bounded LRU decoded image cache (48 entries max), resized card/hero thumbnails, single shared media HTTP client with timeouts, and adaptive polling (5 Hz idle UI check, 4 Hz gamepad hot-plug when disconnected).
 - **Themes & Accessibility** — Seven built-in themes (`Nano Dark`, `Ember`, `Dracula`, `Catppuccin Mocha`, `Nord`, `Tokyo Night`, `Gruvbox Dark`), with named themes using their official palette colors. Plus UI sound effects, **Reduce motion**, **Large text**, and brand-matched controller glyphs (Xbox, PlayStation, Nintendo).
@@ -120,12 +120,25 @@ Nano stores local files under `data/` (adjacent to `nano.exe` if `data/nano.db` 
 | `data/nano.toml` | Preferences, API keys, and cloud session token |
 | `data/roms/<platform>/` | Imported ROMs and disc images |
 | `data/emulators/` | Emulators installed by Nano |
+| `data/android/` | Data of Android apps; kept when Tinydroid is reinstalled or removed |
 | `data/backups/` | Timestamped save backups created before replacements |
 | `data/cache/` | Cached cover art, banners, thumbnails, and search previews |
 | `data/import/`, `data/exports/` | Default folders for `.nanopack` bundles |
 | `data/updates/` | Downloaded release binaries prior to swap |
 
 Saves stay in each emulator's native directory so every emulator keeps working standalone.
+
+## Android Apps
+
+Android support uses [Tinydroid](https://github.com/zhinea/tinydroid), an early project that runs Android 11 apps in a window without a virtual machine. Nano downloads it from its own release page only when you choose **Install**.
+
+- Needs 64-bit (x64) Windows 10 version 1803 or newer. Native code inside an app must be built for `arm64-v8a`.
+- There are no Google Play services, and not every app or game works. See Tinydroid's [list of tested apps](https://github.com/zhinea/tinydroid/blob/main/docs/apps.md).
+- Controllers do not work inside apps. Use a mouse, touch, or keyboard. The Nano exit combination still closes the app.
+- Press `F11` for full screen. Tinydroid remembers it for each app.
+- Only one Tinydroid can run at a time.
+- App data in `data/android/` is not part of Nano's save backups, cloud sync, or `.nanopack` bundles.
+- Tinydroid is free for noncommercial use only and has its own license. Its program is not signed, so Windows may show a warning.
 
 ## Building from Source
 

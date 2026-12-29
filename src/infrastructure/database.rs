@@ -370,6 +370,14 @@ pub fn update_id(conn: &Connection, old_id: &str, new_id: &str) -> rusqlite::Res
     )
 }
 
+/// Move a game to another platform and the emulator that runs it.
+pub fn update_platform(conn: &Connection, id: &str, platform: &str, emulator_id: &str) -> rusqlite::Result<usize> {
+    conn.execute(
+        "UPDATE games SET platform = ?1, emulator_id = ?2 WHERE id = ?3",
+        params![platform, emulator_id, id],
+    )
+}
+
 /// Update a game's remote metadata fields without overwriting existing values with NULL.
 pub fn update_metadata(
     conn: &Connection,

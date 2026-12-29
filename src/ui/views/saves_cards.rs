@@ -89,7 +89,7 @@ pub(super) fn save_card(
             Some(g) => {
                 let n = g.saves.len();
                 let sub = match &g.game {
-                    Some(game) => game.platform.clone(),
+                    Some(game) => crate::emulator::registry::console_name(&game.platform).to_string(),
                     None => "Not matched to a library game".to_string(),
                 };
                 let line1 = format!("{sub} · {n} save file{}", if n == 1 { "" } else { "s" });

@@ -298,6 +298,7 @@ impl NanoShell {
         if let Some(started_at) = self.launch_verifying {
             let early_exit = self.launch_handle.as_mut().and_then(|h| h.try_wait());
             if let Some(status) = early_exit {
+                let single = self.launch_handle.as_ref().is_some_and(|h| h.single_instance());
                 let title = self
                     .launching
                     .take()
@@ -310,7 +311,13 @@ impl NanoShell {
                     Ok(s) => format!("exit code {}", s.code().map(|c| c.to_string()).unwrap_or_else(|| "unknown".into())),
                     Err(e) => e.to_string(),
                 };
-                self.announce(&format!("Failed to launch {title} ({detail})"));
+                if single {
+                    self.announce(&format!(
+                        "{title} did not start here ({detail}). If Tinydroid is already open, close it and play again."
+                    ));
+                } else {
+                    self.announce(&format!("Failed to launch {title} ({detail})"));
+                }
                 return true;
             }
             if started_at.elapsed() >= Duration::from_millis(900) {

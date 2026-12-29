@@ -71,6 +71,7 @@ fn root() -> Option<&'static PathBuf> {
 struct Source {
     /// Path of the program inside the install folder, e.g. `pcsx2-qt.exe` or
     /// `PCSX2.app/Contents/MacOS/PCSX2`. Matched against the end of each file path.
+    /// One `*` in a plain file name stands for a version number.
     exe: &'static str,
     repo: &'static str,
     /// Picks the right release asset (or URL for non-GitHub APIs).
@@ -248,8 +249,34 @@ fn source(id: &str) -> Option<Source> {
             raw_name: Some("dolphin.AppImage"),
             api: Some("https://dolphin-emu.org/update/latest/beta/"),
         }),
+        // Windows only: the Linux build has no window of its own.
+        ("tinydroid", "windows") if x64 => Some(Source {
+            exe: TINYDROID_EXE,
+            repo: "zhinea/tinydroid",
+            pick: is_tinydroid_zip,
+            fallback: None,
+            raw_name: None,
+            api: None,
+        }),
         _ => None,
     }
+}
+
+/// The version is part of the program name (`tinydroid-v0.11.4.exe`).
+const TINYDROID_EXE: &str = "tinydroid*.exe";
+
+/// The full Windows package. The `-check.zip` next to it holds only test files.
+fn is_tinydroid_zip(name: &str) -> bool {
+    name.starts_with("tinydroid-v") && name.ends_with(".zip") && !name.contains("check")
+}
+
+/// Where Android apps keep their data (`data/android`), as an absolute path.
+pub fn android_data_dir() -> PathBuf {
+    let dir = root()
+        .and_then(|r| r.parent())
+        .unwrap_or(Path::new("data"))
+        .join("android");
+    std::path::absolute(&dir).unwrap_or(dir)
 }
 
 /// Program name to try when nothing is installed (found through PATH).
@@ -265,6 +292,8 @@ pub fn default_exe_name(id: &str) -> String {
         ("duckstation", _) => "duckstation-qt",
         ("dolphin", "windows") => "Dolphin.exe",
         ("dolphin", _) => "dolphin-emu",
+        ("tinydroid", "windows") => "tinydroid.exe",
+        ("tinydroid", _) => "tinydroid",
         _ => "",
     }
     .to_string()
@@ -335,6 +364,9 @@ fn find_file(dir: &Path, suffix: &str, depth: usize) -> Option<PathBuf> {
             let full = p.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
             let matches = if suffix.contains('/') || suffix.starts_with('.') {
                 full.ends_with(&suffix)
+            } else if let Some((start, end)) = suffix.split_once('*') {
+                let name = full.rsplit('/').next().unwrap_or(&full);
+                name.len() >= start.len() + end.len() && name.starts_with(start) && name.ends_with(end)
             } else {
                 full.ends_with(&format!("/{suffix}"))
             };
@@ -364,7 +396,8 @@ pub fn state(id: &str) -> InstallState {
 /// runtime is entered (the UI thread is).
 pub fn install(id: &str) -> Result<(), String> {
     let src = source(id).ok_or_else(|| {
-        format!("No {id} build is available for {}", platform_name())
+        let name = super::registry::EMULATORS.iter().find(|e| e.id == id).map_or(id, |e| e.name);
+        format!("No {name} build is available for {}", platform_name())
     })?;
     let root = root().ok_or("Install folder is not ready")?.clone();
     if state(id).is_busy() {
@@ -673,6 +706,34 @@ mod tests {
             let n = dolphin_assets.iter().filter(|a| (src.pick)(a)).count();
             assert_eq!(n, 1);
         }
+    }
+
+    #[test]
+    fn picks_the_full_tinydroid_package_and_finds_its_versioned_program() {
+        let assets = [
+            "LICENSE.txt",
+            "NOTICE.txt",
+            "openjdk-classes-src.tar.gz",
+            "SHA256SUMS",
+            "tinydroid-v0.11.4-check.zip",
+            "tinydroid-v0.11.4-linux-x86_64.tar.xz",
+            "tinydroid-v0.11.4.exe",
+            "tinydroid-v0.11.4.zip",
+        ];
+        let picked: Vec<_> = assets.iter().filter(|a| is_tinydroid_zip(a)).collect();
+        assert_eq!(picked, [&"tinydroid-v0.11.4.zip"]);
+
+        let dir = std::env::temp_dir().join(format!("nano-tinydroid-exe-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let folder = dir.join("tinydroid-windows");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("README.txt"), b"x").unwrap();
+        fs::write(folder.join("Check.cmd"), b"x").unwrap();
+        assert_eq!(find_file(&dir, TINYDROID_EXE, 0), None);
+        let exe = folder.join("tinydroid-v0.11.4.exe");
+        fs::write(&exe, b"x").unwrap();
+        assert_eq!(find_file(&dir, TINYDROID_EXE, 0), Some(exe));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

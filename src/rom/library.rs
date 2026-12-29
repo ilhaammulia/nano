@@ -6,26 +6,29 @@
 use crate::core::database;
 use crate::core::models::Game;
 use crate::rom::bundler::NanopackBundle;
-use crate::rom::scanner::{identify_disc, serial_from_filename};
+use crate::rom::disc::{platform_of_serial, DiscInfo};
+use crate::rom::scanner::{identify_disc, read_playstation_disc, serial_from_filename};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 /// Disc images Nano registers directly. A `.bin` is only registered when no cue sheet owns it.
-pub const DISC_EXTENSIONS: [&str; 15] = [
-    "iso", "cso", "chd", "pbp", "cue", "bin", "3ds", "cci", "cxi", "cia", "3dsx", "rvz", "gcm", "gcz", "wbfs",
+pub const DISC_EXTENSIONS: [&str; 16] = [
+    "iso", "cso", "chd", "pbp", "cue", "bin", "3ds", "cci", "cxi", "cia", "3dsx", "rvz", "gcm", "gcz", "wbfs", "apk",
 ];
 /// Nintendo 3DS game files (Azahar). They are single files, so no disc scan is needed.
 pub const N3DS_EXTENSIONS: [&str; 5] = ["3ds", "cci", "cxi", "cia", "3dsx"];
 /// Nintendo GameCube / Wii disc image formats (Dolphin).
 pub const GC_EXTENSIONS: [&str; 4] = ["rvz", "gcm", "gcz", "wbfs"];
+/// Android apps (Tinydroid).
+pub const ANDROID_EXTENSIONS: [&str; 1] = ["apk"];
 /// Archives whose disc images are unpacked and imported.
 pub const ARCHIVE_EXTENSIONS: [&str; 2] = ["zip", "7z"];
 /// Nano's own bundle format (a zip with manifest, ROM, saves and art).
 pub const BUNDLE_EXTENSIONS: [&str; 1] = ["nanopack"];
 /// Every file type the file picker offers and the importer accepts.
-pub const ROM_EXTENSIONS: [&str; 18] = [
-    "iso", "cso", "chd", "pbp", "cue", "bin", "3ds", "cci", "cxi", "cia", "3dsx", "rvz", "gcm", "gcz", "wbfs", "zip",
-    "7z", "nanopack",
+pub const ROM_EXTENSIONS: [&str; 19] = [
+    "iso", "cso", "chd", "pbp", "cue", "bin", "3ds", "cci", "cxi", "cia", "3dsx", "rvz", "gcm", "gcz", "wbfs", "apk",
+    "zip", "7z", "nanopack",
 ];
 
 /// What the progress panel shows while a long job runs. Shared between the worker thread
@@ -120,7 +123,7 @@ fn collect_files(paths: &[PathBuf], accept: fn(&Path) -> bool) -> Vec<PathBuf> {
 }
 
 /// Track files a cue sheet names, resolved next to the cue. Reads `FILE "x.bin" BINARY` lines.
-fn cue_tracks(cue: &Path) -> Vec<PathBuf> {
+pub(crate) fn cue_tracks(cue: &Path) -> Vec<PathBuf> {
     let Ok(bytes) = std::fs::read(cue) else { return Vec::new() };
     let text = String::from_utf8_lossy(&bytes);
     let dir = cue.parent().unwrap_or(Path::new(".")).to_path_buf();
@@ -195,6 +198,47 @@ pub(crate) fn title_from_path(path: &Path) -> String {
     let cleaned = stem.replace('_', " ").replace('.', " ");
     let cleaned = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
     if cleaned.is_empty() { "Unknown Game".into() } else { cleaned }
+}
+
+/// The emulator that runs a platform's games.
+fn emulator_for(platform: &str) -> &'static str {
+    match platform {
+        "PSP" => "ppsspp",
+        "3DS" => "azahar",
+        "PS1" => "duckstation",
+        "GC" => "dolphin",
+        "Android" => "tinydroid",
+        _ => "pcsx2",
+    }
+}
+
+/// When a PS1 or PS2 disc says it belongs to another platform than the game's, store what the
+/// disc says. The file stays where it is. Returns whether the game changed.
+pub fn correct_platform(game: &mut Game, conn: &rusqlite::Connection) -> rusqlite::Result<bool> {
+    match platform_on_disc(game) {
+        Some(platform) => store_platform(game, platform, conn),
+        None => Ok(false),
+    }
+}
+
+/// The platform the disc names, when it is not the one the game is stored under.
+pub fn platform_on_disc(game: &Game) -> Option<&'static str> {
+    if !matches!(game.platform.as_str(), "PS1" | "PS2" | "PSP") {
+        return None;
+    }
+    let info = read_playstation_disc(Path::new(&game.rom_path))?;
+    (info.platform != game.platform).then_some(info.platform)
+}
+
+/// Store a game under another platform, with the emulator that runs it.
+pub fn store_platform(game: &mut Game, platform: &str, conn: &rusqlite::Connection) -> rusqlite::Result<bool> {
+    let emulator = emulator_for(platform);
+    let changed = database::update_platform(conn, &game.id, platform, emulator)? > 0;
+    if changed {
+        game.platform = platform.to_string();
+        game.emulator_id = emulator.to_string();
+    }
+    Ok(changed)
 }
 
 /// Guess the platform when the disc itself does not say.
@@ -344,18 +388,17 @@ fn import_disc(
 
     let is_3ds = has_ext(file, &N3DS_EXTENSIONS);
     let is_gc = has_ext(file, &GC_EXTENSIONS);
-    let identified = if is_3ds || is_gc { None } else { identify_disc(file) };
+    let is_android = has_ext(file, &ANDROID_EXTENSIONS);
+    let identified = if is_3ds || is_gc || is_android { None } else { identify_disc(file) };
     let (serial, platform) = match identified {
-        Some((serial, platform)) => (Some(serial), platform),
+        Some(DiscInfo { serial, platform }) => (serial.or_else(|| serial_from_filename(file)), platform),
         None if is_3ds => (None, "3DS"),
         None if is_gc => (None, "GC"),
+        None if is_android => (None, "Android"),
         None => {
             let serial = serial_from_filename(file);
-            let platform = match serial.as_deref() {
-                Some(s) if s.starts_with("UL") || s.starts_with("UC") || s.starts_with("NP") => "PSP",
-                Some(s) if s.starts_with("SL") || s.starts_with("SC") || s.starts_with("PB") => "PS2",
-                _ => guess_platform(file),
-            };
+            let known = serial.as_deref().and_then(platform_of_serial);
+            let platform = known.unwrap_or_else(|| guess_platform(file));
             (serial, platform)
         }
     };
@@ -390,13 +433,7 @@ fn import_disc(
         // Same serial from a second copy (other region or dump): keep both.
         id = format!("{id}-{}", short_hash(&rom_path));
     }
-    let emulator_id = match platform {
-        "PSP" => "ppsspp",
-        "3DS" => "azahar",
-        "PS1" => "duckstation",
-        "GC" => "dolphin",
-        _ => "pcsx2",
-    };
+    let emulator_id = emulator_for(platform);
     let game = Game {
         id: id.clone(),
         igdb_id: None,
@@ -722,6 +759,108 @@ mod import_tests {
         let games = database::load_games(&conn, None).unwrap();
         assert!(games.iter().all(|g| g.platform == "3DS" && g.emulator_id == "azahar"));
         assert!(root.join("data/roms/3DS/Zelda.3ds").is_file());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn ps1_discs_are_recognized_without_a_hint_in_their_name() {
+        use crate::rom::disc::tests::{iso, raw};
+        let root = std::env::temp_dir().join(format!("nano-disc1-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let picks = root.join("picks");
+        std::fs::create_dir_all(&picks).unwrap();
+        let cnf = |line: &str| iso("SYSTEM.CNF;1", line.as_bytes());
+        std::fs::write(picks.join("Racer.cue"), "FILE \"Racer (Track 1).bin\" BINARY\n  TRACK 01 MODE2/2352\nFILE \"Racer (Track 2).bin\" BINARY\n").unwrap();
+        std::fs::write(picks.join("Racer (Track 1).bin"), raw(&cnf("BOOT = cdrom:\\SCUS_941.63;1"), 2352, 24)).unwrap();
+        std::fs::write(picks.join("Racer (Track 2).bin"), b"music").unwrap();
+        std::fs::write(picks.join("Lone.bin"), raw(&cnf("BOOT = cdrom:\\SLES_029.65;1"), 2352, 24)).unwrap();
+        // The disc wins over a misleading name, in both directions.
+        std::fs::write(picks.join("Small PS2.iso"), cnf("BOOT = cdrom:\\SLUS_005.94;1")).unwrap();
+        std::fs::write(picks.join("Like PSX.iso"), cnf("BOOT2 = cdrom0:\\SLUS_203.12;1")).unwrap();
+        // Unreadable, but the serial in the name tells.
+        std::fs::write(picks.join("Odd [SLPS-00700].chd"), b"unreadable one").unwrap();
+        std::fs::write(picks.join("Odd [SLPS-25050].chd"), b"unreadable two").unwrap();
+
+        let conn = database::open(":memory:").unwrap();
+        let report = add_games_with(&[picks], &conn, &root.join("data"), |_, _, _| {});
+        assert_eq!(report.added, 6, "failed: {:?}", report.failed);
+        let mut games: Vec<_> = database::load_games(&conn, None)
+            .unwrap()
+            .into_iter()
+            .map(|g| (g.id, g.platform, g.emulator_id))
+            .collect();
+        games.sort();
+        let row = |id: &str, platform: &str, emulator: &str| (id.to_string(), platform.to_string(), emulator.to_string());
+        assert_eq!(
+            games,
+            vec![
+                row("SCUS-94163", "PS1", "duckstation"),
+                row("SLES-02965", "PS1", "duckstation"),
+                row("SLPS-00700", "PS1", "duckstation"),
+                row("SLPS-25050", "PS2", "pcsx2"),
+                row("SLUS-00594", "PS1", "duckstation"),
+                row("SLUS-20312", "PS2", "pcsx2"),
+            ]
+        );
+        assert!(root.join("data/roms/PS1/Racer (Track 2).bin").is_file());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn games_stored_under_the_wrong_console_are_corrected_in_place() {
+        use crate::rom::disc::tests::iso;
+        let root = std::env::temp_dir().join(format!("nano-repair-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let picks = root.join("picks");
+        std::fs::create_dir_all(&picks).unwrap();
+        std::fs::write(picks.join("One.iso"), iso("SYSTEM.CNF;1", b"BOOT = cdrom:\\SLUS_005.94;1")).unwrap();
+        std::fs::write(picks.join("Two.iso"), iso("SYSTEM.CNF;1", b"BOOT2 = cdrom0:\\SLUS_203.12;1")).unwrap();
+        std::fs::write(picks.join("Unknown PS2.chd"), b"unreadable").unwrap();
+        let conn = database::open(":memory:").unwrap();
+        assert_eq!(add_games_with(&[picks], &conn, &root.join("data"), |_, _, _| {}).added, 3);
+        // What older versions stored.
+        conn.execute("UPDATE games SET platform = 'PS2', emulator_id = 'pcsx2', playtime_seconds = 90", []).unwrap();
+
+        let mut changed = Vec::new();
+        for mut game in database::load_games(&conn, None).unwrap() {
+            let path = game.rom_path.clone();
+            if correct_platform(&mut game, &conn).unwrap() {
+                changed.push(game.id.clone());
+            }
+            assert_eq!(game.rom_path, path);
+        }
+        assert_eq!(changed, vec!["SLUS-00594".to_string()]);
+        let ps1 = database::load_games(&conn, Some("PS1")).unwrap();
+        assert_eq!(ps1.len(), 1);
+        assert_eq!((ps1[0].emulator_id.as_str(), ps1[0].playtime_seconds), ("duckstation", 90));
+        assert!(Path::new(&ps1[0].rom_path).is_file());
+        assert_eq!(database::load_games(&conn, Some("PS2")).unwrap().len(), 2);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn imports_apk_files_as_tinydroid_games() {
+        let root = std::env::temp_dir().join(format!("nano-apk-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let picks = root.join("picks");
+        std::fs::create_dir_all(&picks).unwrap();
+        // Names that hint at another console must not win over the file type.
+        std::fs::write(picks.join("Puzzle_PSP.apk"), b"puzzle-app").unwrap();
+        std::fs::write(picks.join("SLUS-20312.APK"), b"other-app").unwrap();
+        {
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(picks.join("pack.zip")).unwrap());
+            zip.start_file("Zipped.apk", zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(b"zipped-app").unwrap();
+            zip.finish().unwrap();
+        }
+        let conn = database::open(":memory:").unwrap();
+        let report = add_games_with(&[picks], &conn, &root.join("data"), |_, _, _| {});
+        assert_eq!(report.added, 3, "failed: {:?}", report.failed);
+        let games = database::load_games(&conn, Some("Android")).unwrap();
+        assert_eq!(games.len(), 3);
+        assert!(games.iter().all(|g| g.emulator_id == "tinydroid"));
+        assert!(games.iter().any(|g| g.title == "Puzzle PSP"));
+        assert!(root.join("data/roms/Android/Zipped.apk").is_file());
         let _ = std::fs::remove_dir_all(&root);
     }
 

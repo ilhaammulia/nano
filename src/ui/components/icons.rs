@@ -96,6 +96,7 @@ pub fn emulator_icon(id_or_platform: &str) -> Icon {
         "duckstation" | "ps1" | "psx" => Icon::Console,
         "dolphin" | "gc" | "gamecube" => Icon::Console,
         "azahar" | "citra" | "3ds" => Icon::Handheld,
+        "tinydroid" | "android" => Icon::Handheld,
         _ => Icon::Gamepad,
     }
 }
@@ -107,6 +108,7 @@ pub fn emulator_logo(id_or_platform: &str, size: f32) -> gpui_kit::Img {
     static AZAHAR: OnceLock<Arc<Image>> = OnceLock::new();
     static DUCKSTATION: OnceLock<Arc<Image>> = OnceLock::new();
     static DOLPHIN: OnceLock<Arc<Image>> = OnceLock::new();
+    static ANDROID: OnceLock<Arc<Image>> = OnceLock::new();
     let logo = match id_or_platform.to_lowercase().as_str() {
         "pcsx2" | "ps2" => PCSX2
             .get_or_init(|| {
@@ -135,6 +137,12 @@ pub fn emulator_logo(id_or_platform: &str, size: f32) -> gpui_kit::Img {
         "dolphin" | "gc" | "gamecube" => DOLPHIN
             .get_or_init(|| {
                 Arc::new(Image::from_bytes(ImageFormat::Png, include_bytes!("../../../assets/emulators/dolphin.png").to_vec()))
+            })
+            .clone(),
+        // Nano's own drawing: Tinydroid's logo is not free for every use.
+        "tinydroid" | "android" => ANDROID
+            .get_or_init(|| {
+                Arc::new(Image::from_bytes(ImageFormat::Svg, include_bytes!("../../../assets/emulators/android.svg").to_vec()))
             })
             .clone(),
         _ => return img(image(Icon::Gamepad, "#FFFFFF")).size(px(size)).flex_none(),

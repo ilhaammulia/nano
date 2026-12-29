@@ -183,6 +183,47 @@ impl NanoShell {
         .detach();
     }
 
+    /// Older versions stored some PS1 games as PS2, which opened them in the wrong emulator.
+    /// Look at those discs once after start, off the UI thread, and correct what they say.
+    pub(crate) fn correct_platforms(&mut self, cx: &mut Context<Self>) {
+        let games: Vec<_> = self
+            .all_games
+            .iter()
+            .filter(|g| g.platform == "PS2" || (g.platform == "PSP" && g.rom_path.to_ascii_lowercase().ends_with(".pbp")))
+            .cloned()
+            .collect();
+        if games.is_empty() {
+            return;
+        }
+        let db = self.db.clone();
+        cx.spawn(async move |this: WeakEntity<NanoShell>, cx: &mut AsyncApp| {
+            let corrected = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut corrected = 0;
+                    for mut game in games {
+                        // The database is only held for the short write, not while discs are read.
+                        let Some(platform) = crate::rom::library::platform_on_disc(&game) else { continue };
+                        let Ok(conn) = db.lock() else { break };
+                        if crate::rom::library::store_platform(&mut game, platform, &conn).unwrap_or(false) {
+                            corrected += 1;
+                        }
+                    }
+                    corrected
+                })
+                .await;
+            if corrected > 0 {
+                let _ = this.update(cx, |this, cx| {
+                    this.after_library_change();
+                    let games = if corrected == 1 { "1 game".to_string() } else { format!("{corrected} games") };
+                    this.announce(&format!("Moved {games} to PS1. They now open in DuckStation."));
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     /// Update one game (right click on its card): re-read the serial, then refresh info and cover.
     pub(crate) fn fix_match_game(&mut self, game: crate::core::models::Game, cx: &mut Context<Self>) {
         self.announce(&format!("Updating {}...", game.title));

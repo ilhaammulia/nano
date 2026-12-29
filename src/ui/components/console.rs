@@ -29,6 +29,7 @@ fn platform_tint<'a>(platform: &str, c: &'a Colors) -> &'a str {
         "PSP" => &c.tag_teal,
         "GC" | "GAMECUBE" => &c.tag_purple,
         "3DS" => &c.tag_red,
+        "ANDROID" => &c.status_success,
         _ => &c.text_secondary,
     }
 }
@@ -47,7 +48,7 @@ pub fn platform_chip(platform: &str, c: &Colors) -> Div {
         .text_size(gpui_kit::rems(12. / 16.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(hex(tint))
-        .child(SharedString::from(platform.to_uppercase()))
+        .child(SharedString::from(crate::emulator::registry::short_name(platform).to_uppercase()))
 }
 
 /// One small fact: a quiet icon and its text ("3.5 h played").

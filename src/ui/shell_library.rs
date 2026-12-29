@@ -49,8 +49,19 @@ impl NanoShell {
         let (tile_w, tile_h) = tile_size(cols);
 
         // Filter chips, left aligned under the page title.
-        let labels = ["All games", "PS2", "PS1", "PSP", "GC", "3DS", "Favorites", "Recently played"];
-        let mut tabs = div().id("lib-tabs").w_full().flex().items_center().gap_1().overflow_x_scroll();
+        let labels: Vec<&str> = std::iter::once("All games")
+            .chain(crate::emulator::registry::EMULATORS.iter().map(|e| e.short))
+            .chain(["Favorites", "Recently played"])
+            .collect();
+        // The row is wider than a small window: keep the chosen tab in view.
+        let mut tabs = div()
+            .id("lib-tabs")
+            .w_full()
+            .flex()
+            .items_center()
+            .gap_1()
+            .overflow_x_scroll()
+            .track_scroll(&components::motion::follow_scroll("lib-tabs", active));
         for (i, label) in labels.iter().enumerate() {
             tabs = tabs.child(
                 components::buttons::chip_tab(("lib-tab", i), label, Some(counts[i]), i == active, c)

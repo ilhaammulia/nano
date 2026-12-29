@@ -86,13 +86,15 @@ pub fn focus(pid: u32) -> bool {
     }
 }
 
-/// Ask every window of `pid` to close, like pressing the X button.
-fn request_close(pid: u32) {
-    for hwnd in windows_of(pid) {
+/// Ask every window of `pid` to close, like pressing the X button. Returns whether it has one.
+pub fn request_close(pid: u32) -> bool {
+    let windows = windows_of(pid);
+    for &hwnd in &windows {
         unsafe {
             let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
         }
     }
+    !windows.is_empty()
 }
 
 fn wait_exit(child: &mut Child, limit: Duration) -> bool {

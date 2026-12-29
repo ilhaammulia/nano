@@ -135,7 +135,7 @@ fn region_rank(country: &str) -> u8 {
 
 fn strip_ext(filename: &str) -> &str {
     let lower = filename.to_ascii_lowercase();
-    for ext in [".iso", ".chd", ".cso", ".bin", ".cue", ".rvz", ".gcm", ".3ds", ".cia", ".zip", ".7z"] {
+    for ext in [".iso", ".chd", ".cso", ".bin", ".cue", ".rvz", ".gcm", ".3ds", ".cia", ".apk", ".zip", ".7z"] {
         if lower.ends_with(ext) {
             return &filename[..filename.len() - ext.len()];
         }

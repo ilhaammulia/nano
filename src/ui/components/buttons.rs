@@ -137,6 +137,8 @@ pub fn row_button(
     let fg = c.text_primary.clone();
     let raw_detail = crate::ui::components::busy::dots(&detail.into().to_string());
     let shown_detail = shorten_middle(&raw_detail, 48);
+    // A short detail such as "PSP" stays whole and a long title gives way to it.
+    let short_detail = shown_detail.chars().count() <= 20;
     let transparent = alpha(&c.bg_base, "00");
     div()
         .id(id)
@@ -163,19 +165,18 @@ pub fn row_button(
                 .gap_4()
                 .child(
                     div()
-                        .flex_none()
+                        .when(!short_detail, |d| d.flex_none())
                         .min_w_0()
-                        .overflow_hidden()
-                        .text_ellipsis()
+                        .truncate()
                         .text_size(gpui_kit::rems(16. / 16.))
                         .font_weight(FontWeight::MEDIUM)
                         .child(title.into()),
                 )
                 .child(
                     div()
+                        .when(short_detail, |d| d.flex_none())
                         .min_w_0()
-                        .overflow_hidden()
-                        .text_ellipsis()
+                        .truncate()
                         .text_size(gpui_kit::rems(14. / 16.))
                         .text_color(hex(&c.text_secondary))
                         .child(SharedString::from(shown_detail)),

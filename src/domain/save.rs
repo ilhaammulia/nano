@@ -46,7 +46,7 @@ impl SaveGroup {
     /// "God of War II (PS2)" or a plain label for unmatched saves.
     pub fn label(&self) -> String {
         match &self.game {
-            Some(game) => format!("{} ({})", game.title, game.platform),
+            Some(game) => format!("{} ({})", game.title, crate::emulator::registry::short_name(&game.platform)),
             None => "Other saves".to_string(),
         }
     }

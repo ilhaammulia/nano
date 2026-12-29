@@ -2,15 +2,16 @@
 //!
 //! Phase 3: reads embedded SYSTEM.CNF (PS2) / PARAM.SFO (PSP) from disc images
 //! when reachable, falling back to a regex-cleaned filename.
-use std::path::Path;
+use crate::rom::disc::{self, DiscInfo};
 use std::fs;
+use std::path::{Path, PathBuf};
 
 /// Disc serial (e.g. "SLUS-20312", "ULUS-10041") extracted from a ROM path.
 pub fn extract_serial(rom_path: &str) -> Option<String> {
     let path = Path::new(rom_path);
 
-    // 0. Real disc metadata (PS2 SYSTEM.CNF boot line, PSP DISC_ID).
-    if let Some((serial, _)) = identify_disc(path) {
+    // 0. Real disc metadata (PS1 / PS2 SYSTEM.CNF boot line, PSP DISC_ID).
+    if let Some(DiscInfo { serial: Some(serial), .. }) = identify_disc(path) {
         return Some(serial);
     }
 
@@ -194,13 +195,30 @@ fn read_head(path: &Path, limit: u64) -> Option<Vec<u8>> {
     Some(buf)
 }
 
-/// Identify a disc image: returns (serial like "SLUS-20312", platform "PS2" | "PSP").
-/// Only reads the head of the file, so it is fast on multi-GB images.
-pub fn identify_disc(path: &Path) -> Option<(String, &'static str)> {
-    let data = read_head(path, SCAN_LIMIT)?;
+/// The file that holds the disc's data: a `.cue` only lists tracks, and the first is the data one.
+fn data_file(path: &Path) -> PathBuf {
+    let is_cue = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("cue"));
+    let track = if is_cue { crate::rom::library::cue_tracks(path).into_iter().next() } else { None };
+    track.unwrap_or_else(|| path.to_path_buf())
+}
+
+/// Read a PS1 or PS2 disc through its file table. The answer is certain, never a guess.
+pub fn read_playstation_disc(path: &Path) -> Option<DiscInfo> {
+    disc::read(&data_file(path))
+}
+
+/// Identify a disc image as "PS1", "PS2" or "PSP", with its serial (like "SLUS-20312").
+/// Only reads small parts or the head of the file, so it is fast on multi-GB images.
+pub fn identify_disc(path: &Path) -> Option<DiscInfo> {
+    let path = data_file(path);
+    if let Some(info) = disc::read(&path) {
+        return Some(info);
+    }
+    let data = read_head(&path, SCAN_LIMIT)?;
+    let found = |serial, platform| DiscInfo { serial: Some(serial), platform };
     find_ps2_serial(&data)
-        .map(|s| (s, "PS2"))
-        .or_else(|| find_psp_serial(&data).map(|s| (s, "PSP")))
+        .map(|s| found(s, "PS2"))
+        .or_else(|| find_psp_serial(&data).map(|s| found(s, "PSP")))
 }
 
 /// PS2: SYSTEM.CNF contains `BOOT2 = cdrom0:\SLUS_203.12;1`.

@@ -1,4 +1,4 @@
-//! Saves: PS2 memory cards, PS2 save states, PSP memory stick saves and PSP save states.
+//! Saves: memory cards, save data and save states of the console emulators.
 //! Grouped per game: each registered game shows its memory cards, save states and
 //! backups together. Unregistered saves fall under "Other saves".
 
@@ -251,7 +251,7 @@ pub fn saves_view(
     let intro = if total_saves == 0 && state.loading {
         "Looking for save files...".to_string()
     } else if total_saves == 0 {
-        "Saves from DuckStation, PCSX2, PPSSPP, Dolphin, and Azahar appear here automatically once you play.".to_string()
+        format!("Saves from {} appear here automatically once you play.", crate::emulator::registry::save_emulators_text("and"))
     } else {
         format!(
             "{total_saves} save file{} · {n_groups} game{} · {} in total. Select a card to back up or restore.",
@@ -423,7 +423,10 @@ pub fn saves_view(
                                     .text_sm()
                                     .text_center()
                                     .text_color(hex(&c.text_muted))
-                                    .child("Play a game in DuckStation, PCSX2, PPSSPP, Dolphin, or Azahar and its memory cards or save states will show up here."),
+                                    .child(SharedString::from(format!(
+                                        "Play a game in {} and its memory cards or save states will show up here. Android apps keep their data in data/android.",
+                                        crate::emulator::registry::save_emulators_text("or"),
+                                    ))),
                             ),
                     )
                 })

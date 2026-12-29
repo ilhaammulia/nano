@@ -143,6 +143,8 @@ impl RomUseCase {
     }
 
     pub fn fix_match(game: &mut Game, conn: &rusqlite::Connection) -> Result<String, String> {
+        // Correct the console first: it helps even when the disc has no serial.
+        crate::rom::library::correct_platform(game, conn).map_err(|e| e.to_string())?;
         let serial = crate::rom::scanner::extract_serial(&game.rom_path)
             .ok_or_else(|| "No serial found in ROM file".to_string())?;
         let old_id = game.id.clone();

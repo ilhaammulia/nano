@@ -7,6 +7,7 @@
 //! (free at https://discord.com/developers/applications). The application's name is what
 //! shows after "Playing".
 
+use crate::emulator::registry;
 use discord_rich_presence::{activity, DiscordIpc, DiscordIpcClient};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread;
@@ -105,14 +106,14 @@ fn apply(id: &str, started: &i64, client: &mut Option<DiscordIpcClient>, current
         Some((title, platform, since)) => c.set_activity(
             activity::Activity::new()
                 .details(title.as_str())
-                .state(format!("{} · via {}", platform_name(platform), emulator_name(platform)))
+                .state(format!("{} · via {}", registry::console_name(platform), emulator_name(platform)))
                 .timestamps(activity::Timestamps::new().start(*since))
                 .assets(
                     activity::Assets::new()
                         .large_image("nano")
                         .large_text(format!("{title} on Nano"))
                         .small_image("nano")
-                        .small_text(format!("Playing on {}", platform_name(platform))),
+                        .small_text(format!("Playing on {}", registry::console_name(platform))),
                 )
                 .buttons(vec![activity::Button::new("Get Nano", "https://github.com/ilhaammulia/nano")]),
         ),
@@ -132,23 +133,8 @@ fn apply(id: &str, started: &i64, client: &mut Option<DiscordIpcClient>, current
     }
 }
 
-/// Full console name for a platform tag, so friends see "PlayStation 2", not "PS2".
-fn platform_name(platform: &str) -> String {
-    match platform.to_uppercase().as_str() {
-        "PS2" => "PlayStation 2".into(),
-        "PSP" => "PlayStation Portable".into(),
-        "3DS" => "Nintendo 3DS".into(),
-        _ => platform.to_string(),
-    }
-}
-
 fn emulator_name(platform: &str) -> &'static str {
-    match platform.to_uppercase().as_str() {
-        "PS2" => "PCSX2",
-        "PSP" => "PPSSPP",
-        "3DS" => "Azahar",
-        _ => "Nano",
-    }
+    registry::for_platform(platform).map_or("Nano", |e| e.name)
 }
 
 #[cfg(test)]
@@ -161,8 +147,9 @@ mod tests {
     }
 
     #[test]
-    fn platforms_read_naturally() {
-        assert_eq!(platform_name("PSP"), "PlayStation Portable");
-        assert_eq!(emulator_name("PS2"), "PCSX2");
+    fn every_platform_names_its_emulator() {
+        for e in registry::EMULATORS {
+            assert_eq!(emulator_name(e.platform), e.name);
+        }
     }
 }

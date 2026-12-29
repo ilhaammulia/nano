@@ -543,8 +543,8 @@ impl NanoShell {
             "down" => self.rom_manager_state.move_vertical(1),
             "left" => self.rom_manager_state.focus_games(),
             "right" => self.rom_manager_state.focus_actions(),
-            "lb" => self.rom_manager_state.cycle_filter(-1),
-            "rb" => self.rom_manager_state.cycle_filter(1),
+            "lb" | "pageup" => self.rom_manager_state.cycle_filter(-1),
+            "rb" | "pagedown" => self.rom_manager_state.cycle_filter(1),
             "enter" => self.run_rom_action(cx),
             "escape" | "menu" => {
                 let _ = self.nav.pop();

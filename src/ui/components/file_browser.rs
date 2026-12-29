@@ -1,5 +1,5 @@
 //! In-app file browser: controller-navigable folder picker for adding games.
-//! Shows drives, folders and game files (.iso, .chd, .cso, .bin, .cue, .zip, .7z, .nanopack).
+//! Shows drives, folders and game files (.iso, .chd, .cso, .bin, .cue, .apk, .zip, .7z, .nanopack).
 //! **A** open folder / pick file, **X** add whole folder, **Y** toggle multi-select,
 //! **B** up one level.
 
